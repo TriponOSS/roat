@@ -1,0 +1,11 @@
+PLAN.md
+target/
+frontend/node_modules/
+frontend/dist/
+node_modules/
+dist/
+roat-node-data/
+data/
+*.log
+*.sealed
+bot-data/

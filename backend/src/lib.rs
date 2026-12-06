@@ -1,0 +1,1201 @@
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::Mutex;
+
+use roat_core::engine::Core;
+use roat_core::identity::{Identity, Result as CoreResult};
+use roat_core::hub::fetch_directory;
+use roat_core::proto::{
+    load_hubs_file, load_nodes, parse_hubs_csv, parse_nodes_env, save_hubs_file, DescriptorRecord,
+    HubConfig, RelayNode,
+};
+use roat_core::state::{
+    create_random_state_key, derive_seal_key_from_entropy, load_sealed_v2_device,
+    load_sealed_v2_seed, load_sealed_with_key, peek_seal_mode, peek_seal_salt, peek_seal_version,
+    save_sealed_v2, save_sealed_with_key,
+};
+
+struct Inner {
+    core: Option<Core>,
+    /// "seed+device" (v2) or legacy "seed" (v1, migrated on unlock)
+    auth_mode: Option<String>,
+    state_key: Option<[u8; 32]>,
+    device_key_bytes: Option<[u8; 32]>,
+    hubs: Vec<HubConfig>,
+    directory: Vec<DescriptorRecord>,
+    /// Client-side PIN lock engaged (core stays loaded; commands blocked).
+    ui_locked: bool,
+    data_dir: PathBuf,
+    config_dir: PathBuf,
+    gen: u64,
+}
+
+pub struct SharedState {
+    inner: Arc<Mutex<Inner>>,
+}
+impl SharedState {
+    fn state_path(&self, inner: &Inner) -> String {
+        inner.data_dir.join("state.sealed").to_string_lossy().to_string()
+    }
+
+    fn device_key_path(&self, inner: &Inner) -> PathBuf {
+        inner.data_dir.join("device.key")
+    }
+
+    fn parse_device_key(raw: &[u8]) -> Option<[u8; 32]> {
+        if raw.len() == 32 {
+            let mut k = [0u8; 32];
+            k.copy_from_slice(raw);
+            return Some(k);
+        }
+        let s = std::str::from_utf8(raw).ok()?.trim();
+        let dec = xsro_rs::b64u_decode_strict(s).ok()?;
+        if dec.len() == 32 {
+            let mut k = [0u8; 32];
+            k.copy_from_slice(&dec);
+            Some(k)
+        } else {
+            None
+        }
+    }
+
+    fn load_or_create_device_key(&self, inner: &Inner) -> Result<[u8; 32], String> {
+        let path = self.device_key_path(inner);
+        if let Ok(raw) = std::fs::read(&path) {
+            if let Some(k) = Self::parse_device_key(&raw) {
+                return Ok(k);
+            }
+        }
+        let mut k = [0u8; 32];
+        getrandom::fill(&mut k).map_err(|e| e.to_string())?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        use std::io::Write;
+        let mut f = opts.open(&path).map_err(|e| e.to_string())?;
+        f.write_all(&k).map_err(|e| e.to_string())?;
+        Ok(k)
+    }
+
+    fn read_device_key(&self, inner: &Inner) -> Result<[u8; 32], String> {
+        let path = self.device_key_path(inner);
+        let raw = std::fs::read(&path)
+            .map_err(|_| "no saved session on this device".to_string())?;
+        Self::parse_device_key(&raw).ok_or_else(|| "corrupt device key".to_string())
+    }
+
+    async fn persist(&self, inner: &mut Inner) -> CoreResult<()> {
+        let path = self.state_path(inner);
+        let mode = inner
+            .auth_mode
+            .clone()
+            .unwrap_or_else(|| "seed+device".to_string());
+        let entropy = inner
+            .core
+            .as_ref()
+            .ok_or("locked")?
+            .identity
+            .entropy
+            .clone();
+        if mode == "seed" {
+            // Device key removed: fall back to v1 seed-only sealing.
+            let salt = peek_seal_salt(&path).unwrap_or_else(|| {
+                let mut s = [0u8; 16];
+                getrandom::fill(&mut s).expect("getrandom");
+                s.to_vec()
+            });
+            let key = derive_seal_key_from_entropy(&entropy, &salt)?;
+            inner.state_key = Some(key);
+            let core = inner.core.as_mut().ok_or("locked")?;
+            core.state.identity_entropy_b64 = xsro_rs::b64u_encode(&entropy);
+            return save_sealed_with_key(&path, &key, &salt, &core.state, "seed");
+        }
+        let state_key = inner.state_key.ok_or("locked")?;
+        let device_key = inner.device_key_bytes.ok_or("locked")?;
+        let core = inner.core.as_mut().ok_or("locked")?;
+        core.state.identity_entropy_b64 = xsro_rs::b64u_encode(&entropy);
+        save_sealed_v2(&path, &state_key, &entropy, &device_key, &core.state)
+    }
+}
+
+fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> Value {
+    let contacts: Vec<Value> = core
+        .state
+        .contacts
+        .values()
+        .map(|c| json!({"userid": c.userid, "name": c.name, "recipient_key_id": c.recipient_key_id(), "sender_key_id": c.sender_key_id()}))
+        .collect();
+    let groups: Vec<Value> = core
+        .state
+        .groups
+        .values()
+        .map(|g| {
+            json!({
+                "group_id": g.descriptor.group_id,
+                "name": g.descriptor.name,
+                "owner_userid": g.descriptor.owner_userid,
+                "revision": g.descriptor.revision,
+                "accepted": g.accepted,
+                "members": g.descriptor.members.iter().map(|m| m.userid.clone()).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    json!({
+        "unlocked": true,
+        "has_saved": true,
+        "userid": core.identity.userid,
+        "recipient_key_id": core.identity.recipient.public.key_id(),
+        "sender_key_id": core.identity.signer.public.key_id(),
+        "display_name": core.state.display_name,
+        "contacts": contacts,
+        "groups": groups,
+        "history": core.state.history,
+        "outbox_len": core.state.outbox.len(),
+        "nodes": core.nodes.iter().map(|n| n.addr.clone()).collect::<Vec<_>>(),
+        "hubs": hubs.iter().map(|h| match &h.fingerprint { Some(fp) => format!("{}@{}", h.addr, fp), None => h.addr.clone() }).collect::<Vec<_>>(),
+        "discovered": directory.iter().filter_map(|r| r.descriptor.addrs.first().map(|a| json!({"addr": a, "type": r.descriptor.node_type, "capacity": r.descriptor.capacity, "region": r.descriptor.region}))).collect::<Vec<_>>(),
+        "pinned": core.state.pinned,
+        "archived": core.state.archived,
+        "typing": core
+            .typing
+            .iter()
+            .filter(|(_, expiry)| **expiry > roat_core::identity::now_ms())
+            .map(|(u, _)| u.clone())
+            .collect::<Vec<_>>(),
+        "ui_locked": false,
+        "lock_enabled": core.state.lock_enabled,
+        "lock_timeout_sec": core.state.lock_timeout_sec,
+    })
+}
+
+async fn status_value(shared: &SharedState) -> Value {
+    // Light status only (no history/contacts): get_snapshot carries the bulk.
+    let inner = shared.inner.lock().await;
+    let has_saved = inner.data_dir.join("state.sealed").exists();
+    let auto_available = has_saved
+        && peek_seal_version(
+            &inner.data_dir.join("state.sealed").to_string_lossy(),
+        ) == 2
+        && inner.data_dir.join("device.key").exists();
+    match &inner.core {
+        Some(core) => json!({
+            "unlocked": true,
+            "has_saved": true,
+            "ui_locked": inner.ui_locked,
+            "lock_enabled": core.state.lock_enabled,
+            "lock_timeout_sec": core.state.lock_timeout_sec,
+            "auto_available": auto_available,
+            "auth_mode": inner.auth_mode.clone().unwrap_or_else(|| "seed+device".to_string()),
+            "userid": core.identity.userid,
+            "nodes": core.nodes.iter().map(|n| n.addr.clone()).collect::<Vec<_>>(),
+            "outbox_len": core.state.outbox.len(),
+        }),
+        None => json!({
+            "unlocked": false,
+            "has_saved": has_saved,
+            "ui_locked": false,
+            "lock_enabled": false,
+            "lock_timeout_sec": 0,
+            "auto_available": auto_available,
+            "auth_mode": if has_saved {
+                peek_seal_mode(&inner.data_dir.join("state.sealed").to_string_lossy())
+            } else {
+                "seed+device".to_string()
+            },
+        }),
+    }
+}
+
+fn file_from_parts(
+    name: Option<String>,
+    mime: Option<String>,
+    data_b64: Option<String>,
+) -> Result<Option<roat_core::state::FileData>, String> {
+    match (name, mime, data_b64) {
+        (Some(name), mime, Some(data_b64)) => {
+            let raw = xsro_rs::b64u_decode_strict(&data_b64).map_err(|e| e.to_string())?;
+            Ok(Some(roat_core::state::FileData {
+                name,
+                mime: mime.unwrap_or_else(|| "application/octet-stream".into()),
+                size: raw.len() as u64,
+                data_b64,
+            }))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn ensure_ui_unlocked(inner: &Inner) -> Result<(), String> {
+    if inner.ui_locked {
+        Err("locked".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn hash_pin(pin: &str) -> Result<String, String> {
+    use argon2::password_hash::{PasswordHasher, SaltString};
+    let mut salt = [0u8; 16];
+    getrandom::fill(&mut salt).map_err(|e| e.to_string())?;
+    let salt_str = SaltString::encode_b64(&salt).map_err(|e| e.to_string())?;
+    let hash = argon2::Argon2::default()
+        .hash_password(pin.as_bytes(), &salt_str)
+        .map_err(|e| e.to_string())?;
+    Ok(hash.to_string())
+}
+
+fn verify_pin(pin: &str, phc: &str) -> bool {
+    use argon2::password_hash::{PasswordHash, PasswordVerifier};
+    let Ok(hash) = PasswordHash::new(phc) else { return false };
+    argon2::Argon2::default().verify_password(pin.as_bytes(), &hash).is_ok()
+}
+
+async fn refresh_directory_inner(
+    core: &mut Core,
+    hubs: &[HubConfig],
+    config_dir: &str,
+) -> Vec<DescriptorRecord> {
+    if hubs.is_empty() {
+        return Vec::new();
+    }
+    let mut discovered: Vec<String> = Vec::new();
+    let mut all_records: Vec<DescriptorRecord> = Vec::new();
+    for hub in hubs {
+        match tokio::time::timeout(std::time::Duration::from_secs(6), fetch_directory(hub)).await {
+            Ok(Ok(records)) => {
+                for rec in records {
+                    if !all_records.iter().any(|r| r.descriptor.node_id == rec.descriptor.node_id) {
+                        all_records.push(rec.clone());
+                    }
+                    if rec.descriptor.node_type == "node" {
+                        for a in rec.descriptor.addrs {
+                            if !discovered.contains(&a) {
+                                discovered.push(a);
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(Err(e)) => eprintln!("[hub] fetch {} failed: {}", hub.addr, e),
+            Err(_) => eprintln!("[hub] fetch {} timed out", hub.addr),
+        }
+    }
+    let manual_len = core.nodes.len();
+    for addr in discovered {
+        if !core.nodes.iter().any(|n| n.addr == addr) {
+            core.nodes.push(RelayNode { id: addr.clone(), addr });
+        }
+    }
+    core.nodes[manual_len..].sort_by(|a, b| a.addr.cmp(&b.addr));
+    let resolved: Vec<String> = core.nodes.iter().map(|n| n.addr.clone()).collect();
+    let _ = std::fs::write(
+        format!("{config_dir}/resolved-nodes.json"),
+        serde_json::to_vec(&resolved).unwrap_or_default(),
+    );
+    all_records
+}
+
+fn spawn_poll(app: AppHandle, shared: SharedState) {
+    let inner_arc = shared.inner.clone();
+    tauri::async_runtime::spawn(async move {
+        let gen = inner_arc.lock().await.gen;
+        let mut tick: u32 = 0;
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+            let processed = {
+                let mut inner = inner_arc.lock().await;
+                if inner.gen != gen || inner.core.is_none() {
+                    break;
+                }
+                tick += 1;
+                let needs_refresh = tick % 10 == 0;
+                let (hubs_snap, cfg_str) = if needs_refresh {
+                    (
+                        inner.hubs.clone(),
+                        inner.config_dir.to_string_lossy().to_string(),
+                    )
+                } else {
+                    (Vec::new(), String::new())
+                };
+                let core = inner.core.as_mut().unwrap();
+                if needs_refresh {
+                    let _ = refresh_directory_inner(core, &hubs_snap, &cfg_str).await;
+                }
+                let p = core.poll_all().await.unwrap_or(0);
+                // Persist only when something changed: sealing runs Argon2
+                // derivation unless cached, and poll ticks every few seconds.
+                if p > 0 {
+                    let shared2 = SharedState { inner: inner_arc.clone() };
+                    let _ = shared2.persist(&mut inner).await;
+                }
+                p
+            };
+            if processed > 0 {
+                let _ = app.emit("state-changed", ());
+            }
+        }
+    });
+}
+
+#[tauri::command]
+async fn get_status(state: tauri::State<'_, SharedState>) -> Result<Value, String> {
+    Ok(status_value(&state).await)
+}
+
+#[tauri::command]
+async fn get_snapshot(state: tauri::State<'_, SharedState>) -> Result<Value, String> {
+    let inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    match &inner.core {
+        Some(core) => Ok(snapshot(core, &inner.hubs, &inner.directory)),
+        None => Err("locked".into()),
+    }
+}
+
+#[tauri::command]
+async fn generate_recovery_phrase() -> Result<String, String> {
+    // Phrase only: no key derivation (ML-KEM/ML-DSA expansion is the slow
+    // part and only happens once, at actual identity creation).
+    Identity::generate_phrase_only().map_err(|e| e.to_string())
+}
+
+async fn init_identity(
+    app: AppHandle,
+    state: &SharedState,
+    identity: Identity,
+    display_name: String,
+) -> Result<Value, String> {
+    let mode = "seed+device";
+    let (nodes, hubs_snap, cfg_str) = {
+        let inner = state.inner.lock().await;
+        (
+            load_nodes(&inner.config_dir.to_string_lossy()),
+            inner.hubs.clone(),
+            inner.config_dir.to_string_lossy().to_string(),
+        )
+    };
+    let mut core = Core::new(identity, roat_core::state::AppState::default(), nodes);
+    let directory_records = refresh_directory_inner(&mut core, &hubs_snap, &cfg_str).await;
+    core.state.display_name = display_name;
+    let userid = core.identity.userid.clone();
+    let _ = core.poll_all().await;
+    let device_key = {
+        let inner = state.inner.lock().await;
+        state.load_or_create_device_key(&inner)?
+    };
+    let state_key = create_random_state_key();
+    {
+        let mut inner = state.inner.lock().await;
+        inner.core = Some(core);
+        inner.auth_mode = Some(mode.to_string());
+        inner.directory = directory_records;
+        inner.state_key = Some(state_key);
+        inner.device_key_bytes = Some(device_key);
+        inner.gen += 1;
+        state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    }
+    spawn_poll(app, SharedState { inner: state.inner.clone() });
+    Ok(json!({"userid": userid}))
+}
+
+#[tauri::command]
+async fn create_identity(
+    app: AppHandle,
+    state: tauri::State<'_, SharedState>,
+    phrase: String,
+    display_name: String,
+) -> Result<Value, String> {
+    let identity = if phrase.trim().is_empty() {
+        Identity::generate().map_err(|e| e.to_string())?.0
+    } else {
+        Identity::from_phrase(&phrase).map_err(|e| e.to_string())?
+    };
+    init_identity(app, &state, identity, display_name).await
+}
+
+#[tauri::command]
+async fn restore_identity(
+    app: AppHandle,
+    state: tauri::State<'_, SharedState>,
+    phrase: String,
+) -> Result<Value, String> {
+    let identity = Identity::from_phrase(&phrase).map_err(|e| e.to_string())?;
+    init_identity(app, &state, identity, String::new()).await
+}
+
+#[tauri::command]
+async fn unlock(
+    app: AppHandle,
+    state: tauri::State<'_, SharedState>,
+    phrase: String,
+) -> Result<Value, String> {
+    let (path, config_dir, mode, version) = {
+        let inner = state.inner.lock().await;
+        let path = state.state_path(&inner);
+        let mode = peek_seal_mode(&path);
+        let version = peek_seal_version(&path);
+        (path, inner.config_dir.clone(), mode, version)
+    };
+    if version != 2 && mode != "seed" {
+        return Err(
+            "This install used the old password mode. Use Restore from recovery phrase to switch to seed-only unlock."
+                .into(),
+        );
+    }
+    let identity_boot = Identity::from_phrase(&phrase).map_err(|e| e.to_string())?;
+    let (state_data, state_key) = if version == 2 {
+        load_sealed_v2_seed(&path, &identity_boot.entropy)
+            .map_err(|_| "wrong recovery phrase".to_string())?
+    } else {
+        let salt = peek_seal_salt(&path).ok_or("no saved state")?;
+        let key = derive_seal_key_from_entropy(&identity_boot.entropy, &salt)?;
+        let (sd, _m, _s) =
+            load_sealed_with_key(&path, &key).map_err(|_| "wrong recovery phrase".to_string())?;
+        (sd, key)
+    };
+    let device_key = {
+        let inner = state.inner.lock().await;
+        state.load_or_create_device_key(&inner)?
+    };
+    let entropy = xsro_rs::b64u_decode_strict(&state_data.identity_entropy_b64)
+        .map_err(|e| e.to_string())?;
+    let identity = Identity::from_entropy(&entropy).map_err(|e| e.to_string())?;
+    let nodes = load_nodes(&config_dir.to_string_lossy());
+    let mut core = Core::new(identity, state_data, nodes);
+    let (hubs_snap, cfg_str) = {
+        let inner = state.inner.lock().await;
+        (inner.hubs.clone(), inner.config_dir.to_string_lossy().to_string())
+    };
+    let directory_records = refresh_directory_inner(&mut core, &hubs_snap, &cfg_str).await;
+    let _ = core.poll_all().await;
+    {
+        let mut inner = state.inner.lock().await;
+        inner.core = Some(core);
+        inner.auth_mode = Some("seed+device".to_string());
+        inner.directory = directory_records.clone();
+        inner.state_key = Some(state_key);
+        inner.device_key_bytes = Some(device_key);
+        inner.gen += 1;
+        state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    }
+    spawn_poll(app, SharedState { inner: state.inner.clone() });
+    Ok(status_value(&state).await)
+}
+
+#[tauri::command]
+async fn unlock_auto(
+    app: AppHandle,
+    state: tauri::State<'_, SharedState>,
+) -> Result<Value, String> {
+    let (path, config_dir, version) = {
+        let inner = state.inner.lock().await;
+        let path = state.state_path(&inner);
+        let version = peek_seal_version(&path);
+        (path, inner.config_dir.clone(), version)
+    };
+    if version != 2 {
+        return Err("no saved session on this device".into());
+    }
+    let device_key = {
+        let inner = state.inner.lock().await;
+        state.read_device_key(&inner)?
+    };
+    let (state_data, state_key) = load_sealed_v2_device(&path, &device_key)
+        .map_err(|_| "saved session could not be read; enter your recovery phrase".to_string())?;
+    let entropy = xsro_rs::b64u_decode_strict(&state_data.identity_entropy_b64)
+        .map_err(|e| e.to_string())?;
+    let identity = Identity::from_entropy(&entropy).map_err(|e| e.to_string())?;
+    let nodes = load_nodes(&config_dir.to_string_lossy());
+    let mut core = Core::new(identity, state_data, nodes);
+    let (hubs_snap, cfg_str) = {
+        let inner = state.inner.lock().await;
+        (inner.hubs.clone(), inner.config_dir.to_string_lossy().to_string())
+    };
+    let directory_records = refresh_directory_inner(&mut core, &hubs_snap, &cfg_str).await;
+    let _ = core.poll_all().await;
+    {
+        let mut inner = state.inner.lock().await;
+        inner.core = Some(core);
+        inner.auth_mode = Some("seed+device".to_string());
+        inner.directory = directory_records.clone();
+        inner.state_key = Some(state_key);
+        inner.device_key_bytes = Some(device_key);
+        inner.gen += 1;
+        state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    }
+    spawn_poll(app, SharedState { inner: state.inner.clone() });
+    Ok(status_value(&state).await)
+}
+
+#[tauri::command]
+async fn delete_conversation(
+    state: tauri::State<'_, SharedState>,
+    conv: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.state.history.remove(&conv);
+    if let Some(gid) = conv.strip_prefix("group:") {
+        core.state.groups.remove(gid);
+    } else {
+        core.state.outbox.retain(|e| e.to_userid != conv);
+    }
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_lock_pin(
+    state: tauri::State<'_, SharedState>,
+    pin: String,
+    current_pin: Option<String>,
+) -> Result<(), String> {
+    if pin.len() < 4 {
+        return Err("PIN must be at least 4 characters".into());
+    }
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let hash = hash_pin(&pin)?;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    if let Some(existing) = core.state.lock_pin_hash.clone() {
+        let cur = current_pin.ok_or("current PIN required")?;
+        if !verify_pin(&cur, &existing) {
+            return Err("current PIN is wrong".into());
+        }
+    }
+    core.state.lock_pin_hash = Some(hash);
+    core.state.lock_enabled = true;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn remove_lock_pin(
+    state: tauri::State<'_, SharedState>,
+    current_pin: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    let existing = core.state.lock_pin_hash.clone().ok_or("no PIN set")?;
+    if !verify_pin(&current_pin, &existing) {
+        return Err("current PIN is wrong".into());
+    }
+    core.state.lock_pin_hash = None;
+    core.state.lock_enabled = false;
+    inner.ui_locked = false;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_lock_timeout(
+    state: tauri::State<'_, SharedState>,
+    sec: u64,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.state.lock_timeout_sec = sec;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn lock_ui(state: tauri::State<'_, SharedState>) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    let enabled = inner
+        .core
+        .as_ref()
+        .map(|c| c.state.lock_enabled)
+        .unwrap_or(false);
+    if enabled {
+        inner.ui_locked = true;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn unlock_pin(state: tauri::State<'_, SharedState>, pin: String) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    let hash = inner
+        .core
+        .as_ref()
+        .and_then(|c| c.state.lock_pin_hash.clone())
+        .ok_or("no lock PIN set")?;
+    if !verify_pin(&pin, &hash) {
+        return Err("wrong PIN".into());
+    }
+    inner.ui_locked = false;
+    Ok(())
+}
+
+#[tauri::command]
+async fn forget_account(state: tauri::State<'_, SharedState>) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    let sealed_path = inner.data_dir.join("state.sealed");
+    let device_path = state.device_key_path(&inner);
+    inner.core = None;
+    inner.state_key = None;
+    inner.device_key_bytes = None;
+    inner.ui_locked = false;
+    inner.auth_mode = None;
+    inner.gen += 1;
+    let _ = std::fs::remove_file(&sealed_path);
+    let _ = std::fs::remove_file(&device_path);
+    Ok(())
+}
+
+#[tauri::command]
+async fn delete_device_key(state: tauri::State<'_, SharedState>) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let path = state.device_key_path(&inner);
+    let _ = std::fs::remove_file(&path);
+    inner.device_key_bytes = None;
+    inner.state_key = None;
+    inner.auth_mode = Some("seed".to_string());
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn export_state_backup(state: tauri::State<'_, SharedState>) -> Result<Value, String> {
+    let inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    if inner.core.is_none() {
+        return Err("locked".into());
+    }
+    let src = inner.data_dir.join("state.sealed");
+    let bytes = std::fs::read(&src).map_err(|e| format!("no saved state: {e}"))?;
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    let dir = PathBuf::from(home).join("Downloads");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dest = dir.join(format!(
+        "roat-backup-{}.sealed",
+        roat_core::identity::now_ms()
+    ));
+    std::fs::write(&dest, &bytes).map_err(|e| e.to_string())?;
+    Ok(json!({"path": dest.to_string_lossy(), "size": bytes.len()}))
+}
+
+#[tauri::command]
+async fn import_state_backup(
+    state: tauri::State<'_, SharedState>,
+    content: String,
+) -> Result<(), String> {
+    if content.len() > 10 * 1024 * 1024 {
+        return Err("backup file too large".into());
+    }
+    let v: Value = serde_json::from_str(&content).map_err(|_| "not a roat backup file".to_string())?;
+    if v.get("v").is_none() || v.get("data_b64").and_then(|x| x.as_str()).is_none() {
+        return Err("not a roat backup file".into());
+    }
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let path = inner.data_dir.join("state.sealed");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    use std::io::Write;
+    let mut f = opts.open(&path).map_err(|e| e.to_string())?;
+    f.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
+    inner.core = None;
+    inner.state_key = None;
+    inner.device_key_bytes = None;
+    inner.ui_locked = false;
+    inner.auth_mode = None;
+    inner.gen += 1;
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_hubs(
+    state: tauri::State<'_, SharedState>,
+    csv: String,
+) -> Result<Value, String> {
+    let hubs = parse_hubs_csv(&csv);
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let config_dir = inner.config_dir.clone();
+    save_hubs_file(
+        &config_dir.join("hubs.json").to_string_lossy(),
+        &hubs,
+    )?;
+    inner.hubs = hubs.clone();
+    let cfg_str = config_dir.to_string_lossy().to_string();
+    let core = inner.core.as_mut().ok_or("locked")?;
+    let directory_records = refresh_directory_inner(core, &hubs, &cfg_str).await;
+    let n = core.nodes.len();
+    inner.directory = directory_records;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(json!({"hubs": hubs.len(), "nodes": n}))
+}
+
+#[tauri::command]
+async fn refresh_directory(state: tauri::State<'_, SharedState>) -> Result<Value, String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let hubs = inner.hubs.clone();
+    let cfg_str = inner.config_dir.to_string_lossy().to_string();
+    let core = inner.core.as_mut().ok_or("locked")?;
+    let directory_records = refresh_directory_inner(core, &hubs, &cfg_str).await;
+    let n = core.nodes.len();
+    inner.directory = directory_records;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(json!({"nodes": n}))
+}
+
+#[tauri::command]
+async fn lock_cmd(state: tauri::State<'_, SharedState>) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    inner.core = None;
+    inner.ui_locked = false;
+    inner.state_key = None;
+    inner.device_key_bytes = None;
+    inner.gen += 1;
+    Ok(())
+}
+
+#[tauri::command]
+async fn export_card(state: tauri::State<'_, SharedState>) -> Result<String, String> {
+    let inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    match &inner.core {
+        Some(core) => Ok(core.my_card_json()),
+        None => Err("locked".into()),
+    }
+}
+
+#[tauri::command]
+async fn add_contact(
+    state: tauri::State<'_, SharedState>,
+    card: String,
+    name: String,
+) -> Result<Value, String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    let c = core.add_contact(&card, &name).map_err(|e| e.to_string())?;
+    let out = json!({"userid": c.userid, "name": c.name});
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+#[tauri::command]
+async fn send_dm(
+    state: tauri::State<'_, SharedState>,
+    to_userid: String,
+    body: String,
+    reply_to_id: Option<String>,
+    file_name: Option<String>,
+    file_mime: Option<String>,
+    file_data_b64: Option<String>,
+) -> Result<Value, String> {
+    let file = file_from_parts(file_name, file_mime, file_data_b64)?;
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    let msgid = core
+        .send_dm_rich(&to_userid, &body, reply_to_id.as_deref(), file, None)
+        .await
+        .map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(json!({"msgid": msgid}))
+}
+
+#[tauri::command]
+async fn send_edit(
+    state: tauri::State<'_, SharedState>,
+    conv: String,
+    target_id: String,
+    body: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.send_edit(&conv, &target_id, &body).await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn send_delete_msg(
+    state: tauri::State<'_, SharedState>,
+    conv: String,
+    target_id: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.send_delete(&conv, &target_id).await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn send_reaction(
+    state: tauri::State<'_, SharedState>,
+    conv: String,
+    target_id: String,
+    emoji: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.send_reaction(&conv, &target_id, &emoji).await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn send_typing(
+    state: tauri::State<'_, SharedState>,
+    to_userid: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    let _ = core.send_typing(&to_userid).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn forward_msg(
+    state: tauri::State<'_, SharedState>,
+    src_conv: String,
+    msg_id: String,
+    dest_conv: String,
+) -> Result<Value, String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    let msgid = core
+        .forward_message(&src_conv, &msg_id, &dest_conv)
+        .await
+        .map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(json!({"msgid": msgid}))
+}
+
+#[tauri::command]
+async fn set_pinned(
+    state: tauri::State<'_, SharedState>,
+    conv: String,
+    pinned: bool,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.set_pinned(&conv, pinned);
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_archived(
+    state: tauri::State<'_, SharedState>,
+    conv: String,
+    archived: bool,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.set_archived(&conv, archived);
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn download_attachment(
+    state: tauri::State<'_, SharedState>,
+    conv: String,
+    msg_id: String,
+) -> Result<Value, String> {
+    let inner = state.inner.lock().await;
+    let core = inner.core.as_ref().ok_or("locked")?;
+    let msg = core.find_msg(&conv, &msg_id).ok_or("message not found")?;
+    let file = msg.file.clone().ok_or("message has no attachment")?;
+    let safe_name: String = file
+        .name
+        .chars()
+        .map(|c| if c.is_alphanumeric() || "._-".contains(c) { c } else { '_' })
+        .collect();
+    let safe_name = if safe_name.is_empty() { "attachment".to_string() } else { safe_name };
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    let dir = PathBuf::from(home).join("Downloads");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(&safe_name);
+    let raw = xsro_rs::b64u_decode_strict(&file.data_b64).map_err(|e| e.to_string())?;
+    std::fs::write(&path, &raw).map_err(|e| e.to_string())?;
+    Ok(json!({"path": path.to_string_lossy(), "size": raw.len()}))
+}
+
+#[tauri::command]
+async fn poll_now(state: tauri::State<'_, SharedState>) -> Result<Value, String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    let n = core.poll_all().await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(json!({"processed": n}))
+}
+
+#[tauri::command]
+async fn read_conversation(
+    state: tauri::State<'_, SharedState>,
+    conv: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.mark_read(&conv).await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn create_group(
+    state: tauri::State<'_, SharedState>,
+    name: String,
+    member_userids: Vec<String>,
+) -> Result<Value, String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    let gid = core
+        .create_group(&name, &member_userids)
+        .await
+        .map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(json!({"group_id": gid}))
+}
+
+#[tauri::command]
+async fn accept_group(
+    state: tauri::State<'_, SharedState>,
+    group_id: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.accept_group(&group_id).map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn send_group(
+    state: tauri::State<'_, SharedState>,
+    group_id: String,
+    body: String,
+    reply_to_id: Option<String>,
+    file_name: Option<String>,
+    file_mime: Option<String>,
+    file_data_b64: Option<String>,
+) -> Result<Value, String> {
+    let file = file_from_parts(file_name, file_mime, file_data_b64)?;
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    let msgid = core
+        .send_group_rich(&group_id, &body, reply_to_id.as_deref(), file, None)
+        .await
+        .map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(json!({"msgid": msgid}))
+}
+
+#[tauri::command]
+async fn add_group_member(
+    state: tauri::State<'_, SharedState>,
+    group_id: String,
+    userid: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.add_member(&group_id, &userid).await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn remove_group_member(
+    state: tauri::State<'_, SharedState>,
+    group_id: String,
+    userid: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.remove_member(&group_id, &userid).await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn rename_group(
+    state: tauri::State<'_, SharedState>,
+    group_id: String,
+    name: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.rename_group(&group_id, &name).await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn leave_group(
+    state: tauri::State<'_, SharedState>,
+    group_id: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.leave_group(&group_id).await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_relays(
+    state: tauri::State<'_, SharedState>,
+    addrs_csv: String,
+) -> Result<Value, String> {
+    let nodes = parse_nodes_env(&addrs_csv);
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let config_dir = inner.config_dir.clone();
+    // write nodes.json as array of strings (simple format)
+    let file = json!(nodes.iter().map(|n| n.addr.clone()).collect::<Vec<_>>());
+    let path = config_dir.join("nodes.json");
+    if let Ok(s) = serde_json::to_string(&file) {
+        if std::fs::create_dir_all(&config_dir).is_ok() {
+            let _ = std::fs::write(&path, s);
+        }
+    }
+    if let Some(core) = &mut inner.core {
+        core.nodes = nodes;
+        let _ = core.poll_all().await;
+    }
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(json!({"nodes": inner.core.as_ref().map(|c| c.nodes.len()).unwrap_or(0)}))
+}
+
+#[tauri::command]
+async fn set_display_name(
+    state: tauri::State<'_, SharedState>,
+    name: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.state.display_name = name;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn run() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--node") {
+        return; // handled in main.rs
+    }
+    tauri::Builder::default()
+        .setup(|app| {
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| PathBuf::from("roat-data"));
+            let config_dir = app
+                .path()
+                .app_config_dir()
+                .unwrap_or_else(|_| data_dir.clone());
+            std::fs::create_dir_all(&data_dir).ok();
+            std::fs::create_dir_all(&config_dir).ok();
+            app.manage(SharedState {
+                inner: Arc::new(Mutex::new(Inner {
+                    core: None,
+                    auth_mode: None,
+                    state_key: None,
+                    device_key_bytes: None,
+                    ui_locked: false,
+                    hubs: load_hubs_file(&config_dir.join("hubs.json").to_string_lossy()),
+                    directory: Vec::new(),
+                    data_dir,
+                    config_dir,
+                    gen: 0,
+                })),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_status,
+            get_snapshot,
+            generate_recovery_phrase,
+            create_identity,
+            restore_identity,
+            unlock,
+            unlock_auto,
+            delete_device_key,
+            export_state_backup,
+            import_state_backup,
+            set_hubs,
+            refresh_directory,
+            delete_conversation,
+            set_lock_pin,
+            remove_lock_pin,
+            set_lock_timeout,
+            lock_ui,
+            unlock_pin,
+            forget_account,
+            lock_cmd,
+            export_card,
+            add_contact,
+            send_dm,
+            send_edit,
+            send_delete_msg,
+            send_reaction,
+            send_typing,
+            forward_msg,
+            set_pinned,
+            set_archived,
+            download_attachment,
+            poll_now,
+            read_conversation,
+            create_group,
+            accept_group,
+            send_group,
+            add_group_member,
+            remove_group_member,
+            rename_group,
+            leave_group,
+            set_relays,
+            set_display_name
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running roat");
+}

@@ -1,0 +1,16 @@
+services:
+  roat-node:
+    build: .
+    image: roat-node:latest
+    container_name: roat-node
+    restart: unless-stopped
+    ports:
+      - "4001:4001"
+    environment:
+      ROAT_BIND: "0.0.0.0:4001"
+      ROAT_NODE_DIR: "/var/lib/roat-node"
+    volumes:
+      - roat-node-data:/var/lib/roat-node
+
+volumes:
+  roat-node-data:

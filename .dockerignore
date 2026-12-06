@@ -1,0 +1,8 @@
+target/
+frontend/node_modules/
+frontend/dist/
+dist/
+.git/
+*.log
+roat-node-data/
+PLAN.md

@@ -1,9 +1,7 @@
 use roat_core::engine::Core;
 use roat_core::identity::Identity;
 use roat_core::proto::RelayNode;
-use roat_core::state::{
-    create_random_state_key, load_sealed_v2_device, save_sealed_v2, AppState,
-};
+use roat_core::state::{create_random_state_key, load_sealed_v2_device, save_sealed_v2, AppState};
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::PathBuf;
@@ -37,17 +35,21 @@ fn reply_text(body: &str) -> String {
 
 #[tokio::main]
 async fn main() {
-    let dir = PathBuf::from(
-        std::env::var("ROAT_BOT_DIR").unwrap_or_else(|_| "bot-data".into()),
-    );
+    let dir = PathBuf::from(std::env::var("ROAT_BOT_DIR").unwrap_or_else(|_| "bot-data".into()));
     std::fs::create_dir_all(&dir).ok();
     let addr = std::env::var("ROAT_BOT_ADDR").unwrap_or_else(|_| "127.0.0.1:4001".into());
-    let nodes = vec![RelayNode { id: "local".into(), addr: addr.clone() }];
+    let nodes = vec![RelayNode {
+        id: "local".into(),
+        addr: addr.clone(),
+    }];
 
     // identity: phrase file (create once)
     let phrase_path = dir.join("phrase.txt");
     let phrase = if phrase_path.exists() {
-        std::fs::read_to_string(&phrase_path).unwrap_or_default().trim().to_string()
+        std::fs::read_to_string(&phrase_path)
+            .unwrap_or_default()
+            .trim()
+            .to_string()
     } else {
         let p = Identity::generate_phrase_only().expect("phrase gen");
         write_0600(&phrase_path, p.as_bytes());
@@ -83,7 +85,10 @@ async fn main() {
         }
         Err(_) => {
             println!("BOT_SESSION_NEW userid={}", identity.userid);
-            (Core::new(identity, AppState::default(), nodes), create_random_state_key())
+            (
+                Core::new(identity, AppState::default(), nodes),
+                create_random_state_key(),
+            )
         }
     };
     core.state.display_name = "fable bot".into();
@@ -127,15 +132,17 @@ async fn main() {
         let had_fresh = !fresh.is_empty();
         for (conv, m) in fresh {
             seen.insert(m.id.clone());
-            let Some(from) = m.from_userid.clone() else { continue };
+            let Some(from) = m.from_userid.clone() else {
+                continue;
+            };
             if m.deleted {
                 continue;
             }
-            println!("BOT_GOT_DM from={} body={:?}", from, m.body);
+            println!("BOT_GOT_DM id={} body_len={}", m.id, m.body.len());
             let _ = core.send_reaction(&conv, &m.id, "👍").await;
             let reply = reply_text(&m.body);
             match core.send_dm(&from, &reply).await {
-                Ok(_) => println!("BOT_REPLIED {}", reply),
+                Ok(_) => println!("BOT_REPLIED reply_len={}", reply.len()),
                 Err(e) => println!("BOT_REPLY_FAILED {e}"),
             }
         }

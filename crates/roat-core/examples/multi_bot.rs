@@ -14,7 +14,10 @@ fn ms(t: Instant) -> u128 {
 #[tokio::main]
 async fn main() {
     let addr = std::env::var("ROAT_LIVE_ADDR").expect("ROAT_LIVE_ADDR");
-    let nodes = vec![RelayNode { id: "bots".into(), addr }];
+    let nodes = vec![RelayNode {
+        id: "bots".into(),
+        addr,
+    }];
     let mut timings: Vec<(String, u128)> = Vec::new();
     let log = |label: &str, v: u128, timings: &mut Vec<(String, u128)>| {
         println!("{label:44} {v:>6} ms");
@@ -69,9 +72,22 @@ async fn main() {
         }
         bots[to].1.poll_all().await.unwrap();
         let d = ms(t);
-        let hist = bots[to].1.state.history.get(&bots[from].1.identity.userid).cloned().unwrap_or_default();
-        assert!(hist.iter().any(|m| m.id == msgid && m.body == body), "dm {from_name}->{to_name} delivered");
-        log(&format!("dm {from_name}->{to_name} send+deliver"), d, &mut timings);
+        let hist = bots[to]
+            .1
+            .state
+            .history
+            .get(&bots[from].1.identity.userid)
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            hist.iter().any(|m| m.id == msgid && m.body == body),
+            "dm {from_name}->{to_name} delivered"
+        );
+        log(
+            &format!("dm {from_name}->{to_name} send+deliver"),
+            d,
+            &mut timings,
+        );
     }
 
     // ---- feature pass alice -> bob ----
@@ -81,24 +97,70 @@ async fn main() {
     let carol_id = bots[carol_i].1.identity.userid.clone();
 
     let t = Instant::now();
-    bots[alice_i].1.send_edit(&bob_id, &first_dm_id, "hello bob (edited)", vec![]).await.unwrap();
+    bots[alice_i]
+        .1
+        .send_edit(&bob_id, &first_dm_id, "hello bob (edited)", vec![])
+        .await
+        .unwrap();
     bots[bob_i].1.poll_all().await.unwrap();
-    let m = bots[bob_i].1.state.history.get(&alice_id).unwrap().iter().find(|m| m.id == first_dm_id).unwrap().clone();
+    let m = bots[bob_i]
+        .1
+        .state
+        .history
+        .get(&alice_id)
+        .unwrap()
+        .iter()
+        .find(|m| m.id == first_dm_id)
+        .unwrap()
+        .clone();
     assert_eq!(m.body, "hello bob (edited)");
     assert!(m.edited);
     log("dm edit propagate", ms(t), &mut timings);
 
     let t = Instant::now();
-    bots[alice_i].1.send_reaction(&bob_id, &first_dm_id, "👍").await.unwrap();
+    bots[alice_i]
+        .1
+        .send_reaction(&bob_id, &first_dm_id, "👍")
+        .await
+        .unwrap();
     bots[bob_i].1.poll_all().await.unwrap();
-    let m = bots[bob_i].1.state.history.get(&alice_id).unwrap().iter().find(|m| m.id == first_dm_id).unwrap().clone();
+    let m = bots[bob_i]
+        .1
+        .state
+        .history
+        .get(&alice_id)
+        .unwrap()
+        .iter()
+        .find(|m| m.id == first_dm_id)
+        .unwrap()
+        .clone();
     assert_eq!(m.reactions.get(&alice_id).map(|s| s.as_str()), Some("👍"));
     log("dm reaction propagate", ms(t), &mut timings);
 
     let t = Instant::now();
-    let reply_id = bots[alice_i].1.send_dm_rich(&bob_id, "replying to that", Some(&first_dm_id), None, None, vec![]).await.unwrap();
+    let reply_id = bots[alice_i]
+        .1
+        .send_dm_rich(
+            &bob_id,
+            "replying to that",
+            Some(&first_dm_id),
+            None,
+            None,
+            vec![],
+        )
+        .await
+        .unwrap();
     bots[bob_i].1.poll_all().await.unwrap();
-    let rm = bots[bob_i].1.state.history.get(&alice_id).unwrap().iter().find(|m| m.id == reply_id).unwrap().clone();
+    let rm = bots[bob_i]
+        .1
+        .state
+        .history
+        .get(&alice_id)
+        .unwrap()
+        .iter()
+        .find(|m| m.id == reply_id)
+        .unwrap()
+        .clone();
     assert_eq!(rm.reply_to.as_deref(), Some(first_dm_id.as_str()));
     log("dm reply propagate", ms(t), &mut timings);
 
@@ -109,14 +171,28 @@ async fn main() {
             &bob_id,
             "see attached",
             None,
-            Some(FileData { name: "hello.txt".into(), mime: "text/plain".into(), size: 13, data_b64: "ZmlsZS1jb250ZW50IQ".into() }),
+            Some(FileData {
+                name: "hello.txt".into(),
+                mime: "text/plain".into(),
+                size: 13,
+                data_b64: "ZmlsZS1jb250ZW50IQ".into(),
+            }),
             None,
             vec![],
         )
         .await
         .unwrap();
     bots[bob_i].1.poll_all().await.unwrap();
-    let fm = bots[bob_i].1.state.history.get(&alice_id).unwrap().iter().find(|m| m.id == file_id).unwrap().clone();
+    let fm = bots[bob_i]
+        .1
+        .state
+        .history
+        .get(&alice_id)
+        .unwrap()
+        .iter()
+        .find(|m| m.id == file_id)
+        .unwrap()
+        .clone();
     assert_eq!(fm.file.as_ref().map(|f| f.name.as_str()), Some("hello.txt"));
     log("dm file(13B) propagate", ms(t), &mut timings);
 
@@ -127,23 +203,53 @@ async fn main() {
     log("typing indicator propagate", ms(t), &mut timings);
 
     let t = Instant::now();
-    bots[alice_i].1.forward_message(&bob_id, &first_dm_id, &carol_id).await.unwrap();
+    bots[alice_i]
+        .1
+        .forward_message(&bob_id, &first_dm_id, &carol_id)
+        .await
+        .unwrap();
     bots[carol_i].1.poll_all().await.unwrap();
-    let chist = bots[carol_i].1.state.history.get(&alice_id).cloned().unwrap_or_default();
-    let fwd = chist.iter().find(|m| m.forward_from.as_deref() == Some(alice_id.as_str())).expect("forwarded msg");
+    let chist = bots[carol_i]
+        .1
+        .state
+        .history
+        .get(&alice_id)
+        .cloned()
+        .unwrap_or_default();
+    let fwd = chist
+        .iter()
+        .find(|m| m.forward_from.as_deref() == Some(alice_id.as_str()))
+        .expect("forwarded msg");
     assert!(fwd.body.contains("edited"));
     log("dm forward alice->carol", ms(t), &mut timings);
 
     let t = Instant::now();
-    bots[alice_i].1.send_delete(&bob_id, &reply_id).await.unwrap();
+    bots[alice_i]
+        .1
+        .send_delete(&bob_id, &reply_id)
+        .await
+        .unwrap();
     bots[bob_i].1.poll_all().await.unwrap();
-    let dm = bots[bob_i].1.state.history.get(&alice_id).unwrap().iter().find(|m| m.id == reply_id).unwrap().clone();
+    let dm = bots[bob_i]
+        .1
+        .state
+        .history
+        .get(&alice_id)
+        .unwrap()
+        .iter()
+        .find(|m| m.id == reply_id)
+        .unwrap()
+        .clone();
     assert!(dm.deleted);
     log("dm delete propagate", ms(t), &mut timings);
 
     // ---- group lifecycle ----
     let t = Instant::now();
-    let gid = bots[alice_i].1.create_group("ops room", &[bob_id.clone(), carol_id.clone()]).await.unwrap();
+    let gid = bots[alice_i]
+        .1
+        .create_group("ops room", &[bob_id.clone(), carol_id.clone()])
+        .await
+        .unwrap();
     bots[bob_i].1.poll_all().await.unwrap();
     bots[carol_i].1.poll_all().await.unwrap();
     bots[bob_i].1.accept_group(&gid).unwrap();
@@ -151,22 +257,52 @@ async fn main() {
     log("group create+invites+accepts", ms(t), &mut timings);
 
     let t = Instant::now();
-    bots[alice_i].1.send_group(&gid, "ops standup notes").await.unwrap();
+    bots[alice_i]
+        .1
+        .send_group(&gid, "ops standup notes")
+        .await
+        .unwrap();
     bots[bob_i].1.poll_all().await.unwrap();
     bots[carol_i].1.poll_all().await.unwrap();
     for b in [bob_i, carol_i] {
-        let gh = bots[b].1.state.history.get(&format!("group:{gid}")).cloned().unwrap_or_default();
+        let gh = bots[b]
+            .1
+            .state
+            .history
+            .get(&format!("group:{gid}"))
+            .cloned()
+            .unwrap_or_default();
         assert!(gh.iter().any(|m| m.body == "ops standup notes"));
     }
     log("group msg alice->bob+carol", ms(t), &mut timings);
 
     let t = Instant::now();
-    bots[alice_i].1.remove_member(&gid, &carol_id).await.unwrap();
-    bots[alice_i].1.send_group(&gid, "after removal").await.unwrap();
+    bots[alice_i]
+        .1
+        .remove_member(&gid, &carol_id)
+        .await
+        .unwrap();
+    bots[alice_i]
+        .1
+        .send_group(&gid, "after removal")
+        .await
+        .unwrap();
     bots[bob_i].1.poll_all().await.unwrap();
     bots[carol_i].1.poll_all().await.unwrap();
-    let bh = bots[bob_i].1.state.history.get(&format!("group:{gid}")).cloned().unwrap_or_default();
-    let ch = bots[carol_i].1.state.history.get(&format!("group:{gid}")).cloned().unwrap_or_default();
+    let bh = bots[bob_i]
+        .1
+        .state
+        .history
+        .get(&format!("group:{gid}"))
+        .cloned()
+        .unwrap_or_default();
+    let ch = bots[carol_i]
+        .1
+        .state
+        .history
+        .get(&format!("group:{gid}"))
+        .cloned()
+        .unwrap_or_default();
     assert!(bh.iter().any(|m| m.body == "after removal"));
     assert!(!ch.iter().any(|m| m.body == "after removal"));
     log("group remove member + msg", ms(t), &mut timings);
@@ -179,13 +315,23 @@ async fn main() {
     println!("pin/archive: ok");
 
     // ---- sealed persistence: save, device auto-unlock load, seed load, restore ----
-    let path = std::env::temp_dir().join("roat-multibot.sealed").to_string_lossy().to_string();
+    let path = std::env::temp_dir()
+        .join("roat-multibot.sealed")
+        .to_string_lossy()
+        .to_string();
     let device_key = [99u8; 32];
     let state_key = create_random_state_key();
     bots[alice_i].1.state.lock_enabled = true;
     bots[alice_i].1.state.lock_timeout_sec = 300;
     let t = Instant::now();
-    save_sealed_v2(&path, &state_key, &bots[alice_i].1.identity.entropy, &device_key, &bots[alice_i].1.state).unwrap();
+    save_sealed_v2(
+        &path,
+        &state_key,
+        &bots[alice_i].1.identity.entropy,
+        &device_key,
+        &bots[alice_i].1.state,
+    )
+    .unwrap();
     log("sealed v2 save", ms(t), &mut timings);
 
     let t = Instant::now();

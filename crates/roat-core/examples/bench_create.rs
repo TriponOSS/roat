@@ -4,7 +4,9 @@ use roat_core::state::{
 };
 use std::time::Instant;
 
-fn ms(t: Instant) -> u128 { t.elapsed().as_millis() }
+fn ms(t: Instant) -> u128 {
+    t.elapsed().as_millis()
+}
 
 fn main() {
     let t = Instant::now();
@@ -13,11 +15,20 @@ fn main() {
 
     let t = Instant::now();
     let id = Identity::from_phrase(&phrase).unwrap();
-    println!("from_phrase (full derive): {} ms userid={}", ms(t), id.userid);
+    println!(
+        "from_phrase (full derive): {} ms userid={}",
+        ms(t),
+        id.userid
+    );
 
-    let path = std::env::temp_dir().join("roat-bench.sealed").to_string_lossy().to_string();
-    let mut state = AppState::default();
-    state.identity_entropy_b64 = xsro_rs::b64u_encode(&id.entropy);
+    let path = std::env::temp_dir()
+        .join("roat-bench.sealed")
+        .to_string_lossy()
+        .to_string();
+    let state = AppState {
+        identity_entropy_b64: xsro_rs::b64u_encode(&id.entropy),
+        ..AppState::default()
+    };
 
     let t = Instant::now();
     save_sealed_mode(&path, "bench passphrase", &state, "passphrase").unwrap();
@@ -32,7 +43,12 @@ fn main() {
 
     let t = Instant::now();
     let (loaded, mode, _s) = load_sealed_with_key(&path, &key).unwrap();
-    println!("seal_load_cached_key: {} ms mode={} name={:?}", ms(t), mode, loaded.display_name);
+    println!(
+        "seal_load_cached_key: {} ms mode={} name={:?}",
+        ms(t),
+        mode,
+        loaded.display_name
+    );
 
     // message crypto roundtrip x3 with cached secret material
     let recip = xsro_rs::generate_recipient();

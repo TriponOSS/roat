@@ -11,6 +11,15 @@ services:
       ROAT_NODE_DIR: "/var/lib/roat-node"
     volumes:
       - roat-node-data:/var/lib/roat-node
+    mem_limit: 512m
+    cap_drop:
+      - ALL
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    tmpfs:
+      - /tmp
 
 volumes:
   roat-node-data:

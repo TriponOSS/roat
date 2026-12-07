@@ -8,7 +8,11 @@ fn b64u(bytes: &[u8]) -> String {
     let mut out = String::new();
     for chunk in bytes.chunks(3) {
         let n = chunk.len();
-        let buf = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let buf = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
         out.push(ALPHA[(buf[0] >> 2) as usize] as char);
         out.push(ALPHA[(((buf[0] & 0x3) << 4) | (buf[1] >> 4)) as usize] as char);
         if n > 1 {
@@ -72,17 +76,27 @@ async fn http_poll_roundtrip_against_loopback_worker() {
     let id = Identity::from_entropy(&[3u8; 32]).unwrap();
     let token = "loopback-token";
     let ts = now_ms();
-    let sig_b64 = b64u(&id.ed_sign(poll_sig_msg(token, ts).as_bytes()));
+    let sig_b64 = b64u(&id.ed_sign(&poll_sig_msg(token, ts)));
     let resp = send_req(
         &format!("http://{addr}"),
-        &ClientReq::Poll { token: token.into(), ts, sig_b64 },
+        &ClientReq::Poll {
+            token: token.into(),
+            ts,
+            sig_b64,
+        },
     )
     .await
     .expect("http poll roundtrip");
-    assert!(matches!(resp, RelayResp::OkPoll { messages } if messages.is_empty()));
+    assert!(
+        matches!(resp, RelayResp::OkPoll { messages, has_more } if messages.is_empty() && !has_more)
+    );
 
     let req = server.await.unwrap();
-    assert!(req.starts_with("POST /relay "), "request line: {}", req.lines().next().unwrap_or(""));
+    assert!(
+        req.starts_with("POST /relay "),
+        "request line: {}",
+        req.lines().next().unwrap_or("")
+    );
     assert!(req.contains(r#""kind":"poll""#), "request body: {req}");
 }
 
@@ -97,13 +111,20 @@ async fn live_https_worker_poll_unregistered() {
     let id = Identity::from_entropy(&[9u8; 32]).unwrap();
     let token = "live-https-test-token";
     let ts = now_ms();
-    let sig_b64 = b64u(&id.ed_sign(poll_sig_msg(token, ts).as_bytes()));
-    let resp = send_req(&node, &ClientReq::Poll { token: token.into(), ts, sig_b64 })
-        .await
-        .expect("live https poll");
+    let sig_b64 = b64u(&id.ed_sign(&poll_sig_msg(token, ts)));
+    let resp = send_req(
+        &node,
+        &ClientReq::Poll {
+            token: token.into(),
+            ts,
+            sig_b64,
+        },
+    )
+    .await
+    .expect("live https poll");
     let resp_json = serde_json::to_string(&resp).unwrap_or_default();
     assert!(
-        matches!(&resp, RelayResp::Err { error } if error == "mailbox not registered"),
+        matches!(&resp, RelayResp::Err { error } if error == "unauthorized"),
         "unexpected live resp: {resp_json}"
     );
 }

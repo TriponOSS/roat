@@ -3,12 +3,24 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use xsro_rs::{EnvelopeV3, ReplayStore};
 
-use crate::identity::{derive_userid, mailbox_token, now_ms, ContactCard, Identity, Result};
+use crate::identity::{derive_userid, now_ms, signer_mailbox_token, ContactCard, Identity, Result};
 use crate::proto::{send_req, ClientReq, RelayNode, RelayResp};
 use crate::state::{
     new_local_id, AppState, Contact, FileData, FriendRequest, GroupDescriptor, GroupMember,
     GroupState, HistoryMsg, OutboxEntry,
 };
+
+/// Exponential backoff after a failed delivery: 8s * 2^attempts capped at
+/// 15min, plus deterministic jitter (0..1000ms) derived from the entry id.
+fn outbox_next_attempt(attempts: u32, id: &str) -> u64 {
+    let mut h = Sha256::new();
+    h.update(id.as_bytes());
+    let d = h.finalize();
+    let jitter = ((d[0] as u64) << 8 | d[1] as u64) % 1000;
+    let shift = attempts.min(10);
+    let backoff = (8000u64 << shift).min(15 * 60 * 1000);
+    now_ms() + backoff + jitter
+}
 
 struct StateReplay {
     set: HashSet<String>,
@@ -69,7 +81,12 @@ struct Inner {
 
 impl Inner {
     fn new(kind: &str) -> Self {
-        Self { v: 1, kind: kind.to_string(), ts: Some(now_ms()), ..Default::default() }
+        Self {
+            v: 1,
+            kind: kind.to_string(),
+            ts: Some(now_ms()),
+            ..Default::default()
+        }
     }
 }
 
@@ -112,21 +129,46 @@ pub struct Core {
     /// addr -> last register/poll outcome, in-memory only
     pub node_status: HashMap<String, NodeStatus>,
     /// Node addrs this session already registered on (poll skips the extra
-    /// register round-trip; evicted when a node says "not registered").
+    /// register round-trip; evicted when a node says "unauthorized").
     pub registered_nodes: HashSet<String>,
+    /// Last poll timestamp used; bumped monotonically so rapid successive
+    /// polls never reuse a signature (relay replay window).
+    pub last_poll_ts: u64,
 }
 
 impl Core {
     pub fn new(identity: Identity, state: AppState, nodes: Vec<RelayNode>) -> Self {
-        Self { identity, state, nodes, typing: HashMap::new(), node_status: HashMap::new(), registered_nodes: HashSet::new() }
+        Self {
+            identity,
+            state,
+            nodes,
+            typing: HashMap::new(),
+            node_status: HashMap::new(),
+            registered_nodes: HashSet::new(),
+            last_poll_ts: 0,
+        }
     }
 
     fn set_node_ok(&mut self, addr: &str) {
-        self.node_status.insert(addr.to_string(), NodeStatus { ok: true, error: None, at_ms: now_ms() });
+        self.node_status.insert(
+            addr.to_string(),
+            NodeStatus {
+                ok: true,
+                error: None,
+                at_ms: now_ms(),
+            },
+        );
     }
 
     fn set_node_err(&mut self, addr: &str, error: String) {
-        self.node_status.insert(addr.to_string(), NodeStatus { ok: false, error: Some(error), at_ms: now_ms() });
+        self.node_status.insert(
+            addr.to_string(),
+            NodeStatus {
+                ok: false,
+                error: Some(error),
+                at_ms: now_ms(),
+            },
+        );
     }
 
     /// Per-node status in configured-node order; nodes never checked report "unknown".
@@ -140,7 +182,12 @@ impl Core {
                     error: s.error.clone(),
                     at_ms: s.at_ms,
                 },
-                None => NodeStatusView { addr: n.addr.clone(), state: "unknown", error: None, at_ms: 0 },
+                None => NodeStatusView {
+                    addr: n.addr.clone(),
+                    state: "unknown",
+                    error: None,
+                    at_ms: 0,
+                },
             })
             .collect()
     }
@@ -155,7 +202,13 @@ impl Core {
         match self.relay_for(userid) {
             Ok(n) => {
                 let state = match self.node_status.get(&n.addr) {
-                    Some(s) => if s.ok { "ok" } else { "err" },
+                    Some(s) => {
+                        if s.ok {
+                            "ok"
+                        } else {
+                            "err"
+                        }
+                    }
                     None => "unknown",
                 };
                 (Some(n.addr), state)
@@ -179,7 +232,11 @@ impl Core {
                 None => {}
             }
         }
-        if any_err { "err" } else { "unknown" }
+        if any_err {
+            "err"
+        } else {
+            "unknown"
+        }
     }
 
     pub fn my_card_json(&self) -> String {
@@ -194,7 +251,9 @@ impl Core {
             return Err("cannot add yourself".into());
         }
         let contact = Contact::from_card(card, petname.to_string());
-        self.state.contacts.insert(contact.userid.clone(), contact.clone());
+        self.state
+            .contacts
+            .insert(contact.userid.clone(), contact.clone());
         Ok(contact)
     }
 
@@ -209,29 +268,17 @@ impl Core {
         Ok(self.nodes[idx].clone())
     }
 
-    /// Deterministic mailbox placement: up to 3 nodes closest by
-    /// SHA256(userid || addr). Same recipient always maps to same set.
-    fn relay_for_all(&self, userid: &str) -> Vec<RelayNode> {
-        let mut scored: Vec<(Vec<u8>, RelayNode)> = self
-            .nodes
-            .iter()
-            .map(|n| {
-                let mut h = Sha256::new();
-                h.update(userid.as_bytes());
-                h.update(n.addr.as_bytes());
-                (h.finalize().to_vec(), n.clone())
-            })
-            .collect();
-        scored.sort_by(|a, b| a.0.cmp(&b.0));
-        scored.into_iter().take(3).map(|(_, n)| n).collect()
-    }
-
     async fn register_on(&self, node: &RelayNode) -> Result<()> {
         let ts = now_ms();
-        let sig = self.identity.ed_sign(crate::proto::register_sig_msg(&self.identity.mailbox_token, ts).as_bytes());
+        let sig = self.identity.ed_sign(&crate::proto::register_sig_msg(
+            &self.identity.mailbox_token,
+            ts,
+        ));
         let req = ClientReq::Register {
             token: self.identity.mailbox_token.clone(),
+            userid: self.identity.signer_userid(),
             signer_ed_b64: self.identity.ed_public_b64(),
+            signer_pq_b64: self.identity.pq_public_b64(),
             ts,
             sig_b64: xsro_rs::b64u_encode(&sig),
         };
@@ -241,8 +288,6 @@ impl Core {
             _ => Err("unexpected relay response".into()),
         }
     }
-
-
 
     fn encrypt_inner(&self, to: &Contact, inner: &Inner) -> Result<EnvelopeV3> {
         let plain = serde_json::to_vec(inner).map_err(|e| e.to_string())?;
@@ -259,7 +304,7 @@ impl Core {
             return Err("contact gone".into());
         };
         let node = self.relay_for(&entry.to_userid)?;
-        let token = mailbox_token(&entry.to_userid);
+        let token = signer_mailbox_token(&contact.signer_public);
         let req = ClientReq::Deposit {
             token,
             recipient_signer_ed_b64: xsro_rs::b64u_encode(&contact.signer_public.ed25519),
@@ -280,11 +325,12 @@ impl Core {
                 Ok(true)
             }
             Ok(RelayResp::Err { error }) => {
-                if error.contains("not registered") {
+                if error == "unauthorized" || error.contains("not registered") {
                     self.registered_nodes.remove(&node.addr);
                 }
                 if let Some(e) = self.state.outbox.iter_mut().find(|e| e.id == entry_id) {
                     e.attempts += 1;
+                    e.next_attempt_ms = outbox_next_attempt(e.attempts, &e.id);
                 }
                 Err(error)
             }
@@ -292,6 +338,7 @@ impl Core {
             Err(e) => {
                 if let Some(en) = self.state.outbox.iter_mut().find(|x| x.id == entry_id) {
                     en.attempts += 1;
+                    en.next_attempt_ms = outbox_next_attempt(en.attempts, &en.id);
                 }
                 Err(e)
             }
@@ -310,6 +357,7 @@ impl Core {
             to_userid: to_userid.to_string(),
             envelope,
             attempts: 0,
+            next_attempt_ms: 0,
             history_id,
         });
         let entry_id = self.state.outbox.last().unwrap().id.clone();
@@ -318,14 +366,21 @@ impl Core {
     }
 
     async fn deliver_once(&self, to_userid: &str, envelope: EnvelopeV3) -> bool {
-        let Some(contact) = self.state.contacts.get(to_userid) else { return false };
-        let Ok(node) = self.relay_for(to_userid) else { return false };
+        let Some(contact) = self.state.contacts.get(to_userid) else {
+            return false;
+        };
+        let Ok(node) = self.relay_for(to_userid) else {
+            return false;
+        };
         let req = ClientReq::Deposit {
-            token: mailbox_token(to_userid),
+            token: signer_mailbox_token(&contact.signer_public),
             recipient_signer_ed_b64: xsro_rs::b64u_encode(&contact.signer_public.ed25519),
             envelope,
         };
-        matches!(send_req(&node.addr, &req).await, Ok(RelayResp::OkDeposit { .. }))
+        matches!(
+            send_req(&node.addr, &req).await,
+            Ok(RelayResp::OkDeposit { .. })
+        )
     }
 
     fn resolve_reply(&self, reply_to_id: &str) -> (Option<String>, Option<String>) {
@@ -348,11 +403,15 @@ impl Core {
     }
 
     pub fn find_msg(&self, conv: &str, id: &str) -> Option<HistoryMsg> {
-        self.state.history.get(conv).and_then(|v| v.iter().find(|m| m.id == id).cloned())
+        self.state
+            .history
+            .get(conv)
+            .and_then(|v| v.iter().find(|m| m.id == id).cloned())
     }
 
     pub async fn send_dm(&mut self, to_userid: &str, body: &str) -> Result<String> {
-        self.send_dm_rich(to_userid, body, None, None, None, Vec::new()).await
+        self.send_dm_rich(to_userid, body, None, None, None, Vec::new())
+            .await
     }
 
     pub async fn send_dm_rich(
@@ -380,7 +439,12 @@ impl Core {
         self.apply_reply(&mut inner, reply_to_id);
         let envelope = self.encrypt_inner(&contact, &inner)?;
         let msgid = envelope.message_id.clone();
-        let mut h = hist(msgid.clone(), "out", Some(self.identity.userid.clone()), body.to_string());
+        let mut h = hist(
+            msgid.clone(),
+            "out",
+            Some(self.identity.userid.clone()),
+            body.to_string(),
+        );
         h.reply_to = inner.reply_to.clone();
         h.reply_from = inner.reply_from.clone();
         h.reply_body = inner.reply_body.clone();
@@ -388,12 +452,20 @@ impl Core {
         h.file = file;
         h.mentions = mentions;
         self.state.push_history(to_userid, h);
-        self.queue_and_try(to_userid, envelope, Some(msgid.clone())).await?;
+        self.queue_and_try(to_userid, envelope, Some(msgid.clone()))
+            .await?;
         Ok(msgid)
     }
 
     pub async fn retry_outbox(&mut self) -> usize {
-        let ids: Vec<String> = self.state.outbox.iter().map(|e| e.id.clone()).collect();
+        let now = now_ms();
+        let ids: Vec<String> = self
+            .state
+            .outbox
+            .iter()
+            .filter(|e| e.next_attempt_ms <= now)
+            .map(|e| e.id.clone())
+            .collect();
         let mut delivered = 0;
         for id in ids {
             if self.deliver_entry(&id).await.unwrap_or(false) {
@@ -411,7 +483,8 @@ impl Core {
             .cloned()
             .ok_or("unknown contact")?;
         let envelope = self.encrypt_inner(&contact, &inner)?;
-        self.queue_and_try(to_userid, envelope, inner.client_msg_id.clone()).await
+        self.queue_and_try(to_userid, envelope, inner.client_msg_id.clone())
+            .await
     }
 
     pub async fn send_typing(&mut self, to_userid: &str) -> Result<()> {
@@ -433,15 +506,25 @@ impl Core {
 
     async fn send_typing_signal(&mut self, conv: &str, kind: &str) -> Result<()> {
         if let Some(gid) = conv.strip_prefix("group:") {
-            let Some(g) = self.state.groups.get(gid).cloned() else { return Ok(()) };
+            let Some(g) = self.state.groups.get(gid).cloned() else {
+                return Ok(());
+            };
             let mut inner = Inner::new(kind);
             inner.group_id = Some(gid.to_string());
             let my = self.identity.userid.clone();
-            let rcpts: Vec<String> = g.descriptor.members.iter().map(|m| m.userid.clone()).filter(|u| u != &my).collect();
+            let rcpts: Vec<String> = g
+                .descriptor
+                .members
+                .iter()
+                .map(|m| m.userid.clone())
+                .filter(|u| u != &my)
+                .collect();
             self.fanout(&rcpts, inner).await;
             Ok(())
         } else {
-            let Some(contact) = self.state.contacts.get(conv).cloned() else { return Ok(()) };
+            let Some(contact) = self.state.contacts.get(conv).cloned() else {
+                return Ok(());
+            };
             let env = self.encrypt_inner(&contact, &Inner::new(kind))?;
             let _ = self.deliver_once(conv, env).await;
             Ok(())
@@ -470,9 +553,18 @@ impl Core {
         }
     }
 
-    pub async fn send_edit(&mut self, conv: &str, target_id: &str, new_body: &str, mentions: Vec<String>) -> Result<()> {
+    pub async fn send_edit(
+        &mut self,
+        conv: &str,
+        target_id: &str,
+        new_body: &str,
+        mentions: Vec<String>,
+    ) -> Result<()> {
         if let Some(msgs) = self.state.history.get_mut(conv) {
-            if let Some(m) = msgs.iter_mut().find(|m| m.id == target_id && m.dir == "out") {
+            if let Some(m) = msgs
+                .iter_mut()
+                .find(|m| m.id == target_id && m.dir == "out")
+            {
                 m.body = new_body.to_string();
                 m.edited = true;
                 m.mentions = mentions.clone();
@@ -516,7 +608,8 @@ impl Core {
                 if emoji.is_empty() {
                     m.reactions.remove(&self.identity.userid.clone());
                 } else {
-                    m.reactions.insert(self.identity.userid.clone(), emoji.to_string());
+                    m.reactions
+                        .insert(self.identity.userid.clone(), emoji.to_string());
                 }
             }
         }
@@ -531,7 +624,12 @@ impl Core {
         Ok(())
     }
 
-    pub async fn forward_message(&mut self, src_conv: &str, msg_id: &str, dest_conv: &str) -> Result<String> {
+    pub async fn forward_message(
+        &mut self,
+        src_conv: &str,
+        msg_id: &str,
+        dest_conv: &str,
+    ) -> Result<String> {
         let src = self
             .find_msg(src_conv, msg_id)
             .ok_or("source message not found")?;
@@ -540,9 +638,25 @@ impl Core {
         }
         let from_label = src.from_userid.clone().unwrap_or_default();
         if let Some(gid) = dest_conv.strip_prefix("group:") {
-            self.send_group_rich(gid, &src.body, None, src.file.clone(), Some(from_label), Vec::new()).await
+            self.send_group_rich(
+                gid,
+                &src.body,
+                None,
+                src.file.clone(),
+                Some(from_label),
+                Vec::new(),
+            )
+            .await
         } else {
-            self.send_dm_rich(dest_conv, &src.body, None, src.file.clone(), Some(from_label), Vec::new()).await
+            self.send_dm_rich(
+                dest_conv,
+                &src.body,
+                None,
+                src.file.clone(),
+                Some(from_label),
+                Vec::new(),
+            )
+            .await
         }
     }
 
@@ -588,8 +702,19 @@ impl Core {
         // Fetch from all nodes concurrently (one shared signature: the poll
         // message only depends on mailbox token + timestamp), then process
         // sequentially below since state mutation needs &mut self.
-        let fetch_ts = now_ms();
-        let fetch_sig = xsro_rs::b64u_encode(&self.identity.ed_sign(crate::proto::poll_sig_msg(&self.identity.mailbox_token, fetch_ts).as_bytes()));
+        let fetch_ts = {
+            let t = now_ms();
+            if t <= self.last_poll_ts {
+                self.last_poll_ts + 1
+            } else {
+                t
+            }
+        };
+        self.last_poll_ts = fetch_ts;
+        let fetch_sig = xsro_rs::b64u_encode(&self.identity.ed_sign(&crate::proto::poll_sig_msg(
+            &self.identity.mailbox_token,
+            fetch_ts,
+        )));
         let fetch_token = self.identity.mailbox_token.clone();
         let mut joinset = tokio::task::JoinSet::new();
         for node in self.nodes.clone() {
@@ -613,12 +738,14 @@ impl Core {
         let mut processed = 0usize;
         for (node_addr, poll_result) in fetched {
             let messages = match poll_result {
-                Ok(RelayResp::OkPoll { messages }) => {
+                // has_more needs no cursor: processed ids are deleted below,
+                // so the next poll returns the next prefix.
+                Ok(RelayResp::OkPoll { messages, .. }) => {
                     self.set_node_ok(&node_addr);
                     messages
                 }
                 Ok(RelayResp::Err { error }) => {
-                    if error.contains("not registered") {
+                    if error == "unauthorized" || error.contains("not registered") {
                         self.registered_nodes.remove(&node_addr);
                     }
                     self.set_node_err(&node_addr, error.clone());
@@ -646,11 +773,25 @@ impl Core {
             let mut delete_ids: Vec<String> = Vec::new();
             for stored in messages {
                 let env = stored.envelope.clone();
-                let Some(contact) = self.state.contact_by_sender_key_id(&env.sender_key_id).cloned() else {
+                let Some(contact) = self
+                    .state
+                    .contact_by_sender_key_id(&env.sender_key_id)
+                    .cloned()
+                else {
+                    // Undecryptable (unknown sender): delete it, otherwise it
+                    // would sit at the head of every poll page forever.
+                    delete_ids.push(stored.id);
                     continue;
                 };
-                let mut replay = StateReplay { set: self.state.claimed_set() };
-                let plain = match xsro_rs::decrypt(&env, &self.identity.recipient.secret, &contact.signer_public, &mut replay) {
+                let mut replay = StateReplay {
+                    set: self.state.claimed_set(),
+                };
+                let plain = match xsro_rs::decrypt(
+                    &env,
+                    &self.identity.recipient.secret,
+                    &contact.signer_public,
+                    &mut replay,
+                ) {
                     Ok(p) => p,
                     Err(_) => {
                         self.state.sync_claimed(&replay.set);
@@ -672,7 +813,11 @@ impl Core {
             }
             if !delete_ids.is_empty() {
                 let ts2 = now_ms();
-                let sig2 = self.identity.ed_sign(crate::proto::delete_sig_msg(&self.identity.mailbox_token, &delete_ids, ts2).as_bytes());
+                let sig2 = self.identity.ed_sign(&crate::proto::delete_sig_msg(
+                    &self.identity.mailbox_token,
+                    &delete_ids,
+                    ts2,
+                ));
                 let req = ClientReq::Delete {
                     token: self.identity.mailbox_token.clone(),
                     ids: delete_ids,
@@ -749,10 +894,9 @@ impl Core {
                 let conv = self.conv_for(&from, inner);
                 if let Some(target) = &inner.ack_for {
                     if let Some(msgs) = self.state.history.get_mut(&conv) {
-                        if let Some(m) = msgs
-                            .iter_mut()
-                            .find(|m| &m.id == target && m.from_userid.as_deref() == Some(from.as_str()))
-                        {
+                        if let Some(m) = msgs.iter_mut().find(|m| {
+                            &m.id == target && m.from_userid.as_deref() == Some(from.as_str())
+                        }) {
                             m.body = inner.body.clone().unwrap_or_default();
                             m.edited = true;
                         }
@@ -801,7 +945,9 @@ impl Core {
             }
             "profile_update" => {
                 if let Some(card) = &inner.card {
-                    if card.userid == from && derive_userid(&card.signer_public, &card.recipient_public) == card.userid {
+                    if card.userid == from
+                        && derive_userid(&card.signer_public, &card.recipient_public) == card.userid
+                    {
                         if let Some(c) = self.state.contacts.get_mut(&from) {
                             c.pic_b64 = card.pic_b64.clone();
                         }
@@ -811,7 +957,8 @@ impl Core {
             "friend_request" => {
                 if let Some(card) = &inner.card {
                     let valid = card.userid != self.identity.userid
-                        && derive_userid(&card.signer_public, &card.recipient_public) == card.userid;
+                        && derive_userid(&card.signer_public, &card.recipient_public)
+                            == card.userid;
                     if valid {
                         let req = FriendRequest {
                             userid: card.userid.clone(),
@@ -819,7 +966,9 @@ impl Core {
                             card: card.clone(),
                             ts: inner.ts.unwrap_or_else(now_ms),
                         };
-                        self.state.friend_requests.retain(|r| r.userid != req.userid);
+                        self.state
+                            .friend_requests
+                            .retain(|r| r.userid != req.userid);
                         self.state.friend_requests.push(req);
                     }
                 }
@@ -836,7 +985,10 @@ impl Core {
                         let rid = desc.rack_id.clone();
                         self.state.racks.insert(
                             rid.clone(),
-                            crate::state::RackState { descriptor: desc.clone(), accepted: is_update },
+                            crate::state::RackState {
+                                descriptor: desc.clone(),
+                                accepted: is_update,
+                            },
                         );
                         if !is_update {
                             self.state.push_history(
@@ -869,7 +1021,10 @@ impl Core {
                         let is_update = inner.kind == "group_update";
                         self.state.groups.insert(
                             gid.clone(),
-                            GroupState { descriptor: desc.clone(), accepted: is_update },
+                            GroupState {
+                                descriptor: desc.clone(),
+                                accepted: is_update,
+                            },
                         );
                         if !is_update {
                             self.state.push_history(
@@ -929,7 +1084,9 @@ impl Core {
     }
 
     async fn handle_group_leave(&mut self, from_userid: &str, group_id: &str) {
-        let Some(gs) = self.state.groups.get(group_id).cloned() else { return };
+        let Some(gs) = self.state.groups.get(group_id).cloned() else {
+            return;
+        };
         let desc = gs.descriptor;
         if desc.owner_userid == from_userid {
             // owner left: drop the group locally
@@ -945,7 +1102,10 @@ impl Core {
         if self.sign_descriptor(&mut new_desc).is_ok() {
             self.state.groups.insert(
                 group_id.to_string(),
-                GroupState { descriptor: new_desc.clone(), accepted: true },
+                GroupState {
+                    descriptor: new_desc.clone(),
+                    accepted: true,
+                },
             );
             self.fanout_descriptor(&new_desc, None).await;
         }
@@ -960,8 +1120,8 @@ impl Core {
 
     fn sign_descriptor(&self, desc: &mut GroupDescriptor) -> Result<()> {
         let bytes = desc.signing_bytes();
-        let (ed, pq) = xsro_rs::sign_bytes(&self.identity.signer.secret, &bytes)
-            .map_err(|e| e.to_string())?;
+        let (ed, pq) =
+            xsro_rs::sign_bytes(&self.identity.signer.secret, &bytes).map_err(|e| e.to_string())?;
         desc.sig_ed_b64 = xsro_rs::b64u_encode(&ed);
         desc.sig_pq_b64 = xsro_rs::b64u_encode(&pq);
         Ok(())
@@ -976,17 +1136,26 @@ impl Core {
 
     fn sign_rack(&self, desc: &mut crate::state::RackDescriptor) -> Result<()> {
         let bytes = desc.signing_bytes();
-        let (ed, pq) = xsro_rs::sign_bytes(&self.identity.signer.secret, &bytes)
-            .map_err(|e| e.to_string())?;
+        let (ed, pq) =
+            xsro_rs::sign_bytes(&self.identity.signer.secret, &bytes).map_err(|e| e.to_string())?;
         desc.sig_ed_b64 = xsro_rs::b64u_encode(&ed);
         desc.sig_pq_b64 = xsro_rs::b64u_encode(&pq);
         Ok(())
     }
 
-    async fn fanout_rack(&mut self, desc: &crate::state::RackDescriptor, invite_all: bool, invite_to: Option<&str>) {
+    async fn fanout_rack(
+        &mut self,
+        desc: &crate::state::RackDescriptor,
+        invite_all: bool,
+        invite_to: Option<&str>,
+    ) {
         let my = self.identity.userid.clone();
         for m in desc.members.iter().filter(|m| m.userid != my) {
-            let kind = if invite_all || invite_to == Some(m.userid.as_str()) { "rack_invite" } else { "rack_update" };
+            let kind = if invite_all || invite_to == Some(m.userid.as_str()) {
+                "rack_invite"
+            } else {
+                "rack_update"
+            };
             let mut inner = Inner::new(kind);
             inner.rack_id = Some(desc.rack_id.clone());
             inner.rack = Some(desc.clone());
@@ -1002,7 +1171,12 @@ impl Core {
         Ok(r.descriptor.clone())
     }
 
-    fn new_rack(&mut self, name: &str, members: Vec<GroupMember>, groups: Vec<crate::state::RackGroupRef>) -> Result<crate::state::RackDescriptor> {
+    fn new_rack(
+        &mut self,
+        name: &str,
+        members: Vec<GroupMember>,
+        groups: Vec<crate::state::RackGroupRef>,
+    ) -> Result<crate::state::RackDescriptor> {
         let mut nonce = vec![0u8; 32];
         getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
         let mut h = sha2::Sha256::new();
@@ -1022,7 +1196,13 @@ impl Core {
             sig_pq_b64: String::new(),
         };
         self.sign_rack(&mut desc)?;
-        self.state.racks.insert(desc.rack_id.clone(), crate::state::RackState { descriptor: desc.clone(), accepted: true });
+        self.state.racks.insert(
+            desc.rack_id.clone(),
+            crate::state::RackState {
+                descriptor: desc.clone(),
+                accepted: true,
+            },
+        );
         Ok(desc)
     }
 
@@ -1048,7 +1228,10 @@ impl Core {
         let desc = self.new_rack(
             &desc_group.name,
             desc_group.members.clone(),
-            vec![crate::state::RackGroupRef { group_id: group_id.to_string(), name: desc_group.name.clone() }],
+            vec![crate::state::RackGroupRef {
+                group_id: group_id.to_string(),
+                name: desc_group.name.clone(),
+            }],
         )?;
         let rid = desc.rack_id.clone();
         self.fanout_rack(&desc, true, None).await;
@@ -1064,7 +1247,13 @@ impl Core {
     async fn update_rack(&mut self, mut desc: crate::state::RackDescriptor) -> Result<()> {
         desc.revision += 1;
         self.sign_rack(&mut desc)?;
-        self.state.racks.insert(desc.rack_id.clone(), crate::state::RackState { descriptor: desc.clone(), accepted: true });
+        self.state.racks.insert(
+            desc.rack_id.clone(),
+            crate::state::RackState {
+                descriptor: desc.clone(),
+                accepted: true,
+            },
+        );
         self.fanout_rack(&desc, false, None).await;
         Ok(())
     }
@@ -1085,7 +1274,10 @@ impl Core {
             return Err("you are not a member of that group".into());
         }
         let gname = g.descriptor.name.clone();
-        desc.groups.push(crate::state::RackGroupRef { group_id: group_id.to_string(), name: gname });
+        desc.groups.push(crate::state::RackGroupRef {
+            group_id: group_id.to_string(),
+            name: gname,
+        });
         self.update_rack(desc).await
     }
 
@@ -1099,10 +1291,25 @@ impl Core {
         self.update_rack(desc).await
     }
 
-    pub async fn move_group_in_rack(&mut self, rack_id: &str, group_id: &str, up: bool) -> Result<()> {
+    pub async fn move_group_in_rack(
+        &mut self,
+        rack_id: &str,
+        group_id: &str,
+        up: bool,
+    ) -> Result<()> {
         let mut desc = self.own_rack_desc(rack_id)?;
-        let pos = desc.groups.iter().position(|g| g.group_id == group_id).ok_or("group not in rack")?;
-        let other = if up { pos.checked_sub(1) } else if pos + 1 < desc.groups.len() { Some(pos + 1) } else { None };
+        let pos = desc
+            .groups
+            .iter()
+            .position(|g| g.group_id == group_id)
+            .ok_or("group not in rack")?;
+        let other = if up {
+            pos.checked_sub(1)
+        } else if pos + 1 < desc.groups.len() {
+            Some(pos + 1)
+        } else {
+            None
+        };
         let Some(other) = other else { return Ok(()) };
         desc.groups.swap(pos, other);
         self.update_rack(desc).await
@@ -1116,7 +1323,13 @@ impl Core {
         desc.members.push(self.member_from_contact(userid)?);
         desc.revision += 1;
         self.sign_rack(&mut desc)?;
-        self.state.racks.insert(desc.rack_id.clone(), crate::state::RackState { descriptor: desc.clone(), accepted: true });
+        self.state.racks.insert(
+            desc.rack_id.clone(),
+            crate::state::RackState {
+                descriptor: desc.clone(),
+                accepted: true,
+            },
+        );
         self.fanout_rack(&desc, false, Some(userid)).await;
         Ok(())
     }
@@ -1147,7 +1360,9 @@ impl Core {
     }
 
     async fn handle_rack_leave(&mut self, from_userid: &str, rack_id: &str) {
-        let Some(rs) = self.state.racks.get(rack_id).cloned() else { return };
+        let Some(rs) = self.state.racks.get(rack_id).cloned() else {
+            return;
+        };
         let desc = rs.descriptor;
         if desc.owner_userid == from_userid {
             self.state.racks.remove(rack_id);
@@ -1160,7 +1375,13 @@ impl Core {
         new_desc.members.retain(|m| m.userid != from_userid);
         new_desc.revision += 1;
         if self.sign_rack(&mut new_desc).is_ok() {
-            self.state.racks.insert(rack_id.to_string(), crate::state::RackState { descriptor: new_desc.clone(), accepted: true });
+            self.state.racks.insert(
+                rack_id.to_string(),
+                crate::state::RackState {
+                    descriptor: new_desc.clone(),
+                    accepted: true,
+                },
+            );
             self.fanout_rack(&new_desc, false, None).await;
         }
     }
@@ -1186,7 +1407,11 @@ impl Core {
     async fn fanout_descriptor(&mut self, desc: &GroupDescriptor, invite_to: Option<&str>) {
         let my = self.identity.userid.clone();
         for m in desc.members.iter().filter(|m| m.userid != my) {
-            let kind = if invite_to == Some(m.userid.as_str()) { "group_invite" } else { "group_update" };
+            let kind = if invite_to == Some(m.userid.as_str()) {
+                "group_invite"
+            } else {
+                "group_update"
+            };
             let mut inner = Inner::new(kind);
             inner.group_id = Some(desc.group_id.clone());
             inner.revision = Some(desc.revision);
@@ -1228,7 +1453,13 @@ impl Core {
             sig_pq_b64: String::new(),
         };
         self.sign_descriptor(&mut desc)?;
-        self.state.groups.insert(group_id.clone(), GroupState { descriptor: desc.clone(), accepted: true });
+        self.state.groups.insert(
+            group_id.clone(),
+            GroupState {
+                descriptor: desc.clone(),
+                accepted: true,
+            },
+        );
         let my = self.identity.userid.clone();
         for m in desc.members.iter().filter(|m| m.userid != my) {
             let mut inner = Inner::new("group_invite");
@@ -1254,7 +1485,13 @@ impl Core {
         desc.members.push(self.member_from_contact(userid)?);
         desc.revision += 1;
         self.sign_descriptor(&mut desc)?;
-        self.state.groups.insert(group_id.to_string(), GroupState { descriptor: desc.clone(), accepted: true });
+        self.state.groups.insert(
+            group_id.to_string(),
+            GroupState {
+                descriptor: desc.clone(),
+                accepted: true,
+            },
+        );
         self.fanout_descriptor(&desc, Some(userid)).await;
         Ok(())
     }
@@ -1267,7 +1504,13 @@ impl Core {
         desc.members.retain(|m| m.userid != userid);
         desc.revision += 1;
         self.sign_descriptor(&mut desc)?;
-        self.state.groups.insert(group_id.to_string(), GroupState { descriptor: desc.clone(), accepted: true });
+        self.state.groups.insert(
+            group_id.to_string(),
+            GroupState {
+                descriptor: desc.clone(),
+                accepted: true,
+            },
+        );
         self.fanout_descriptor(&desc, None).await;
         Ok(())
     }
@@ -1277,7 +1520,13 @@ impl Core {
         desc.name = name.to_string();
         desc.revision += 1;
         self.sign_descriptor(&mut desc)?;
-        self.state.groups.insert(group_id.to_string(), GroupState { descriptor: desc.clone(), accepted: true });
+        self.state.groups.insert(
+            group_id.to_string(),
+            GroupState {
+                descriptor: desc.clone(),
+                accepted: true,
+            },
+        );
         self.fanout_descriptor(&desc, None).await;
         Ok(())
     }
@@ -1299,7 +1548,8 @@ impl Core {
     }
 
     pub async fn send_group(&mut self, group_id: &str, body: &str) -> Result<String> {
-        self.send_group_rich(group_id, body, None, None, None, Vec::new()).await
+        self.send_group_rich(group_id, body, None, None, None, Vec::new())
+            .await
     }
 
     pub async fn send_group_rich(
@@ -1456,12 +1706,15 @@ impl Core {
                 }
             }
             None => {
-                self.state
-                    .contacts
-                    .insert(userid.to_string(), Contact::from_card(req.card.clone(), String::new()));
+                self.state.contacts.insert(
+                    userid.to_string(),
+                    Contact::from_card(req.card.clone(), String::new()),
+                );
             }
         }
-        let _ = self.send_inner_to(userid, Inner::new("friend_accepted")).await;
+        let _ = self
+            .send_inner_to(userid, Inner::new("friend_accepted"))
+            .await;
         Ok(())
     }
 

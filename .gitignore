@@ -9,3 +9,8 @@ data/
 *.log
 *.sealed
 bot-data/
+*.key
+phrase.txt
+roat-hub-data/
+backend/gen/
+gif-api.key

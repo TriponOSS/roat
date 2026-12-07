@@ -5,8 +5,8 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
 
 use roat_core::engine::Core;
-use roat_core::identity::{Identity, Result as CoreResult};
 use roat_core::hub::fetch_directory;
+use roat_core::identity::{Identity, Result as CoreResult};
 use roat_core::proto::{
     load_hubs_file, load_nodes, parse_hubs_csv, parse_nodes_env, save_hubs_file, DescriptorRecord,
     HubConfig, RelayNode,
@@ -27,6 +27,10 @@ struct Inner {
     directory: Vec<DescriptorRecord>,
     /// Client-side PIN lock engaged (core stays loaded; commands blocked).
     ui_locked: bool,
+    /// Failed unlock_pin attempts since last success; drives lockout.
+    pin_failed_attempts: u32,
+    /// unlock_pin refused until this epoch-ms (exponential lockout).
+    pin_locked_until_ms: u64,
     data_dir: PathBuf,
     config_dir: PathBuf,
     gen: u64,
@@ -37,7 +41,11 @@ pub struct SharedState {
 }
 impl SharedState {
     fn state_path(&self, inner: &Inner) -> String {
-        inner.data_dir.join("state.sealed").to_string_lossy().to_string()
+        inner
+            .data_dir
+            .join("state.sealed")
+            .to_string_lossy()
+            .to_string()
     }
 
     fn device_key_path(&self, inner: &Inner) -> PathBuf {
@@ -63,18 +71,28 @@ impl SharedState {
 
     fn load_or_create_device_key(&self, inner: &Inner) -> Result<[u8; 32], String> {
         let path = self.device_key_path(inner);
-        if let Ok(raw) = std::fs::read(&path) {
-            if let Some(k) = Self::parse_device_key(&raw) {
+        match std::fs::read(&path) {
+            Ok(raw) => {
+                // Exists but unparseable: fail, never silently rotate (that
+                // would orphan the sealed state wrapped by this key).
+                let k = Self::parse_device_key(&raw).ok_or("corrupt device key")?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+                }
                 return Ok(k);
             }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("read device key: {e}")),
         }
         let mut k = [0u8; 32];
         getrandom::fill(&mut k).map_err(|e| e.to_string())?;
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            roat_core::proto::create_private_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
+        opts.write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -83,13 +101,14 @@ impl SharedState {
         use std::io::Write;
         let mut f = opts.open(&path).map_err(|e| e.to_string())?;
         f.write_all(&k).map_err(|e| e.to_string())?;
+        f.sync_all().map_err(|e| e.to_string())?;
         Ok(k)
     }
 
     fn read_device_key(&self, inner: &Inner) -> Result<[u8; 32], String> {
         let path = self.device_key_path(inner);
-        let raw = std::fs::read(&path)
-            .map_err(|_| "no saved session on this device".to_string())?;
+        let raw =
+            std::fs::read(&path).map_err(|_| "no saved session on this device".to_string())?;
         Self::parse_device_key(&raw).ok_or_else(|| "corrupt device key".to_string())
     }
 
@@ -199,6 +218,7 @@ fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> 
         "lock_enabled": core.state.lock_enabled,
         "lock_timeout_sec": core.state.lock_timeout_sec,
         "profile_pic_b64": core.state.profile_pic_b64,
+        "drafts": core.state.drafts,
         "friend_requests": core.state.friend_requests.iter().map(|r| json!({"userid": r.userid, "name": r.name, "ts": r.ts, "pic_b64": r.card.pic_b64, "recipient_key_id": r.card.recipient_public.key_id(), "sender_key_id": r.card.signer_public.key_id()})).collect::<Vec<_>>(),
     })
 }
@@ -208,9 +228,7 @@ async fn status_value(shared: &SharedState) -> Value {
     let inner = shared.inner.lock().await;
     let has_saved = inner.data_dir.join("state.sealed").exists();
     let auto_available = has_saved
-        && peek_seal_version(
-            &inner.data_dir.join("state.sealed").to_string_lossy(),
-        ) == 2
+        && peek_seal_version(&inner.data_dir.join("state.sealed").to_string_lossy()) == 2
         && inner.data_dir.join("device.key").exists();
     match &inner.core {
         Some(core) => json!({
@@ -240,6 +258,13 @@ async fn status_value(shared: &SharedState) -> Value {
             },
         }),
     }
+}
+
+fn peek_seal_version_str(content: &str) -> u32 {
+    let Ok(v) = serde_json::from_str::<Value>(content) else {
+        return 0;
+    };
+    v.get("v").and_then(|x| x.as_u64()).unwrap_or(0) as u32
 }
 
 fn file_from_parts(
@@ -274,6 +299,27 @@ fn ensure_ui_unlocked(inner: &Inner) -> Result<(), String> {
     }
 }
 
+fn check_body_len(body: &str) -> Result<(), String> {
+    if body.len() > 100_000 {
+        return Err("message too long".into());
+    }
+    Ok(())
+}
+
+fn check_display_name(name: &str) -> Result<(), String> {
+    if name.chars().count() > 128 {
+        return Err("display name too long".into());
+    }
+    Ok(())
+}
+
+fn check_member_count(members: &[String]) -> Result<(), String> {
+    if members.len() > 256 {
+        return Err("too many members".into());
+    }
+    Ok(())
+}
+
 fn hash_pin(pin: &str) -> Result<String, String> {
     use argon2::password_hash::{PasswordHasher, SaltString};
     let mut salt = [0u8; 16];
@@ -287,8 +333,12 @@ fn hash_pin(pin: &str) -> Result<String, String> {
 
 fn verify_pin(pin: &str, phc: &str) -> bool {
     use argon2::password_hash::{PasswordHash, PasswordVerifier};
-    let Ok(hash) = PasswordHash::new(phc) else { return false };
-    argon2::Argon2::default().verify_password(pin.as_bytes(), &hash).is_ok()
+    let Ok(hash) = PasswordHash::new(phc) else {
+        return false;
+    };
+    argon2::Argon2::default()
+        .verify_password(pin.as_bytes(), &hash)
+        .is_ok()
 }
 
 async fn refresh_directory_inner(
@@ -305,7 +355,10 @@ async fn refresh_directory_inner(
         match tokio::time::timeout(std::time::Duration::from_secs(6), fetch_directory(hub)).await {
             Ok(Ok(records)) => {
                 for rec in records {
-                    if !all_records.iter().any(|r| r.descriptor.node_id == rec.descriptor.node_id) {
+                    if !all_records
+                        .iter()
+                        .any(|r| r.descriptor.node_id == rec.descriptor.node_id)
+                    {
                         all_records.push(rec.clone());
                     }
                     if rec.descriptor.node_type == "node" {
@@ -324,15 +377,20 @@ async fn refresh_directory_inner(
     let manual_len = core.nodes.len();
     for addr in discovered {
         if !core.nodes.iter().any(|n| n.addr == addr) {
-            core.nodes.push(RelayNode { id: addr.clone(), addr });
+            core.nodes.push(RelayNode {
+                id: addr.clone(),
+                addr,
+            });
         }
     }
     core.nodes[manual_len..].sort_by(|a, b| a.addr.cmp(&b.addr));
     let resolved: Vec<String> = core.nodes.iter().map(|n| n.addr.clone()).collect();
-    let _ = std::fs::write(
-        format!("{config_dir}/resolved-nodes.json"),
-        serde_json::to_vec(&resolved).unwrap_or_default(),
-    );
+    if let Err(e) = roat_core::proto::write_atomic(
+        &std::path::PathBuf::from(format!("{config_dir}/resolved-nodes.json")),
+        &serde_json::to_vec(&resolved).unwrap_or_default(),
+    ) {
+        eprintln!("[hub] writing resolved-nodes.json failed: {e}");
+    }
     all_records
 }
 
@@ -343,13 +401,18 @@ fn spawn_poll(app: AppHandle, shared: SharedState) {
         let mut tick: u32 = 0;
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(8)).await;
-            let processed = {
+            // Take the core out so network IO (refresh/poll) never runs while
+            // holding the Inner mutex. While the core is out, other commands
+            // observe "locked" briefly; if the generation changed meanwhile
+            // (account switched/locked), the taken core is dropped instead
+            // of being put back over the newer state.
+            let (mut core, needs_refresh, hubs_snap, cfg_str) = {
                 let mut inner = inner_arc.lock().await;
                 if inner.gen != gen || inner.core.is_none() {
                     break;
                 }
                 tick += 1;
-                let needs_refresh = tick % 10 == 0;
+                let needs_refresh = tick.is_multiple_of(10);
                 let (hubs_snap, cfg_str) = if needs_refresh {
                     (
                         inner.hubs.clone(),
@@ -358,18 +421,34 @@ fn spawn_poll(app: AppHandle, shared: SharedState) {
                 } else {
                     (Vec::new(), String::new())
                 };
-                let core = inner.core.as_mut().unwrap();
-                if needs_refresh {
-                    let _ = refresh_directory_inner(core, &hubs_snap, &cfg_str).await;
+                (
+                    inner.core.take().expect("checked above"),
+                    needs_refresh,
+                    hubs_snap,
+                    cfg_str,
+                )
+            };
+            if needs_refresh {
+                let _ = refresh_directory_inner(&mut core, &hubs_snap, &cfg_str).await;
+            }
+            let processed = core.poll_all().await.unwrap_or(0);
+            let processed = {
+                let mut inner = inner_arc.lock().await;
+                if inner.gen != gen {
+                    break; // drop taken core; a newer session owns Inner now
                 }
-                let p = core.poll_all().await.unwrap_or(0);
+                inner.core = Some(core);
                 // Persist only when something changed: sealing runs Argon2
                 // derivation unless cached, and poll ticks every few seconds.
-                if p > 0 {
-                    let shared2 = SharedState { inner: inner_arc.clone() };
-                    let _ = shared2.persist(&mut inner).await;
+                if processed > 0 {
+                    let shared2 = SharedState {
+                        inner: inner_arc.clone(),
+                    };
+                    if let Err(e) = shared2.persist(&mut inner).await {
+                        eprintln!("[poll] persist failed: {e}");
+                    }
                 }
-                p
+                processed
             };
             if processed > 0 {
                 let _ = app.emit("state-changed", ());
@@ -435,7 +514,12 @@ async fn init_identity(
         inner.gen += 1;
         state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     }
-    spawn_poll(app, SharedState { inner: state.inner.clone() });
+    spawn_poll(
+        app,
+        SharedState {
+            inner: state.inner.clone(),
+        },
+    );
     Ok(json!({"userid": userid}))
 }
 
@@ -498,14 +582,17 @@ async fn unlock(
         let inner = state.inner.lock().await;
         state.load_or_create_device_key(&inner)?
     };
-    let entropy = xsro_rs::b64u_decode_strict(&state_data.identity_entropy_b64)
-        .map_err(|e| e.to_string())?;
+    let entropy =
+        xsro_rs::b64u_decode_strict(&state_data.identity_entropy_b64).map_err(|e| e.to_string())?;
     let identity = Identity::from_entropy(&entropy).map_err(|e| e.to_string())?;
     let nodes = load_nodes(&config_dir.to_string_lossy());
     let mut core = Core::new(identity, state_data, nodes);
     let (hubs_snap, cfg_str) = {
         let inner = state.inner.lock().await;
-        (inner.hubs.clone(), inner.config_dir.to_string_lossy().to_string())
+        (
+            inner.hubs.clone(),
+            inner.config_dir.to_string_lossy().to_string(),
+        )
     };
     let directory_records = refresh_directory_inner(&mut core, &hubs_snap, &cfg_str).await;
     let _ = core.poll_all().await;
@@ -519,7 +606,12 @@ async fn unlock(
         inner.gen += 1;
         state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     }
-    spawn_poll(app, SharedState { inner: state.inner.clone() });
+    spawn_poll(
+        app,
+        SharedState {
+            inner: state.inner.clone(),
+        },
+    );
     Ok(status_value(&state).await)
 }
 
@@ -543,14 +635,17 @@ async fn unlock_auto(
     };
     let (state_data, state_key) = load_sealed_v2_device(&path, &device_key)
         .map_err(|_| "saved session could not be read; enter your recovery phrase".to_string())?;
-    let entropy = xsro_rs::b64u_decode_strict(&state_data.identity_entropy_b64)
-        .map_err(|e| e.to_string())?;
+    let entropy =
+        xsro_rs::b64u_decode_strict(&state_data.identity_entropy_b64).map_err(|e| e.to_string())?;
     let identity = Identity::from_entropy(&entropy).map_err(|e| e.to_string())?;
     let nodes = load_nodes(&config_dir.to_string_lossy());
     let mut core = Core::new(identity, state_data, nodes);
     let (hubs_snap, cfg_str) = {
         let inner = state.inner.lock().await;
-        (inner.hubs.clone(), inner.config_dir.to_string_lossy().to_string())
+        (
+            inner.hubs.clone(),
+            inner.config_dir.to_string_lossy().to_string(),
+        )
     };
     let directory_records = refresh_directory_inner(&mut core, &hubs_snap, &cfg_str).await;
     let _ = core.poll_all().await;
@@ -564,7 +659,12 @@ async fn unlock_auto(
         inner.gen += 1;
         state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     }
-    spawn_poll(app, SharedState { inner: state.inner.clone() });
+    spawn_poll(
+        app,
+        SharedState {
+            inner: state.inner.clone(),
+        },
+    );
     Ok(status_value(&state).await)
 }
 
@@ -592,8 +692,9 @@ async fn set_lock_pin(
     pin: String,
     current_pin: Option<String>,
 ) -> Result<(), String> {
-    if pin.len() < 4 {
-        return Err("PIN must be at least 4 characters".into());
+    // Minimum enforced on SET only; existing 4-5 char PINs still unlock.
+    if pin.len() < 6 {
+        return Err("PIN must be at least 6 characters".into());
     }
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
@@ -633,10 +734,7 @@ async fn remove_lock_pin(
 }
 
 #[tauri::command]
-async fn set_lock_timeout(
-    state: tauri::State<'_, SharedState>,
-    sec: u64,
-) -> Result<(), String> {
+async fn set_lock_timeout(state: tauri::State<'_, SharedState>, sec: u64) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     ensure_ui_unlocked(&inner)?;
@@ -663,14 +761,27 @@ async fn lock_ui(state: tauri::State<'_, SharedState>) -> Result<(), String> {
 #[tauri::command]
 async fn unlock_pin(state: tauri::State<'_, SharedState>, pin: String) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
+    let now = roat_core::identity::now_ms();
+    if now < inner.pin_locked_until_ms {
+        return Err("too many failed attempts; try again later".into());
+    }
     let hash = inner
         .core
         .as_ref()
         .and_then(|c| c.state.lock_pin_hash.clone())
         .ok_or("no lock PIN set")?;
     if !verify_pin(&pin, &hash) {
+        inner.pin_failed_attempts += 1;
+        if inner.pin_failed_attempts >= 5 {
+            // 30s doubling per extra failure, capped at 15min (in-memory).
+            let shift = (inner.pin_failed_attempts - 5).min(10);
+            let lockout = (30_000u64 << shift).min(15 * 60 * 1000);
+            inner.pin_locked_until_ms = now + lockout;
+        }
         return Err("wrong PIN".into());
     }
+    inner.pin_failed_attempts = 0;
+    inner.pin_locked_until_ms = 0;
     inner.ui_locked = false;
     Ok(())
 }
@@ -720,7 +831,24 @@ async fn export_state_backup(state: tauri::State<'_, SharedState>) -> Result<Val
         "roat-backup-{}.sealed",
         roat_core::identity::now_ms()
     ));
-    std::fs::write(&dest, &bytes).map_err(|e| e.to_string())?;
+    {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        use std::io::Write;
+        let mut f = opts.open(&dest).map_err(|e| e.to_string())?;
+        f.write_all(&bytes).map_err(|e| e.to_string())?;
+        f.sync_all().map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600));
+        }
+    }
     Ok(json!({"path": dest.to_string_lossy(), "size": bytes.len()}))
 }
 
@@ -732,26 +860,37 @@ async fn import_state_backup(
     if content.len() > 10 * 1024 * 1024 {
         return Err("backup file too large".into());
     }
-    let v: Value = serde_json::from_str(&content).map_err(|_| "not a roat backup file".to_string())?;
-    if v.get("v").is_none() || v.get("data_b64").and_then(|x| x.as_str()).is_none() {
-        return Err("not a roat backup file".into());
-    }
+    roat_core::state::validate_sealed_json(&content)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
+    // Dry-run decrypt when a session is loaded: a backup that does not open
+    // with this identity's keys is rejected before anything is overwritten.
+    if let Some(core) = inner.core.as_ref() {
+        let version = peek_seal_version_str(&content);
+        let entropy = core.identity.entropy.clone();
+        let tmp_path = inner.data_dir.join("import-check.sealed");
+        if std::fs::write(&tmp_path, &content).is_ok() {
+            let tmp_str = tmp_path.to_string_lossy().to_string();
+            let dry = if version == 2 {
+                load_sealed_v2_seed(&tmp_str, &entropy)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            } else if let Some(salt) = peek_seal_salt(&tmp_str) {
+                match derive_seal_key_from_entropy(&entropy, &salt) {
+                    Ok(key) => load_sealed_with_key(&tmp_str, &key)
+                        .map(|_| ())
+                        .map_err(|e| e.to_string()),
+                    Err(e) => Err(e),
+                }
+            } else {
+                Err("corrupt backup: bad salt".into())
+            };
+            let _ = std::fs::remove_file(&tmp_path);
+            dry.map_err(|_| "backup does not match this account".to_string())?;
+        }
+    }
     let path = inner.data_dir.join("state.sealed");
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    use std::io::Write;
-    let mut f = opts.open(&path).map_err(|e| e.to_string())?;
-    f.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
+    roat_core::proto::write_atomic(&path, content.as_bytes()).map_err(|e| e.to_string())?;
     inner.core = None;
     inner.state_key = None;
     inner.device_key_bytes = None;
@@ -762,18 +901,12 @@ async fn import_state_backup(
 }
 
 #[tauri::command]
-async fn set_hubs(
-    state: tauri::State<'_, SharedState>,
-    csv: String,
-) -> Result<Value, String> {
+async fn set_hubs(state: tauri::State<'_, SharedState>, csv: String) -> Result<Value, String> {
     let hubs = parse_hubs_csv(&csv);
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let config_dir = inner.config_dir.clone();
-    save_hubs_file(
-        &config_dir.join("hubs.json").to_string_lossy(),
-        &hubs,
-    )?;
+    save_hubs_file(&config_dir.join("hubs.json").to_string_lossy(), &hubs)?;
     inner.hubs = hubs.clone();
     let cfg_str = config_dir.to_string_lossy().to_string();
     let core = inner.core.as_mut().ok_or("locked")?;
@@ -835,6 +968,7 @@ async fn add_contact(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn send_dm(
     state: tauri::State<'_, SharedState>,
     to_userid: String,
@@ -845,12 +979,20 @@ async fn send_dm(
     file_data_b64: Option<String>,
     mentions: Option<Vec<String>>,
 ) -> Result<Value, String> {
+    check_body_len(&body)?;
     let file = file_from_parts(file_name, file_mime, file_data_b64)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
     let msgid = core
-        .send_dm_rich(&to_userid, &body, reply_to_id.as_deref(), file, None, mentions.unwrap_or_default())
+        .send_dm_rich(
+            &to_userid,
+            &body,
+            reply_to_id.as_deref(),
+            file,
+            None,
+            mentions.unwrap_or_default(),
+        )
         .await
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
@@ -865,10 +1007,13 @@ async fn send_edit(
     body: String,
     mentions: Option<Vec<String>>,
 ) -> Result<(), String> {
+    check_body_len(&body)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
-    core.send_edit(&conv, &target_id, &body, mentions.unwrap_or_default()).await.map_err(|e| e.to_string())?;
+    core.send_edit(&conv, &target_id, &body, mentions.unwrap_or_default())
+        .await
+        .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -882,7 +1027,9 @@ async fn send_delete_msg(
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
-    core.send_delete(&conv, &target_id).await.map_err(|e| e.to_string())?;
+    core.send_delete(&conv, &target_id)
+        .await
+        .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -897,16 +1044,15 @@ async fn send_reaction(
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
-    core.send_reaction(&conv, &target_id, &emoji).await.map_err(|e| e.to_string())?;
+    core.send_reaction(&conv, &target_id, &emoji)
+        .await
+        .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
-async fn send_typing(
-    state: tauri::State<'_, SharedState>,
-    conv: String,
-) -> Result<(), String> {
+async fn send_typing(state: tauri::State<'_, SharedState>, conv: String) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
@@ -979,15 +1125,26 @@ async fn download_attachment(
     msg_id: String,
 ) -> Result<Value, String> {
     let inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_ref().ok_or("locked")?;
     let msg = core.find_msg(&conv, &msg_id).ok_or("message not found")?;
     let file = msg.file.clone().ok_or("message has no attachment")?;
     let safe_name: String = file
         .name
         .chars()
-        .map(|c| if c.is_alphanumeric() || "._-".contains(c) { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || "._-".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
-    let safe_name = if safe_name.is_empty() { "attachment".to_string() } else { safe_name };
+    let safe_name = if safe_name.is_empty() {
+        "attachment".to_string()
+    } else {
+        safe_name
+    };
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     let dir = PathBuf::from(home).join("Downloads");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -1026,6 +1183,7 @@ async fn create_group(
     name: String,
     member_userids: Vec<String>,
 ) -> Result<Value, String> {
+    check_member_count(&member_userids)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
@@ -1051,6 +1209,7 @@ async fn accept_group(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn send_group(
     state: tauri::State<'_, SharedState>,
     group_id: String,
@@ -1061,12 +1220,20 @@ async fn send_group(
     file_data_b64: Option<String>,
     mentions: Option<Vec<String>>,
 ) -> Result<Value, String> {
+    check_body_len(&body)?;
     let file = file_from_parts(file_name, file_mime, file_data_b64)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
     let msgid = core
-        .send_group_rich(&group_id, &body, reply_to_id.as_deref(), file, None, mentions.unwrap_or_default())
+        .send_group_rich(
+            &group_id,
+            &body,
+            reply_to_id.as_deref(),
+            file,
+            None,
+            mentions.unwrap_or_default(),
+        )
         .await
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
@@ -1082,7 +1249,9 @@ async fn add_group_member(
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
-    core.add_member(&group_id, &userid).await.map_err(|e| e.to_string())?;
+    core.add_member(&group_id, &userid)
+        .await
+        .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -1096,7 +1265,9 @@ async fn remove_group_member(
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
-    core.remove_member(&group_id, &userid).await.map_err(|e| e.to_string())?;
+    core.remove_member(&group_id, &userid)
+        .await
+        .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -1110,20 +1281,21 @@ async fn rename_group(
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
-    core.rename_group(&group_id, &name).await.map_err(|e| e.to_string())?;
+    core.rename_group(&group_id, &name)
+        .await
+        .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
-async fn leave_group(
-    state: tauri::State<'_, SharedState>,
-    group_id: String,
-) -> Result<(), String> {
+async fn leave_group(state: tauri::State<'_, SharedState>, group_id: String) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
-    core.leave_group(&group_id).await.map_err(|e| e.to_string())?;
+    core.leave_group(&group_id)
+        .await
+        .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -1140,11 +1312,8 @@ async fn set_relays(
     // write nodes.json as array of strings (simple format)
     let file = json!(nodes.iter().map(|n| n.addr.clone()).collect::<Vec<_>>());
     let path = config_dir.join("nodes.json");
-    if let Ok(s) = serde_json::to_string(&file) {
-        if std::fs::create_dir_all(&config_dir).is_ok() {
-            let _ = std::fs::write(&path, s);
-        }
-    }
+    let s = serde_json::to_string(&file).map_err(|e| e.to_string())?;
+    roat_core::proto::write_atomic(&path, s.as_bytes()).map_err(|e| e.to_string())?;
     if let Some(core) = &mut inner.core {
         core.nodes = nodes;
         let _ = core.poll_all().await;
@@ -1158,6 +1327,7 @@ async fn set_display_name(
     state: tauri::State<'_, SharedState>,
     name: String,
 ) -> Result<(), String> {
+    check_display_name(&name)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
@@ -1174,7 +1344,9 @@ async fn send_friend_request(
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
-    core.send_friend_request(&to_userid).await.map_err(|e| e.to_string())?;
+    core.send_friend_request(&to_userid)
+        .await
+        .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -1187,7 +1359,9 @@ async fn accept_friend_request(
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
-    core.accept_friend_request(&userid).await.map_err(|e| e.to_string())?;
+    core.accept_friend_request(&userid)
+        .await
+        .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -1213,17 +1387,61 @@ fn get_app_version() -> String {
 #[tauri::command]
 async fn check_updates() -> Result<Value, String> {
     let rel = roat_core::proto::fetch_latest_release().await?;
-    Ok(json!({"tag": rel.tag, "url": rel.url, "name": rel.name, "current": env!("CARGO_PKG_VERSION")}))
+    Ok(
+        json!({"tag": rel.tag, "url": rel.url, "name": rel.name, "current": env!("CARGO_PKG_VERSION")}),
+    )
+}
+
+fn validate_external_url(url: &str) -> Result<(), String> {
+    // Manual parse (no url crate): http/https only, non-empty host, and no
+    // whitespace/control/quote/backtick characters anywhere (shell metachars
+    // must never reach an opener).
+    if url
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c == '"' || c == '`' || c == '\'')
+    {
+        return Err("invalid url".into());
+    }
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .ok_or("only http/https links are allowed")?;
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    // Strip optional userinfo and port for the emptiness check.
+    let host = host.rsplit('@').next().unwrap_or(host);
+    let host = host
+        .trim_start_matches('[')
+        .split(']')
+        .next()
+        .unwrap_or(host);
+    let host = host.split(':').next().unwrap_or(host);
+    if host.is_empty() {
+        return Err("invalid url".into());
+    }
+    Ok(())
 }
 
 #[tauri::command]
-fn open_external(url: String) -> Result<(), String> {
-    if !["https://github.com/TriponOSS/roat/", "https://developers.giphy.com/", "https://www.klippy.com/"].iter().any(|p| url.starts_with(p)) {
+async fn open_external(state: tauri::State<'_, SharedState>, url: String) -> Result<(), String> {
+    {
+        let inner = state.inner.lock().await;
+        ensure_ui_unlocked(&inner)?;
+    }
+    validate_external_url(&url)?;
+    if ![
+        "https://github.com/TriponOSS/roat/",
+        "https://developers.giphy.com/",
+        "https://www.klippy.com/",
+    ]
+    .iter()
+    .any(|p| url.starts_with(p))
+    {
         return Err("only allowlisted https links are allowed".into());
     }
     let mut cmd = if cfg!(target_os = "windows") {
-        let mut c = std::process::Command::new("cmd");
-        c.args(["/C", "start", "", &url]);
+        // rundll32 with the URL as a single argv entry (no shell involved).
+        let mut c = std::process::Command::new("rundll32");
+        c.args(["url.dll,FileProtocolHandler", &url]);
         c
     } else if cfg!(target_os = "macos") {
         let mut c = std::process::Command::new("open");
@@ -1243,19 +1461,47 @@ fn open_external(url: String) -> Result<(), String> {
     Ok(())
 }
 
+fn parse_version(s: &str) -> (Vec<u64>, bool) {
+    let s = s.trim().trim_start_matches('v');
+    let (core, pre) = match s.split_once('-') {
+        Some((c, p)) => (c, !p.is_empty()),
+        None => (s.split('+').next().unwrap_or(s), false),
+    };
+    let parts: Vec<u64> = core
+        .split('.')
+        .map(|x| {
+            let digits: String = x.chars().take_while(|c| c.is_ascii_digit()).collect();
+            digits.parse().unwrap_or(0)
+        })
+        .collect();
+    (parts, pre)
+}
+
 fn cmp_version(a: &str, b: &str) -> std::cmp::Ordering {
-    let pa: Vec<u64> = a.trim_start_matches('v').split('.').map(|x| x.parse().unwrap_or(0)).collect();
-    let pb: Vec<u64> = b.trim_start_matches('v').split('.').map(|x| x.parse().unwrap_or(0)).collect();
+    use std::cmp::Ordering;
+    let (pa, pre_a) = parse_version(a);
+    let (pb, pre_b) = parse_version(b);
     for i in 0..pa.len().max(pb.len()) {
-        let ord = pa.get(i).copied().unwrap_or(0).cmp(&pb.get(i).copied().unwrap_or(0));
-        if ord != std::cmp::Ordering::Equal {
+        let ord = pa
+            .get(i)
+            .copied()
+            .unwrap_or(0)
+            .cmp(&pb.get(i).copied().unwrap_or(0));
+        if ord != Ordering::Equal {
             return ord;
         }
     }
-    std::cmp::Ordering::Equal
+    // Equal cores: a prerelease sorts BELOW the plain release (0.6.0-beta < 0.6.0).
+    match (pre_a, pre_b) {
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        _ => Ordering::Equal,
+    }
 }
 
-fn pick_update_asset(assets: &[roat_core::proto::ReleaseAsset]) -> Result<roat_core::proto::ReleaseAsset, String> {
+fn pick_update_asset(
+    assets: &[roat_core::proto::ReleaseAsset],
+) -> Result<roat_core::proto::ReleaseAsset, String> {
     let find = |suffixes: &[&str]| {
         assets.iter().find(|a| {
             let lower = a.name.to_ascii_lowercase();
@@ -1306,7 +1552,11 @@ fn replace_exe_with(src: &std::path::Path, target: &std::path::Path) -> Result<(
 }
 
 #[allow(unreachable_code)]
-fn install_update(app: &tauri::AppHandle, dest: &std::path::Path, asset_name: &str) -> Result<(), String> {
+fn install_update(
+    app: &tauri::AppHandle,
+    dest: &std::path::Path,
+    asset_name: &str,
+) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         let lower = asset_name.to_ascii_lowercase();
@@ -1321,7 +1571,8 @@ fn install_update(app: &tauri::AppHandle, dest: &std::path::Path, asset_name: &s
         };
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: never flash a terminal
-        cmd.spawn().map_err(|e| format!("launch installer failed: {e}"))?;
+        cmd.spawn()
+            .map_err(|e| format!("launch installer failed: {e}"))?;
         app.exit(0);
     }
     #[cfg(target_os = "linux")]
@@ -1352,7 +1603,9 @@ fn install_update(app: &tauri::AppHandle, dest: &std::path::Path, asset_name: &s
                 return Err("cannot locate current executable".into());
             }
             replace_exe_with(dest, &target)?;
-            std::process::Command::new(&target).spawn().map_err(|e| format!("restart failed: {e}"))?;
+            std::process::Command::new(&target)
+                .spawn()
+                .map_err(|e| format!("restart failed: {e}"))?;
         }
         app.exit(0);
     }
@@ -1363,20 +1616,46 @@ fn install_update(app: &tauri::AppHandle, dest: &std::path::Path, asset_name: &s
 /// and restart. Exits this process on success (never returns Ok in practice
 /// on supported platforms).
 #[tauri::command]
-async fn update_now(app: tauri::AppHandle) -> Result<String, String> {
+async fn update_now(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, SharedState>,
+) -> Result<String, String> {
+    {
+        let inner = state.inner.lock().await;
+        ensure_ui_unlocked(&inner)?;
+    }
     let rel = roat_core::proto::fetch_latest_release().await?;
     let current = env!("CARGO_PKG_VERSION");
     if cmp_version(&rel.tag, current) != std::cmp::Ordering::Greater {
         return Err("no newer version available".into());
     }
     let asset = pick_update_asset(&rel.assets)?;
-    let dest = std::env::temp_dir().join(format!("roat-update-{}-{}", rel.tag.trim_start_matches('v'), asset.name));
-    let downloaded = roat_core::proto::download_to_file(&asset.url, &dest).await?;
+    // Fail closed: a sha256 digest is required and verified during download.
+    // (sha2 is already a roat-core dependency, used by download_to_file.)
+    let digest_hex = asset
+        .digest
+        .as_deref()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or("release asset has no sha256 digest; refusing to update")?;
+    // Sanitize: only the final path component of the asset name is used.
+    let safe_name = std::path::Path::new(&asset.name)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|n| !n.is_empty() && n != "." && n != "..")
+        .ok_or("invalid asset name")?;
+    let dest = std::env::temp_dir().join(format!(
+        "roat-update-{}-{}",
+        rel.tag.trim_start_matches('v'),
+        safe_name
+    ));
+    let downloaded =
+        roat_core::proto::download_to_file(&asset.url, &dest, asset.size, digest_hex).await?;
     if asset.size > 0 && downloaded != asset.size {
         let _ = std::fs::remove_file(&dest);
         return Err("download size mismatch — try again".into());
     }
-    install_update(&app, &dest, &asset.name)?;
+    install_update(&app, &dest, &safe_name)?;
     Ok(format!("updated to {}", rel.tag))
 }
 
@@ -1386,10 +1665,14 @@ async fn create_rack(
     name: String,
     member_userids: Vec<String>,
 ) -> Result<Value, String> {
+    check_member_count(&member_userids)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
-    let rid = core.create_rack(&name, &member_userids).await.map_err(|e| e.to_string())?;
+    let rid = core
+        .create_rack(&name, &member_userids)
+        .await
+        .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(json!({"rack_id": rid}))
 }
@@ -1402,16 +1685,16 @@ async fn convert_group_to_rack(
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
-    let rid = core.convert_group_to_rack(&group_id).await.map_err(|e| e.to_string())?;
+    let rid = core
+        .convert_group_to_rack(&group_id)
+        .await
+        .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(json!({"rack_id": rid}))
 }
 
 #[tauri::command]
-async fn accept_rack(
-    state: tauri::State<'_, SharedState>,
-    rack_id: String,
-) -> Result<(), String> {
+async fn accept_rack(state: tauri::State<'_, SharedState>, rack_id: String) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
@@ -1429,7 +1712,9 @@ async fn rename_rack(
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
-    core.rename_rack(&rack_id, &name).await.map_err(|e| e.to_string())?;
+    core.rename_rack(&rack_id, &name)
+        .await
+        .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -1443,7 +1728,9 @@ async fn add_group_to_rack(
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
-    core.add_group_to_rack(&rack_id, &group_id).await.map_err(|e| e.to_string())?;
+    core.add_group_to_rack(&rack_id, &group_id)
+        .await
+        .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -1457,7 +1744,9 @@ async fn remove_group_from_rack(
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
-    core.remove_group_from_rack(&rack_id, &group_id).await.map_err(|e| e.to_string())?;
+    core.remove_group_from_rack(&rack_id, &group_id)
+        .await
+        .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -1472,7 +1761,9 @@ async fn move_group_in_rack(
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
-    core.move_group_in_rack(&rack_id, &group_id, up).await.map_err(|e| e.to_string())?;
+    core.move_group_in_rack(&rack_id, &group_id, up)
+        .await
+        .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -1486,7 +1777,9 @@ async fn add_rack_member(
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
-    core.add_rack_member(&rack_id, &userid).await.map_err(|e| e.to_string())?;
+    core.add_rack_member(&rack_id, &userid)
+        .await
+        .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -1500,16 +1793,15 @@ async fn remove_rack_member(
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
-    core.remove_rack_member(&rack_id, &userid).await.map_err(|e| e.to_string())?;
+    core.remove_rack_member(&rack_id, &userid)
+        .await
+        .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
-async fn leave_rack(
-    state: tauri::State<'_, SharedState>,
-    rack_id: String,
-) -> Result<(), String> {
+async fn leave_rack(state: tauri::State<'_, SharedState>, rack_id: String) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
@@ -1518,8 +1810,93 @@ async fn leave_rack(
     Ok(())
 }
 
+fn gif_key_path(inner: &Inner) -> PathBuf {
+    inner.config_dir.join("gif-api.key")
+}
+
+/// GIF API key is a plain UI credential (not sealed identity material):
+/// stored at config_dir/gif-api.key with 0600, no unlock requirement.
 #[tauri::command]
-async fn set_profile_pic(    state: tauri::State<'_, SharedState>,
+async fn get_gif_api_key(state: tauri::State<'_, SharedState>) -> Result<String, String> {
+    let inner = state.inner.lock().await;
+    let path = gif_key_path(&inner);
+    match std::fs::read_to_string(&path) {
+        Ok(s) => Ok(s.trim().to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("read gif api key: {e}")),
+    }
+}
+
+#[tauri::command]
+async fn set_gif_api_key(state: tauri::State<'_, SharedState>, key: String) -> Result<(), String> {
+    let inner = state.inner.lock().await;
+    let path = gif_key_path(&inner);
+    if key.trim().is_empty() {
+        match std::fs::remove_file(&path) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("remove gif api key: {e}")),
+        }
+    }
+    if let Some(parent) = path.parent() {
+        roat_core::proto::create_private_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    use std::io::Write;
+    let mut f = opts.open(&path).map_err(|e| e.to_string())?;
+    f.write_all(key.as_bytes()).map_err(|e| e.to_string())?;
+    f.sync_all().map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_drafts(
+    state: tauri::State<'_, SharedState>,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_ref().ok_or("locked")?;
+    Ok(core.state.drafts.clone())
+}
+
+#[tauri::command]
+async fn set_drafts(
+    state: tauri::State<'_, SharedState>,
+    drafts: std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    if drafts.len() > 200 {
+        return Err("too many drafts".into());
+    }
+    for (conv, text) in &drafts {
+        if conv.len() > 512 {
+            return Err("draft conversation id too long".into());
+        }
+        if text.chars().count() > 10_000 {
+            return Err("draft too long".into());
+        }
+    }
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.state.drafts = drafts;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_profile_pic(
+    state: tauri::State<'_, SharedState>,
     pic_b64: String,
 ) -> Result<(), String> {
     if !pic_b64.trim().is_empty() {
@@ -1553,8 +1930,8 @@ pub fn run() {
                 .path()
                 .app_config_dir()
                 .unwrap_or_else(|_| data_dir.clone());
-            std::fs::create_dir_all(&data_dir).ok();
-            std::fs::create_dir_all(&config_dir).ok();
+            let _ = roat_core::proto::create_private_dir_all(&data_dir);
+            let _ = roat_core::proto::create_private_dir_all(&config_dir);
             app.manage(SharedState {
                 inner: Arc::new(Mutex::new(Inner {
                     core: None,
@@ -1562,6 +1939,8 @@ pub fn run() {
                     state_key: None,
                     device_key_bytes: None,
                     ui_locked: false,
+                    pin_failed_attempts: 0,
+                    pin_locked_until_ms: 0,
                     hubs: load_hubs_file(&config_dir.join("hubs.json").to_string_lossy()),
                     directory: Vec::new(),
                     data_dir,
@@ -1632,7 +2011,11 @@ pub fn run() {
             move_group_in_rack,
             add_rack_member,
             remove_rack_member,
-            leave_rack
+            leave_rack,
+            get_gif_api_key,
+            set_gif_api_key,
+            get_drafts,
+            set_drafts
         ])
         .run(tauri::generate_context!())
         .expect("error while running roat");

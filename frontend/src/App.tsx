@@ -123,6 +123,7 @@ interface Snapshot {
   profile_pic_b64?: string;
   racks?: Rack[];
   ui_locked?: boolean; lock_enabled?: boolean; lock_timeout_sec?: number;
+  drafts?: Record<string, string>;
 }
 interface PendingFile { name: string; mime: string; size: number; data_b64: string }
 interface Entry {
@@ -304,6 +305,8 @@ function MatrixRain({ className = "", speed = 1, interval = 50 }: { className?: 
     let font = 14;
     let cols: { y: number; s: number }[] = [];
     let raf = 0;
+    let running = false;
+    let inView = true;
     let last = 0;
     let focused = document.hasFocus();
     const onFocus = () => { focused = true; };
@@ -334,6 +337,7 @@ function MatrixRain({ className = "", speed = 1, interval = 50 }: { className?: 
       return () => { ro.disconnect(); window.removeEventListener("focus", onFocus); window.removeEventListener("blur", onBlur); };
     }
     const tick = (t: number) => {
+      if (!running) return;
       raf = requestAnimationFrame(tick);
       if (!focused || document.visibilityState !== "visible" || t - last < interval) return;
       last = t;
@@ -353,8 +357,14 @@ function MatrixRain({ className = "", speed = 1, interval = 50 }: { className?: 
         if (c.y > h && Math.random() > 0.975) c.y = 0;
       }
     };
-    raf = requestAnimationFrame(tick);
-    return () => { cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener("focus", onFocus); window.removeEventListener("blur", onBlur); };
+    const stop = () => { running = false; cancelAnimationFrame(raf); };
+    const start = () => { if (running || document.hidden || !inView) return; running = true; raf = requestAnimationFrame(tick); };
+    const onVis = () => { if (document.hidden) stop(); else start(); };
+    document.addEventListener("visibilitychange", onVis);
+    const io = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver((es) => { inView = es[0]?.isIntersecting ?? true; if (inView) start(); else stop(); }) : null;
+    io?.observe(canvas);
+    start();
+    return () => { stop(); ro.disconnect(); io?.disconnect(); document.removeEventListener("visibilitychange", onVis); window.removeEventListener("focus", onFocus); window.removeEventListener("blur", onBlur); };
   }, [speed, interval]);
   return <canvas ref={ref} className={className} aria-hidden="true" />;
 }
@@ -448,11 +458,14 @@ function LazyImage({ src, alt, onClick }: { src: string; alt: string; onClick?: 
 function Spoiler({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
-    <span
-      onClick={(e) => { e.stopPropagation(); setOpen(true); }}
-      className={`spoiler ${open ? "spoiler-open" : ""}`}
-      title={open ? undefined : "Click to reveal spoiler"}
-    >{children}</span>
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-label={open ? "Hide spoiler" : "Reveal spoiler"}
+      onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
+      className={`spoiler ${open ? "spoiler-open" : ""} font-[inherit] text-inherit border-0`}
+      title={open ? "Click to hide spoiler" : "Click to reveal spoiler"}
+    >{children}</button>
   );
 }
 
@@ -485,6 +498,7 @@ const EMOJI_CATS: { name: string; emojis: [string, string][] }[] = [
   { name: "Symbols", emojis: [["❤️","heart alt"],["💔","broken heart alt"],["💯","hundred alt"],["💢","anger symbol"],["💥","collision alt"],["💫","dizzy alt"],["💦","sweat droplets alt"],["💨","dashing away"],["🕳️","hole"],["💬","speech balloon"],["👁️‍🗨️","eye speech bubble"],["🗨️","left speech bubble"],["🗯️","right anger bubble"],["💭","thought balloon"],["💤","zzz sleep"],["👋","wave alt"],["♨️","hot springs"],["♻️","recycling symbol"],["⚜️","fleur-de-lis"],["🔱","trident emblem"],["📛","name badge"],["🔰","japanese beginner symbol"],["⭕","red circle"],["✅","check mark button"],["☑️","ballot box check"],["✔️","check mark"],["❌","cross mark"],["❎","cross mark button"],["➕","plus"],["➖","minus"],["➗","divide"],["➰","curly loop"],["➿","double curly loop"],["〽️","part alternation mark"],["✳️","eight spoked asterisk"],["✴️","eight pointed star"],["❄️","snowflake alt"],["❇️","sparkle"],["©️","copyright"],["®️","registered"],["™️","trade mark"],["🔟","keycap 10"],["🔢","input numbers"],["🔣","input symbols"],["🔤","input latin letters"],["🅰️","a button"],["🆎","ab button"],["🅱️","b button"],["🆑","cl button"],["🆘","sos button"],["🆔","id button"],["♿","wheelchair symbol"],["🚹","mens room"],["🚺","womens room"],["🚻","restroom"],["🚮","litter in bin symbol"],["🚰","potable water"],["♻️","recycle alt"],["⚠️","warning"],["🚸","children crossing"],["🔱","trident alt"],["⚛️","atom symbol"],["🈳","japanese vacant button"],["🈐","concealed"],["🈑","japanese reserved button"],["🈒","japanese bargain button"],["🈓","japanese discount button"],["🈔","japanese free of charge button"],["🈕","japanese prohibited button"],["🈖","japanese acceptable button"],["🈗","japanese application fee button"],["🈘","japanese passing grade button"],["🈙","japanese congratulations button"],["🈚","japanese secret button"],["🈛","japanese congratulations alt"],["🈜","japanese secret alt"],["🈝","japanese coral button"],["🈞","free button"],["🈟","cool button"],["🈠","new button"],["🈡","ng button"],["🈢","ok button"],["🈣","parking meter alt"],["🈤","a button katakana"],["🈥","sa button"],["🈦","u5 button"],["🈧","u7 button"],["🈨","min button"],["🈩","u55 button"],["🈪","u6 button"],["🈫","u8 button"],["🈬","u9 button"],["🈭","u10 button"],["🈮","u11 button"],["🈯","u12 button"],["🈰","u13 button"],["🈱","u14 button"],["🈲","prohibited alt"],["✅","green check alt"],["♥️","heart suit alt"],["♦️","diamond suit"],["♣️","club suit"],["♠️","spade suit"],["🃏","joker"],["🀄","mahjong red dragon"],["🎴","flower playing cards"],["🔴","red circle alt"],["🟠","orange circle"],["🟡","yellow circle"],["🟢","green circle"],["🔵","blue circle"],["🟣","purple circle"],["🟤","brown circle"],["⚫","black circle"],["⚪","white circle"],["🟥","red square"],["🟧","orange square"],["🟨","yellow square"],["🟩","green square"],["🟦","blue square"],["🟪","purple square"],["🟫","brown square"],["⬛","black large square"],["⬜","white large square"],["◼️","black medium square"],["◻️","white medium square"],["▪️","black small square"],["▫️","white small square"],["🔶","large orange diamond"],["🔷","large blue diamond"],["🔸","small orange diamond"],["🔹","small blue diamond"],["🔺","red triangle up"],["🔻","red triangle down"],["💠","flower diamond"],["🔘","radio button"],["🔳","white square button"],["🔲","black square button"]] },
   { name: "Vibes", emojis: [["💀","skull face"],["☠️","skull and crossbones"],["👻","ghost"],["🎃","jack-o-lantern"],["👹","ogre"],["👺","goblin"],["🤡","clown"],["👽","alien"],["🛸","flying saucer"],["🖤","black heart"],["🥀","wilted flower"],["⚰️","coffin"],["🪦","headstone"],["🕸️","spider web"],["🕷️","spider"],["🦇","bat"],["🐺","wolf"],["🌑","new moon"],["🌚","new moon face"],["⚡","lightning bolt"],["🌩️","cloud with lightning"],["🔥","fire"],["🗡️","dagger"],["⚔️","crossed swords"],["🛡️","shield"],["🔪","kitchen knife"],["🧨","firecracker"],["💥","explosion"],["💣","bomb"],["🩸","blood drop"],["🔮","crystal ball"],["🧿","evil eye"],["🃏","joker card"],["♠️","spade suit"],["♥️","heart suit alt"],["♦️","diamond suit alt"],["♣️","club suit alt"],["🌀","cyclone"],["👁️","eye"],["🫣","peeking face"],["🥷","ninja"],["🦹","supervillain"],["🧛","vampire"],["🧟","zombie"],["🧞","genie"],["🧙","mage"],["🎭","performing arts masks"],["🕶️","sunglasses dark"],["🌙","crescent moon alt"],["🌌","milky way"],["☄️","comet"]] },
 ];
+const MD_CACHE = new Map<string, ReactNode[]>();
 const MAX_FILE = 512 * 1024;
 
 export default function App() {
@@ -492,6 +506,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [busy, setBusy] = useState(false);
+  const [reactionBusy, setReactionBusy] = useState(false);
   const toastTimer = useRef<number | undefined>(undefined);
 
   const [step, setStep] = useState(0);
@@ -537,15 +552,12 @@ export default function App() {
   const [cardText, setCardText] = useState("");
   const [addCard, setAddCard] = useState("");
   const [addName, setAddName] = useState("");
-  const [relayText, setRelayText] = useState("");
-  const [hubText, setHubText] = useState("");
   const [nodeAddrInput, setNodeAddrInput] = useState("");
   const [hubAddrInput, setHubAddrInput] = useState("");
   const [hubFpInput, setHubFpInput] = useState("");
   const [nameDraft, setNameDraft] = useState("");
   const [groupName, setGroupName] = useState("");
   const [groupMembers, setGroupMembers] = useState<string[]>([]);
-  const [showGroupForm, setShowGroupForm] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [showInfoPane, setShowInfoPane] = useState(false);
   const [showTopMenu, setShowTopMenu] = useState(false);
@@ -578,7 +590,8 @@ export default function App() {
   }
   const [gifEnabled, setGifEnabled] = useState(() => { try { return localStorage.getItem("roat_gif_enabled") !== "0"; } catch { return true; } });
   const [gifProvider, setGifProvider] = useState<"giphy" | "klippy">(() => { try { const v = localStorage.getItem("roat_gif_provider"); return v === "klippy" || v === "tenor" ? "klippy" : "giphy"; } catch { return "giphy"; } });
-  const [gifApiKey, setGifApiKey] = useState(() => { try { return localStorage.getItem("roat_gif_api_key") || ""; } catch { return ""; } });
+  const [gifApiKey, setGifApiKey] = useState("");
+  const gifKeyReadyRef = useRef(false);
   const [showGif, setShowGif] = useState(false);
   const [gifQuery, setGifQuery] = useState("");
   const [gifResults, setGifResults] = useState<GifItem[]>([]);
@@ -616,7 +629,10 @@ export default function App() {
   const [switcherQuery, setSwitcherQuery] = useState("");
   const [switcherIdx, setSwitcherIdx] = useState(0);
   const [chatFilter, setChatFilter] = useState<"all" | "unread" | "groups">("all");
-  const [drafts, setDrafts] = useState<Record<string, string>>(() => { try { const v = JSON.parse(localStorage.getItem("roat_drafts") || "{}"); return v && typeof v === "object" ? (v as Record<string, string>) : {}; } catch { return {}; } });
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const draftsRef = useRef<Record<string, string>>({});
+  const draftsLoadedRef = useRef(false);
+  const draftsSaveTimer = useRef<number | undefined>(undefined);
   const [pinnedMsgs, setPinnedMsgs] = useState<Record<string, string>>(() => { try { const v = JSON.parse(localStorage.getItem("roat_pinned_msg") || "{}"); return v && typeof v === "object" ? (v as Record<string, string>) : {}; } catch { return {}; } });
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [echoes, setEchoes] = useState<{ conv: string; msg: Msg }[]>([]);
@@ -631,14 +647,28 @@ export default function App() {
   const recRef = useRef<{ recorder: MediaRecorder; stream: MediaStream; chunks: Blob[]; startedAt: number } | null>(null);
   const restoredConvRef = useRef(false);
   const quickJumpRef = useRef<(n: number) => void>(() => undefined);
+  function scheduleDraftsSave(next: Record<string, string>) {
+    window.clearTimeout(draftsSaveTimer.current);
+    draftsSaveTimer.current = window.setTimeout(() => { void call("set_drafts", { drafts: next }).catch(() => undefined); }, 600);
+  }
+  function flushDrafts() {
+    window.clearTimeout(draftsSaveTimer.current);
+    const next = { ...draftsRef.current };
+    const conv = selectedRef.current;
+    if (conv) {
+      if (composerTextRef.current) next[conv] = composerTextRef.current; else delete next[conv];
+    }
+    draftsRef.current = next;
+    void call("set_drafts", { drafts: next }).catch(() => undefined);
+  }
   function writeDraft(conv: string, text: string) {
-    setDrafts((prev) => {
-      if ((prev[conv] ?? "") === text) return prev;
-      const next = { ...prev };
-      if (text) next[conv] = text; else delete next[conv];
-      try { localStorage.setItem("roat_drafts", JSON.stringify(next)); } catch { /* ignore */ }
-      return next;
-    });
+    const prev = draftsRef.current;
+    if ((prev[conv] ?? "") === text) return;
+    const next = { ...prev };
+    if (text) next[conv] = text; else delete next[conv];
+    draftsRef.current = next;
+    setDrafts(next);
+    scheduleDraftsSave(next);
   }
   function setPinnedMsgFor(conv: string, id: string) {
     setPinnedMsgs((prev) => {
@@ -684,6 +714,9 @@ export default function App() {
   const readAttemptRef = useRef("");
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
+  draftsRef.current = drafts;
+  const composerTextRef = useRef(composer);
+  composerTextRef.current = composer;
   const notifEnabledRef = useRef(notifEnabled);
   notifEnabledRef.current = notifEnabled;
   const notifPreviewRef = useRef(notifPreview);
@@ -703,6 +736,17 @@ export default function App() {
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(""), 2600);
   }, []);
+
+  const copyText = useCallback(async (text: string, successMsg = "Copied"): Promise<boolean> => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(successMsg);
+      return true;
+    } catch {
+      showToast("Could not copy to clipboard");
+      return false;
+    }
+  }, [showToast]);
 
   const fireNotify = useCallback(async (title: string, body: string) => {
     try {
@@ -783,6 +827,7 @@ export default function App() {
       // A successful snapshot means we are unlocked, even on older backends
       // whose snapshot payload omits the flag.
       setSnap({ ...s, unlocked: s.unlocked ?? true, has_saved: s.has_saved ?? true });
+      if (s.drafts && !draftsLoadedRef.current) { draftsLoadedRef.current = true; setDrafts(s.drafts); }
       setError("");
     } catch (e) {
       try {
@@ -803,6 +848,8 @@ export default function App() {
       } catch { /* ignore */ }
       void refresh();
     })();
+    void call<string | null>("get_gif_api_key").then((v) => { if (v) setGifApiKey(v); }).catch(() => undefined).finally(() => { gifKeyReadyRef.current = true; });
+    void call<Record<string, string>>("get_drafts").then((v) => { if (v && typeof v === "object" && !draftsLoadedRef.current) { draftsLoadedRef.current = true; setDrafts(v); } }).catch(() => undefined);
     let unlisten: (() => void) | undefined;
     listen("state-changed", () => { void refresh(); }).then((fn) => { unlisten = fn; });
     return () => { unlisten?.(); };
@@ -811,8 +858,6 @@ export default function App() {
   useEffect(() => {
     if (modal === "settings" && snap) {
       setSettingsTab("general");
-      setRelayText((snap.nodes ?? []).join(","));
-      setHubText((snap.hubs ?? []).join(","));
       setNameDraft(snap.display_name ?? "");
     }
     if (modal === "info") {
@@ -871,13 +916,27 @@ export default function App() {
       localStorage.setItem("roat_auto_update", autoUpdate ? "1" : "0");
       localStorage.setItem("roat_gif_enabled", gifEnabled ? "1" : "0");
       localStorage.setItem("roat_gif_provider", gifProvider);
-      localStorage.setItem("roat_gif_api_key", gifApiKey);
       localStorage.setItem("roat_notif_sound", notifSound ? "1" : "0");
       localStorage.setItem("roat_hide_previews", hidePreviews ? "1" : "0");
       localStorage.setItem("roat_theme", theme);
       document.documentElement.style.fontSize = fontSize;
     } catch { /* storage unavailable */ }
-  }, [wallpaperPattern, chatBg, densityCompact, fontSize, showStatus, theme, chatLayout, notifEnabled, notifPreview, autoUpdate, gifEnabled, gifProvider, gifApiKey, notifSound, hidePreviews]);
+  }, [wallpaperPattern, chatBg, densityCompact, fontSize, showStatus, theme, chatLayout, notifEnabled, notifPreview, autoUpdate, gifEnabled, gifProvider, notifSound, hidePreviews]);
+
+  // Persist GIF API key via backend command (debounced, memory fallback).
+  useEffect(() => {
+    if (!gifKeyReadyRef.current) return;
+    const t = window.setTimeout(() => { void call("set_gif_api_key", { key: gifApiKey }).catch(() => undefined); }, 600);
+    return () => window.clearTimeout(t);
+  }, [gifApiKey]);
+
+  // Flush drafts when the window loses focus / hides.
+  useEffect(() => {
+    const onVis = () => { if (document.visibilityState === "hidden") flushDrafts(); };
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("blur", flushDrafts);
+    return () => { document.removeEventListener("visibilitychange", onVis); window.removeEventListener("blur", flushDrafts); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Accent theming: publish CSS variables for the whole app.
   useEffect(() => {
@@ -923,13 +982,12 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [ctxMenu]);
 
-  // Esc closes any modal (unless typing in a field).
+  // Esc closes any modal, even from a field (except while composing IME).
   useEffect(() => {
     if (!modal) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
+      if (e.isComposing) return;
       setModal(null);
       setGroupForRack(null);
     };
@@ -1480,8 +1538,7 @@ export default function App() {
   function exportAppearance() {
     const payload = { v: 1, theme, preset: accentPresetId, custom: accentCustom, pattern: wallpaperPattern, layout: chatLayout, bg: chatBg };
     const code = btoa(unescape(encodeURIComponent(JSON.stringify(payload)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    void navigator.clipboard.writeText(code);
-    showToast("Appearance code copied");
+    void copyText(code, "Appearance code copied");
   }
 
   function importAppearance() {
@@ -1640,8 +1697,35 @@ export default function App() {
     const own = snap?.userid ? m.reactions?.[snap.userid] : undefined;
     const next = own === emoji ? "" : emoji;
     setReactFor(null);
-    await act(async () => { await call("send_reaction", { conv, targetId: m.id, emoji: next }); });
+    setReactionBusy(true);
+    try {
+      await call("send_reaction", { conv, targetId: m.id, emoji: next });
+      await refresh();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setReactionBusy(false);
+    }
   }
+
+  const entries = useMemo<Entry[]>(() => {
+    if (!snap) return [];
+    const pinnedLocal = new Set(snap.pinned ?? []);
+    const archivedLocal = new Set(snap.archived ?? []);
+    const unreadLocal = (conv: string) => (snap.history?.[conv] ?? []).filter((m) => m.dir === "in" && !m.read).length;
+    return [
+      ...(snap.contacts ?? []).map((c) => {
+        const conv = c.userid;
+        const hist = snap.history?.[conv] ?? [];
+        return { conv, title: c.name || shortId(c.userid), avatarId: c.userid, isGroup: false, contact: c, relayState: c.relay_state, last: hist[hist.length - 1], unread: conv === selected ? 0 : unreadLocal(conv), pinned: pinnedLocal.has(conv), archived: archivedLocal.has(conv) };
+      }),
+      ...(snap.groups ?? []).map((g) => {
+        const conv = `group:${g.group_id}`;
+        const hist = snap.history?.[conv] ?? [];
+        return { conv, title: g.name, avatarId: g.group_id, isGroup: true, group: g, relayState: g.relay_state, last: hist[hist.length - 1], unread: conv === selected ? 0 : unreadLocal(conv), pinned: pinnedLocal.has(conv), archived: archivedLocal.has(conv) };
+      }),
+    ];
+  }, [snap, selected]);
 
   const resetButton = (
     <button
@@ -1655,9 +1739,9 @@ export default function App() {
     </button>
   );
 
-  const toastEl = toast ? <div className="toast">{toast}</div> : null;
+  const toastEl = toast ? <div className="toast" role="status" aria-live="polite">{toast}</div> : null;
   const errEl = error ? (
-    <div className="fixed top-12 left-1/2 -translate-x-1/2 z-[70] bg-[#402020] text-[#ffb4a8] rounded-md px-4 py-2.5 text-sm font-semibold shadow-xl cursor-pointer max-w-[85vw]" onClick={() => setError("")}>
+    <div role="alert" className="fixed top-12 left-1/2 -translate-x-1/2 z-[70] bg-[#402020] text-[#ffb4a8] rounded-md px-4 py-2.5 text-sm font-semibold shadow-xl cursor-pointer max-w-[85vw]" onClick={() => setError("")}>
       {error}
     </div>
   ) : null;
@@ -1693,6 +1777,13 @@ export default function App() {
             <div className="p-4 shrink-0"><div className="skeleton h-11 rounded-md w-full" /></div>
           </div>
         </div>
+        {errEl}
+        {error && (
+          <div className="flex justify-center pb-4 shrink-0">
+            <button type="button" className="btn" onClick={() => void refresh()}>Retry</button>
+          </div>
+        )}
+        {toastEl}
         <p className="sr-only">Loading roat...</p>
       </div>
     );
@@ -1804,7 +1895,7 @@ export default function App() {
                   </span>
                 ))}
               </div>
-              <button className="btn self-start" onClick={() => { void navigator.clipboard.writeText(phrase); showToast("Recovery phrase copied"); }}>
+              <button className="btn self-start" onClick={() => { void copyText(phrase, "Recovery phrase copied"); }}>
                 <FiCopy size={15} /> Copy phrase
               </button>
               <label className="flex gap-2.5 items-center text-sm cursor-pointer select-none">
@@ -1825,8 +1916,8 @@ export default function App() {
                 <IdentityCard name={snap.display_name || "roat user"} userid={snap.userid ?? ""} senderKeyId={snap.sender_key_id} picB64={snap.profile_pic_b64} />
               </div>
               <div className="flex gap-2">
-                <button className="btn flex-1 justify-center" onClick={() => void (async () => { try { const c = await call<string>("export_card"); void navigator.clipboard.writeText(c); showToast("Contact card copied"); } catch (e) { setError(String(e)); } })()}><FiCopy size={15} /> Copy card</button>
-                <button className="btn flex-1 justify-center" onClick={() => { void navigator.clipboard.writeText(snap.userid ?? ""); showToast("User ID copied"); }}>Copy user ID</button>
+                <button className="btn flex-1 justify-center" onClick={() => void (async () => { try { const c = await call<string>("export_card"); await copyText(c, "Contact card copied"); } catch (e) { setError(String(e)); } })()}><FiCopy size={15} /> Copy card</button>
+                <button className="btn flex-1 justify-center" onClick={() => { void copyText(snap.userid ?? "", "User ID copied"); }}>Copy user ID</button>
               </div>
               <button className="btn-primary w-full" style={{ padding: "12px 18px", fontSize: 16 }} onClick={() => void applyWizardNetwork()}>Enter roat</button>
             </>
@@ -1852,9 +1943,10 @@ export default function App() {
             </div>
           </div>
           <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Paste your 24-word recovery phrase to unlock. It is the only key roat has: whoever holds it holds this identity.</p>
-          <textarea className="field font-mono !text-sm" rows={3} placeholder="word1 word2 word3 ..." value={unlockPhrase} autoFocus
+          <textarea aria-label="Recovery phrase" className="field font-mono !text-sm" rows={3} placeholder="word1 word2 word3 ..." value={unlockPhrase} autoFocus
             onChange={(e) => setUnlockPhrase(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void unlock(); }} />
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) void unlock(); }} />
+          <p className="text-[#a3a3a3] text-xs m-0">Press Enter (or Ctrl+Enter) to unlock.</p>
           <button className="btn-primary w-full" style={{ padding: "12px 18px", fontSize: 16 }} disabled={busy || !unlockPhrase.trim()} onClick={() => void unlock()}>Unlock</button>
           {resetButton}
         </div>
@@ -1878,12 +1970,12 @@ export default function App() {
             </div>
             <span className="text-[#8a8a8a] ml-auto"><FiLock size={22} /></span>
           </div>
-          <input className="field" type="password" placeholder="PIN" value={lockPinInput} autoFocus
+          <input aria-label="PIN" className="field" type="password" placeholder="PIN" value={lockPinInput} autoFocus
             onChange={(e) => setLockPinInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && lockPinInput) void act(async () => { await call("unlock_pin", { pin: lockPinInput }); setLockPinInput(""); }); }} />
           <button className="btn-primary w-full" style={{ padding: "12px 18px", fontSize: 16 }} disabled={busy || !lockPinInput}
             onClick={() => void act(async () => { await call("unlock_pin", { pin: lockPinInput }); setLockPinInput(""); })}>Unlock</button>
-          <p className="text-[#737373] text-xs text-center m-0 leading-relaxed">Forgot your PIN? Forget account deletes this device copy only. Your recovery phrase can restore the identity anywhere.</p>
+          <p className="text-[#a3a3a3] text-xs text-center m-0 leading-relaxed">Forgot your PIN? Forget account deletes this device copy only. Your recovery phrase can restore the identity anywhere.</p>
           {resetButton}
         </div>
         {errEl}{toastEl}
@@ -1898,8 +1990,6 @@ export default function App() {
   const racksSorted = [...racks].sort((a, b) => a.name.localeCompare(b.name));
   const rackedGroupIds = new Set(racks.filter((r) => r.accepted).flatMap((r) => r.groups.map((g) => g.group_id)));
   const infoRackState = racks.find((r) => r.rack_id === infoRack);
-  const pinnedSet = new Set(snap.pinned ?? []);
-  const archivedSet = new Set(snap.archived ?? []);
   const nameOf = (userid?: string) => {
     if (!userid) return "";
     if (userid === snap.userid) return snap.display_name || "You";
@@ -1916,18 +2006,6 @@ export default function App() {
   };
   const unreadOf = (conv: string) => (snap.history?.[conv] ?? []).filter((m) => m.dir === "in" && !m.read).length;
 
-  const entries: Entry[] = [
-    ...contacts.map((c) => {
-      const conv = c.userid;
-      const hist = snap.history?.[conv] ?? [];
-      return { conv, title: c.name || shortId(c.userid), avatarId: c.userid, isGroup: false, contact: c, relayState: c.relay_state, last: hist[hist.length - 1], unread: conv === selected ? 0 : unreadOf(conv), pinned: pinnedSet.has(conv), archived: archivedSet.has(conv) };
-    }),
-    ...groups.map((g) => {
-      const conv = `group:${g.group_id}`;
-      const hist = snap.history?.[conv] ?? [];
-      return { conv, title: g.name, avatarId: g.group_id, isGroup: true, group: g, relayState: g.relay_state, last: hist[hist.length - 1], unread: conv === selected ? 0 : unreadOf(conv), pinned: pinnedSet.has(conv), archived: archivedSet.has(conv) };
-    }),
-  ];
   const q = query.trim().toLowerCase();
   const matchesQ = (e: Entry) => !q || e.title.toLowerCase().includes(q) || e.conv.toLowerCase().includes(q);
   const sortEntries = (list: Entry[]) => list.sort((a, b) => {
@@ -1970,7 +2048,7 @@ export default function App() {
     } else insertEmoji(out);
   };
   const emojiBtn = (em: string, nm: string) => (
-    <button key={em + nm} title={nm} disabled={busy} className="text-[21px] p-1 rounded hover:bg-white/10 hover:scale-125 transition-all duration-100" onMouseEnter={() => setPreviewEmoji({ em: withTone(em, skinTone), nm })} onClick={() => chooseEmoji(em, nm)}>{withTone(em, skinTone)}</button>
+    <button key={em + nm} title={nm} disabled={reactionBusy} className="text-[21px] p-1 rounded hover:bg-white/10 hover:scale-125 transition-all duration-100" onMouseEnter={() => setPreviewEmoji({ em: withTone(em, skinTone), nm })} onClick={() => chooseEmoji(em, nm)}>{withTone(em, skinTone)}</button>
   );
   const switcherQ = switcherQuery.trim().toLowerCase();
   const switcherChats = sortEntries(switcherQ ? entries.filter((e) => e.title.toLowerCase().includes(switcherQ) || e.conv.toLowerCase().includes(switcherQ)) : [...entries]);
@@ -1982,7 +2060,7 @@ export default function App() {
   const flashToMessage = (conv: string, id: string) => {
     void openConv(conv);
     window.setTimeout(() => {
-      document.getElementById(`msg-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      document.getElementById(`msg-${id}`)?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
       setHighlightId(id);
       window.setTimeout(() => setHighlightId((cur) => (cur === id ? null : cur)), 1800);
     }, 150);
@@ -1996,7 +2074,7 @@ export default function App() {
     setChatSearchIdx(next);
     const target = history[next];
     window.setTimeout(() => {
-      document.getElementById(`msg-${target.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      document.getElementById(`msg-${target.id}`)?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
       setHighlightId(target.id);
       window.setTimeout(() => setHighlightId((cur) => (cur === target.id ? null : cur)), 1800);
     }, 30);
@@ -2071,46 +2149,52 @@ export default function App() {
     const active = selected === e.conv;
     if (sidebarCollapsed) {
       return (
-        <div
+        <button
+          type="button"
           key={e.conv}
           title={e.title}
+          aria-label={`Open chat with ${e.title}`}
           onClick={(ev) => { if (ev.shiftKey) { void act(async () => { await call("set_pinned", { conv: e.conv, pinned: !e.pinned }); }); } else void openConv(e.conv); }}
           onContextMenu={(ev) => { ev.preventDefault(); setCtxMenu({ x: ev.clientX, y: ev.clientY, kind: "chat", conv: e.conv }); }}
-          className="relative mx-auto my-1 cursor-pointer w-fit"
+          className="relative mx-auto my-1 cursor-pointer w-fit block bg-transparent border-0 p-0"
         >
           <Avatar name={e.title} userid={e.avatarId} size={44} picB64={e.contact?.pic_b64} />
-          {e.relayState === "err" && <span className="absolute -bottom-0.5 -left-0.5 w-3 h-3 rounded-[4px] bg-[#ff8a7a] ring-2 ring-[#1a1a1a]" title="Relay node unreachable — chat frozen until it returns" />}
+          {e.relayState === "err" && <span role="img" aria-label="Relay node unreachable" className="absolute -bottom-0.5 -left-0.5 w-3 h-3 rounded-[4px] bg-[#ff8a7a] ring-2 ring-[#1a1a1a]" title="Relay node unreachable — chat frozen until it returns" />}
           {e.unread > 0 &&           <span className="absolute -bottom-0.5 -right-0.5 min-w-5 h-5 px-1 rounded badge-pop badge-accent bg-[#e5e5e5] text-black text-[11px] font-bold flex items-center justify-center ring-2 ring-[#1a1a1a]">{e.unread}</span>}
           {e.pinned && <span className="absolute -top-1 -right-1 text-[#d4d4d4]"><FiPinFill size={12} /></span>}
-        </div>
+        </button>
       );
     }
     return (
       <div
         key={e.conv}
+        tabIndex={0}
+        role="button"
+        aria-label={`Open chat with ${e.title}`}
         onClick={(ev) => { if (ev.shiftKey) { void act(async () => { await call("set_pinned", { conv: e.conv, pinned: !e.pinned }); }); } else void openConv(e.conv); }}
+        onKeyDown={(ev) => { if (ev.target !== ev.currentTarget) return; if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); if (ev.shiftKey) { void act(async () => { await call("set_pinned", { conv: e.conv, pinned: !e.pinned }); }); } else void openConv(e.conv); } }}
         onContextMenu={(ev) => { ev.preventDefault(); setCtxMenu({ x: ev.clientX, y: ev.clientY, kind: "chat", conv: e.conv }); }}
         className={`group/item chat-list-item relative flex items-center gap-3 px-3 py-2.5 rounded-md cursor-pointer transition-colors ${active ? "bg-[#3d3d3d]" : "hover:bg-[#222222]"} ${e.relayState === "err" ? "opacity-60" : ""}`}
       >
         <Avatar name={e.title} userid={e.avatarId} size={46} picB64={e.contact?.pic_b64} />
-        <div className="flex flex-col min-w-0 flex-1">
+        <div className="roat-entry-text flex flex-col min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
             <strong className="text-[15px] font-semibold truncate flex-1">{e.title}</strong>
-            {e.relayState === "err" && <span className="w-2.5 h-2.5 rounded-[3px] bg-[#ff8a7a] shrink-0" title="Relay node unreachable — chat frozen until it returns" />}
-            {e.relayState === "unknown" && <span className="w-2.5 h-2.5 rounded-[3px] bg-[#8a8a8a]/40 shrink-0" title="Relay node not checked yet" />}
+            {e.relayState === "err" && <span role="img" aria-label="Relay node unreachable" className="w-2.5 h-2.5 rounded-[3px] bg-[#ff8a7a] shrink-0" title="Relay node unreachable — chat frozen until it returns" />}
+            {e.relayState === "unknown" && <span role="img" aria-label="Relay node not checked yet" className="w-2.5 h-2.5 rounded-[3px] bg-[#8a8a8a]/40 shrink-0" title="Relay node not checked yet" />}
             {e.pinned && <span className="text-[#d4d4d4] shrink-0"><FiPinFill size={13} /></span>}
           </span>
           <span className={`text-[13px] truncate ${drafts[e.conv] ? "text-[#fb923c]" : e.unread > 0 && !active ? "text-white font-medium" : "text-[#8a8a8a]"}`}>{previewOf(e)}</span>
         </div>
-        <div className="flex flex-col items-end gap-1 shrink-0">
+        <div className="roat-entry-meta flex flex-col items-end gap-1 shrink-0">
           <span className="text-[11px] text-[#8a8a8a]">{e.last ? fmtListTime(e.last.ts) : ""}</span>
           {e.unread > 0 && <span className="min-w-5 h-5 px-1.5 rounded badge-pop badge-accent bg-[#e5e5e5] text-black text-[11px] font-bold flex items-center justify-center">{e.unread}</span>}
         </div>
-        <div className="absolute right-2 top-1/2 -translate-y-1/2 hidden group-hover/item:flex gap-1 bg-[#262626] rounded-md p-0.5 shadow-lg">
-          <button className="icon-btn !w-7 !h-7" title={e.pinned ? "Unpin" : "Pin"} onClick={(ev) => { ev.stopPropagation(); void act(async () => { await call("set_pinned", { conv: e.conv, pinned: !e.pinned }); }); }}>
+        <div className="absolute right-2 top-1/2 -translate-y-1/2 hidden group-hover/item:flex group-focus-within/item:flex gap-1 bg-[#262626] rounded-md p-0.5 shadow-lg">
+          <button className="icon-btn !w-9 !h-9" title={e.pinned ? "Unpin" : "Pin"} aria-label={e.pinned ? "Unpin chat" : "Pin chat"} onClick={(ev) => { ev.stopPropagation(); void act(async () => { await call("set_pinned", { conv: e.conv, pinned: !e.pinned }); }); }}>
             {e.pinned ? <FiPinFill size={14} /> : <FiPin size={14} />}
           </button>
-          <button className="icon-btn !w-7 !h-7" title={e.archived ? "Unarchive" : "Archive"} onClick={(ev) => { ev.stopPropagation(); void act(async () => { await call("set_archived", { conv: e.conv, archived: !e.archived }); if (e.archived) setShowArchived(true); }); }}>
+          <button className="icon-btn !w-9 !h-9" title={e.archived ? "Unarchive" : "Archive"} aria-label={e.archived ? "Unarchive chat" : "Archive chat"} onClick={(ev) => { ev.stopPropagation(); void act(async () => { await call("set_archived", { conv: e.conv, archived: !e.archived }); if (e.archived) setShowArchived(true); }); }}>
             <FiArchive size={14} />
           </button>
         </div>
@@ -2138,6 +2222,9 @@ export default function App() {
   }
 
   function renderInline(text: string, mentionNames: string[], kp: string): ReactNode[] {
+    const inlineCacheKey = `i:${kp}:${mentionNames.join("\u0000")}:${text}`;
+    const cachedInline = MD_CACHE.get(inlineCacheKey);
+    if (cachedInline) return cachedInline;
     const mentionAlt = mentionNames.length ? `(@(?:${mentionNames.slice().sort((a, b) => b.length - a.length).map(escapeRe).join("|")}))` : "(?!)";
     const pattern = new RegExp([
       "(`{1,2})([\\s\\S]+?)\\1",
@@ -2164,7 +2251,7 @@ export default function App() {
         const lm = full.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
         const kind = lm ? mediaKind(lm[2]) : null;
         if (!lm) out.push(full);
-        else if (kind === "image") out.push(<span key={key} className="block my-1"><LazyImage src={lm[2]} alt={lm[1]} onClick={() => { window.open(lm[2], "_blank"); }} /></span>);
+        else if (kind === "image") out.push(<span key={key} className="block my-1"><LazyImage src={lm[2]} alt={lm[1]} onClick={() => { window.open(lm[2], "_blank", "noopener,noreferrer"); }} /></span>);
         else if (kind === "video") out.push(<video key={key} controls preload="metadata" src={lm[2]} className="w-full max-w-[420px] max-h-64 rounded-md my-1 block" onDoubleClick={(e) => e.stopPropagation()} />);
         else out.push(<a key={key} href={lm[2]} target="_blank" rel="noreferrer noopener" className="md-link" onClick={(e) => e.stopPropagation()}>{renderInline(lm[1], mentionNames, key)}</a>);
       } else if (mm[5]) {
@@ -2173,7 +2260,7 @@ export default function App() {
         while (url.endsWith(")") && (url.match(/\)/g)?.length ?? 0) > (url.match(/\(/g)?.length ?? 0)) url = url.slice(0, -1);
         const href = url.startsWith("www.") ? `https://${url}` : url;
         const kind = mediaKind(href);
-        if (kind === "image") out.push(<span key={key} className="block my-1"><LazyImage src={href} alt={url} onClick={() => { window.open(href, "_blank"); }} /></span>);
+        if (kind === "image") out.push(<span key={key} className="block my-1"><LazyImage src={href} alt={url} onClick={() => { window.open(href, "_blank", "noopener,noreferrer"); }} /></span>);
         else if (kind === "video") out.push(<video key={key} controls preload="metadata" src={href} className="w-full max-w-[420px] max-h-64 rounded-md my-1 block" onDoubleClick={(e) => e.stopPropagation()} />);
         else out.push(<a key={key} href={href} target="_blank" rel="noreferrer noopener" className="md-link" onClick={(e) => e.stopPropagation()}>{url}</a>);
         last = mm.index + url.length;
@@ -2186,11 +2273,16 @@ export default function App() {
       last = mm.index + full.length;
     }
     if (last < text.length) out.push(text.slice(last));
+    if (MD_CACHE.size > 500) MD_CACHE.clear();
+    MD_CACHE.set(inlineCacheKey, out);
     return out;
   }
 
   function renderMarkdown(m: Msg): ReactNode[] {
     const mentionNames = [...new Set((m.mentions ?? []).map((u) => nameOf(u)).filter(Boolean))];
+    const mdCacheKey = `m:${mentionNames.join("\u0000")}:${m.body}`;
+    const cachedMd = MD_CACHE.get(mdCacheKey);
+    if (cachedMd) return cachedMd;
     const blocks: ReactNode[] = [];
     let key = 0;
     const segments: { code: boolean; text: string; lang?: string }[] = [];
@@ -2219,7 +2311,7 @@ export default function App() {
         if (seg.lang) {
           blocks.push(
             <div key={`b${bk}`} className="md-codeblock">
-              <div className="md-codeblock-head"><span>{seg.lang}</span><button className="md-copy" onClick={() => { void navigator.clipboard.writeText(seg.text); showToast("Copied"); }}>Copy</button></div>
+              <div className="md-codeblock-head"><span>{seg.lang}</span><button className="md-copy" onClick={() => { void copyText(seg.text, "Copied"); }}>Copy</button></div>
               <pre className="md-pre"><code>{seg.text}</code></pre>
             </div>
           );
@@ -2250,7 +2342,7 @@ export default function App() {
           const lvl = Math.min(3, heading[1].length);
           const cls = lvl === 1 ? "text-[19px]" : lvl === 2 ? "text-[17px]" : "text-[15.5px]";
           const bk = key++;
-          blocks.push(<p key={`b${bk}`} className={`m-0 font-display font-bold ${cls} mt-1`}>{renderInline(heading[2].replace(/\s+#+\s*$/, ""), mentionNames, `h${bk}`)}</p>);
+          blocks.push(<p key={`b${bk}`} role="heading" aria-level={2} className={`m-0 font-display font-bold ${cls} mt-1`}>{renderInline(heading[2].replace(/\s+#+\s*$/, ""), mentionNames, `h${bk}`)}</p>);
           i++;
           continue;
         }
@@ -2298,6 +2390,8 @@ export default function App() {
       }
       flushPara();
     }
+    if (MD_CACHE.size > 500) MD_CACHE.clear();
+    MD_CACHE.set(mdCacheKey, blocks);
     return blocks;
   }
 
@@ -2314,19 +2408,19 @@ export default function App() {
       );
     }
     const hoverBar = (side: string) => (
-      <div className={`absolute -top-3.5 ${side} hidden group-hover/msg:flex items-center gap-0.5 bg-[#262626] rounded-md px-1.5 py-1 shadow-xl z-20`}>
-        <button className="icon-btn !w-7 !h-7" title="React" onClick={() => setReactFor(reactFor === m.id ? null : m.id)}><FiSmile size={15} /></button>
-        <button className="icon-btn !w-7 !h-7" title="Reply" onClick={() => { setReplyMsg(m); setEditMsg(null); composerRef.current?.focus(); }}><FiCornerUpLeft size={15} /></button>
-        <button className="icon-btn !w-7 !h-7" title="Forward" onClick={() => { setForwardSrc({ conv, id: m.id }); setModal("forward"); }}><FiShare2 size={15} /></button>
-        <button className="icon-btn !w-7 !h-7" title="Copy" onClick={() => { void navigator.clipboard.writeText(m.body); showToast("Copied"); }}><FiCopy size={15} /></button>
-        {own && !m.file && <button className="icon-btn !w-7 !h-7" title="Edit" onClick={() => { setEditMsg(m); setReplyMsg(null); setComposer(m.body); }}><FiEdit2 size={15} /></button>}
-        {own && <button className="icon-btn !w-7 !h-7 hover:!text-red-300" title="Delete" onClick={() => void act(async () => { await call("send_delete_msg", { conv, targetId: m.id }); }, "Message deleted")}><FiTrash2 size={15} /></button>}
+      <div className={`absolute -top-3.5 ${side} hidden group-hover/msg:flex group-focus-within/msg:flex items-center gap-0.5 bg-[#262626] rounded-md px-1.5 py-1 shadow-xl z-20`}>
+        <button className="icon-btn !w-9 !h-9" title="React" onClick={() => setReactFor(reactFor === m.id ? null : m.id)}><FiSmile size={15} /></button>
+        <button className="icon-btn !w-9 !h-9" title="Reply" onClick={() => { setReplyMsg(m); setEditMsg(null); composerRef.current?.focus(); }}><FiCornerUpLeft size={15} /></button>
+        <button className="icon-btn !w-9 !h-9" title="Forward" onClick={() => { setForwardSrc({ conv, id: m.id }); setModal("forward"); }}><FiShare2 size={15} /></button>
+        <button className="icon-btn !w-9 !h-9" title="Copy" onClick={() => { void copyText(m.body, "Copied"); }}><FiCopy size={15} /></button>
+        {own && !m.file && <button className="icon-btn !w-9 !h-9" title="Edit" onClick={() => { setEditMsg(m); setReplyMsg(null); setComposer(m.body); }}><FiEdit2 size={15} /></button>}
+        {own && <button className="icon-btn !w-9 !h-9 hover:!text-red-300" title="Delete" onClick={() => void act(async () => { await call("send_delete_msg", { conv, targetId: m.id }); }, "Message deleted")}><FiTrash2 size={15} /></button>}
       </div>
     );
     const reactPop = (side: string) => (reactFor === m.id ? (
       <div className={`absolute -top-11 ${side} flex flex-wrap max-w-[260px] gap-1 bg-[#262626] rounded-md px-2 py-1.5 shadow-2xl z-30`}>
         {REACTIONS.map((em) => (
-          <button key={em} className="text-xl hover:scale-125 transition-transform px-0.5" disabled={busy} onClick={() => void toggleReaction(conv, m, em)}>{em}</button>
+          <button key={em} className="text-xl hover:scale-125 transition-transform px-0.5" disabled={reactionBusy} onClick={() => void toggleReaction(conv, m, em)}>{em}</button>
         ))}
         <button title="More reactions" aria-label="More reactions" className="text-lg hover:scale-125 transition-transform px-1 text-[#a3a3a3]" onClick={() => { setReactTarget({ conv, id: m.id }); setReactFor(null); setShowEmoji(true); setShowGif(false); }}><FiPlus size={17} /></button>
       </div>
@@ -2357,18 +2451,18 @@ export default function App() {
       </div>
     ) : null;
     const bodyP = m.body ? <div className="text-[15px] leading-relaxed break-words">{renderMarkdown(m)}</div> : null;
-    const tickGlyph = m.read ? <span className="text-[#3dd68c] font-bold tracking-[-3px]">✓✓</span> : m.delivered ? <span className="font-bold tracking-[-3px]">✓✓</span> : m.sent ? <span className="font-bold">✓</span> : <span>Queued</span>;
+    const tickGlyph = m.read ? <span className="text-[#3dd68c] font-bold tracking-[-3px]" role="img" aria-label="Read" title="Read">✓✓</span> : m.delivered ? <span className="font-bold tracking-[-3px]" role="img" aria-label="Delivered" title="Delivered">✓✓</span> : m.sent ? <span className="font-bold" role="img" aria-label="Sent" title="Sent">✓</span> : <span role="img" aria-label="Queued" title="Queued">Queued</span>;
     const ticks = own && showStatus ? ((m.read_by?.length ?? 0) > 0 ? (
-      <button className="flex items-center gap-1 font-bold cursor-pointer" title="Seen by" onClick={(e) => { e.stopPropagation(); setSeenByFor(seenByFor === m.id ? null : m.id); }}>{tickGlyph}<span className="text-[10px]">{m.read_by!.length}</span></button>
+      <button className="flex items-center gap-1 font-bold cursor-pointer" title="Seen by" aria-label={`Seen by ${m.read_by!.length} people`} onClick={(e) => { e.stopPropagation(); setSeenByFor(seenByFor === m.id ? null : m.id); }}>{tickGlyph}<span className="text-[10px]">{m.read_by!.length}</span></button>
     ) : tickGlyph) : null;
     const seenByPop = seenByFor === m.id && m.read_by?.length ? (
       <div className={`absolute z-30 top-full mt-1 w-52 bg-[#262626] panel-grad rounded-md shadow-2xl ring-1 ring-white/10 p-2 flex flex-col gap-0.5 fade-in ${own ? "right-0" : "left-0"}`}>
         <p className="text-[11px] font-bold text-[#8a8a8a] m-0 px-1 pb-1">Seen by</p>
         {m.read_by!.map((u) => (
-          <div key={u} className="flex items-center gap-2 px-1 py-1 rounded hover:bg-white/[0.05] cursor-pointer min-w-0" onClick={() => { setSeenByFor(null); setProfileUser(u); setModal("profile"); }}>
+          <button type="button" key={u} className="flex items-center gap-2 px-1 py-1 rounded hover:bg-white/[0.05] cursor-pointer min-w-0 w-full text-left" onClick={() => { setSeenByFor(null); setProfileUser(u); setModal("profile"); }}>
             <Avatar name={nameOf(u)} userid={u} size={26} picB64={picFor(u)} />
             <span className="text-sm font-medium truncate">{nameOf(u)}</span>
-          </div>
+          </button>
         ))}
       </div>
     ) : null;
@@ -2444,7 +2538,7 @@ export default function App() {
     >
       <WindowChrome />
       <div className="flex flex-1 min-h-0">
-      <aside style={{ width: sidebarWidth }} className="side-grad shrink-0 bg-[#1a1a1a] flex flex-col min-h-0 relative">
+      <aside style={{ width: sidebarWidth }} className="roat-sidebar side-grad shrink-0 bg-[#1a1a1a] flex flex-col min-h-0 relative">
         <div title="Drag to resize sidebar (double-click to reset)" onPointerDown={beginSidebarDrag} onDoubleClick={() => { setSidebarWidth(340); sidebarWidthRef.current = 340; try { localStorage.setItem("roat_sidebar_width", "340"); } catch {} }} className="absolute right-0 top-0 h-full w-[7px] cursor-col-resize z-30 hover:bg-white/10 active:bg-white/20" />
         {sidebarCollapsed ? (
           <div className="flex flex-col items-center gap-1.5 px-2 pt-3">
@@ -2488,8 +2582,8 @@ export default function App() {
         {!sidebarCollapsed && (
         <div className="flex items-center gap-2 px-3.5 pb-2 pt-2.5">
           <div className="relative flex-1">
-            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#737373] pointer-events-none"><FiSearch size={16} /></span>
-            <input className="field !bg-[#262626] !rounded-md" style={{ paddingLeft: 38, paddingTop: 8, paddingBottom: 8 }} placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#a3a3a3] pointer-events-none"><FiSearch size={16} /></span>
+            <input aria-label="Search chats" className="field !bg-[#262626] !rounded-md" style={{ paddingLeft: 38, paddingTop: 8, paddingBottom: 8 }} placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} />
           </div>
         </div>
         )}
@@ -2505,7 +2599,7 @@ export default function App() {
           {!sidebarCollapsed && racks.length > 0 && (
             <>
               <div className="flex items-center gap-2 px-3 pt-2 pb-1">
-                <span className="text-[11px] font-bold tracking-wider text-[#737373] uppercase flex-1">Racks</span>
+                <span className="text-[11px] font-bold tracking-wider text-[#a3a3a3] uppercase flex-1">Racks</span>
                 <button className="icon-btn !w-7 !h-7" title="New rack" onClick={() => { setRackName(""); setRackMembers([]); setRackGroupsSel([]); setModal("rack"); }}><FiPlus size={15} /></button>
               </div>
               {racksSorted.map((rack) => {
@@ -2518,7 +2612,7 @@ export default function App() {
                         <Avatar userid={rack.rack_id} size={32} />
                         <span className="text-sm font-semibold truncate flex-1">{rack.name}{!rack.accepted ? <span className="text-[11px] text-[#8a8a8a] font-medium"> · invite</span> : ""}</span>
                         {rUnread > 0 && <span className="badge-pop badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-bold flex items-center justify-center shrink-0">{rUnread}</span>}
-                        <span className="text-[#737373] text-xs shrink-0">{expanded ? "▾" : "▸"}</span>
+                        <span className="text-[#a3a3a3] text-xs shrink-0">{expanded ? "▾" : "▸"}</span>
                       </button>
                       {!rack.accepted && rack.members.includes(snap.userid ?? "") && (
                         <button className="btn-primary !py-0.5 !px-2.5 !text-[11px] shrink-0" disabled={busy} onClick={() => void act(async () => { await call("accept_rack", { rackId: rack.rack_id }); }, "Joined rack")}>Join</button>
@@ -2533,7 +2627,7 @@ export default function App() {
                         <button key={rg.group_id} onClick={() => { if (isMember) void openConv(`group:${rg.group_id}`); else showToast("You're not a member of this group"); }} className={`flex items-center gap-2.5 pl-[52px] pr-3 py-1.5 rounded-md text-left w-full transition-colors ${selected === `group:${rg.group_id}` ? "bg-[#3d3d3d]" : "hover:bg-white/[0.04]"} ${isMember ? "" : "opacity-50"}`}>
                           <Avatar userid={rg.group_id} size={28} />
                           <span className="text-sm font-medium truncate flex-1">{known?.name ?? rg.name}</span>
-                          {!isMember && <FiLock size={13} className="text-[#737373] shrink-0" />}
+                          {!isMember && <FiLock size={13} className="text-[#a3a3a3] shrink-0" />}
                           {gu > 0 && <span className="badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-bold flex items-center justify-center shrink-0">{gu}</span>}
                         </button>
                       );
@@ -2599,7 +2693,7 @@ export default function App() {
             <Avatar name={snap.display_name || "You"} userid={snap.userid ?? "you"} size={32} picB64={snap.profile_pic_b64} />
             <div className="flex flex-col min-w-0 flex-1">
               <span className="text-[13px] font-semibold leading-tight truncate">{snap.display_name || "You"}</span>
-              <span className="text-[11px] text-[#737373] truncate">{nodeCount > 0 ? `${nodeCount} relay${nodeCount > 1 ? "s" : ""} configured` : "No relay configured"}{snap.outbox_len ? ` - ${snap.outbox_len} queued` : ""}</span>
+              <span className="text-[11px] text-[#a3a3a3] truncate">{nodeCount > 0 ? `${nodeCount} relay${nodeCount > 1 ? "s" : ""} configured` : "No relay configured"}{snap.outbox_len ? ` - ${snap.outbox_len} queued` : ""}</span>
             </div>
             <button className="icon-btn" title="Share my card" onClick={() => void act(async () => { setCardText(await call<string>("export_card")); setModal("card"); })}><FiCopy size={16} /></button>
           </div>
@@ -2642,30 +2736,35 @@ export default function App() {
             )}
 
             {pinnedMsg && (
-              <button className="flex items-center gap-2.5 px-4 py-2 bg-[#1a1a1a] border-b border-white/[0.06] text-left w-full hover:bg-[#222222] transition-colors fade-in" onClick={() => flashToMessage(selected, pinnedMsg.id)}>
-                <span className="text-[#a3a3a3] shrink-0"><FiPin size={15} /></span>
-                <span className="flex flex-col min-w-0 flex-1">
-                  <span className="text-[11px] font-bold text-[#d4d4d4]">Pinned message</span>
-                  <span className="text-[13px] text-[#8a8a8a] truncate">{pinnedMsg.body || pinnedMsg.file?.name || "Attachment"}</span>
-                </span>
-                <span className="icon-btn !w-7 !h-7 shrink-0" role="button" aria-label="Unpin message" onClick={(e) => { e.stopPropagation(); setPinnedMsgFor(selected, ""); }}><FiX size={14} /></span>
-              </button>
+              <div className="flex items-center gap-2.5 px-4 py-2 bg-[#1a1a1a] border-b border-white/[0.06] fade-in">
+                <button type="button" className="flex items-center gap-2.5 flex-1 min-w-0 text-left hover:bg-[#222222] transition-colors rounded-md px-1 py-0.5" aria-label="Jump to pinned message" onClick={() => flashToMessage(selected, pinnedMsg.id)}>
+                  <span className="text-[#a3a3a3] shrink-0"><FiPin size={15} /></span>
+                  <span className="flex flex-col min-w-0 flex-1">
+                    <span className="text-[11px] font-bold text-[#d4d4d4]">Pinned message</span>
+                    <span className="text-[13px] text-[#8a8a8a] truncate">{pinnedMsg.body || pinnedMsg.file?.name || "Attachment"}</span>
+                  </span>
+                </button>
+                <button type="button" className="icon-btn !w-9 !h-9 shrink-0" aria-label="Unpin message" title="Unpin message" onClick={() => setPinnedMsgFor(selected, "")}><FiX size={14} /></button>
+              </div>
             )}
 
             {showChatSearch && (
               <div className="flex items-center gap-2 px-4 py-2 bg-[#1a1a1a] fade-up">
                 <div className="relative flex-1">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#737373] pointer-events-none"><FiSearch size={15} /></span>
-                  <input className="field !bg-[#262626]" style={{ paddingLeft: 38 }} placeholder="Search messages" value={chatQuery} onChange={(e) => { setChatQuery(e.target.value); setChatSearchIdx(0); }} autoFocus />
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#a3a3a3] pointer-events-none"><FiSearch size={15} /></span>
+                  <input aria-label="Search messages" className="field !bg-[#262626]" style={{ paddingLeft: 38 }} placeholder="Search messages" value={chatQuery} onChange={(e) => { setChatQuery(e.target.value); setChatSearchIdx(0); }} autoFocus />
                 </div>
                 <span className="text-xs text-[#8a8a8a]">{chatQ ? history.length : ""}</span>
                 <button className="icon-btn !w-8 !h-8 text-sm" title="Previous match" disabled={!chatQ || history.length === 0} onClick={() => jumpToMatch(-1)}>↑</button>
                 <button className="icon-btn !w-8 !h-8 text-sm" title="Next match" disabled={!chatQ || history.length === 0} onClick={() => jumpToMatch(1)}>↓</button>
-                <button className="icon-btn" onClick={() => { setShowChatSearch(false); setChatQuery(""); }}><FiX size={17} /></button>
+                <button type="button" aria-label="Close search" title="Close search" className="icon-btn" onClick={() => { setShowChatSearch(false); setChatQuery(""); }}><FiX size={17} /></button>
               </div>
             )}
 
             <div
+              role="log"
+              aria-live="polite"
+              aria-label="Messages"
               ref={msgScrollRef}
               onScroll={(e) => { const el = e.currentTarget; const stick = el.scrollHeight - el.scrollTop - el.clientHeight < 180; stickRef.current = stick; setStickBottom((prev) => (prev === stick ? prev : stick)); }}
               className="flex-1 overflow-y-auto px-5 py-4 flex flex-col gap-1.5 min-h-0 relative"
@@ -2716,7 +2815,7 @@ export default function App() {
               {editMsg && (
                 <div className="flex items-center justify-between bg-[#1a1a1a] rounded-t-xl px-3.5 py-2 text-sm mb-0 border-b border-white/[0.04]">
                   <span className="text-[#d4d4d4] font-semibold">Edit message</span>
-                  <button className="icon-btn !w-7 !h-7" onClick={() => { setEditMsg(null); setComposer(""); }}><FiX size={15} /></button>
+                  <button type="button" aria-label="Cancel edit" title="Cancel edit" className="icon-btn !w-7 !h-7" onClick={() => { setEditMsg(null); setComposer(""); }}><FiX size={15} /></button>
                 </div>
               )}
               {!editMsg && replyMsg && (
@@ -2725,13 +2824,13 @@ export default function App() {
                     <span className="block text-xs font-bold text-[#d4d4d4]">{nameOf(replyMsg.from_userid)}</span>
                     <span className="block text-[13px] text-[#a3a3a3] truncate">{replyMsg.body || (replyMsg.file ? replyMsg.file.name : "")}</span>
                   </span>
-                  <button className="icon-btn !w-7 !h-7 shrink-0" onClick={() => setReplyMsg(null)}><FiX size={15} /></button>
+                  <button type="button" aria-label="Cancel reply" title="Cancel reply" className="icon-btn !w-7 !h-7 shrink-0" onClick={() => setReplyMsg(null)}><FiX size={15} /></button>
                 </div>
               )}
               {pendingFiles.map((pf, pfIndex) => (
                 <div key={pfIndex} className="flex items-center justify-between bg-[#1a1a1a] rounded-t-xl px-3.5 py-2 mb-0 border-b border-white/[0.04]">
                   <span className="flex items-center gap-2 text-sm min-w-0">{pf.mime.startsWith("image/") ? <img src={dataUrl(pf.mime, pf.data_b64)} alt={pf.name} className="w-9 h-9 rounded object-cover shrink-0" /> : <FiFileText size={16} className="text-[#d4d4d4] shrink-0" />}<span className="truncate">{pf.name}</span><span className="text-[#8a8a8a] text-xs shrink-0">{fmtBytes(pf.size)}</span></span>
-                  <button className="icon-btn !w-7 !h-7 shrink-0" onClick={() => setPendingFiles((v) => v.filter((_, i) => i !== pfIndex))}><FiX size={15} /></button>
+                  <button type="button" aria-label="Remove attachment" title="Remove attachment" className="icon-btn !w-7 !h-7 shrink-0" onClick={() => setPendingFiles((v) => v.filter((_, i) => i !== pfIndex))}><FiX size={15} /></button>
                 </div>
               ))}
 
@@ -2752,7 +2851,7 @@ export default function App() {
                     <button key={c.userid} onMouseDown={(e) => { e.preventDefault(); acceptMention(c); }} onMouseEnter={() => setMentionIdx(i)} className={`flex items-center gap-2.5 px-2 py-1.5 rounded-md text-left w-full ${i === mentionIdx ? "bg-white/10" : ""}`}>
                       <Avatar name={c.name} userid={c.userid} size={28} picB64={picFor(c.userid)} />
                       <span className="text-sm font-medium truncate flex-1">{c.name}</span>
-                      <span className="text-[11px] font-mono text-[#737373]">{shortId(c.userid)}</span>
+                      <span className="text-[11px] font-mono text-[#a3a3a3]">{shortId(c.userid)}</span>
                     </button>
                   ))}
                 </div>
@@ -2762,8 +2861,8 @@ export default function App() {
                 <div className="absolute bottom-full left-4 mb-2 w-[384px] max-w-[94vw] bg-[#262626] rounded-md shadow-2xl z-30 fade-up flex flex-col overflow-hidden">
                   <div className="p-2.5 pb-2">
                     <div className="relative">
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#737373] pointer-events-none"><FiSearch size={14} /></span>
-                      <input className="field !bg-[#1a1a1a]" style={{ paddingLeft: 34, paddingTop: 7, paddingBottom: 7 }} placeholder="Search GIFs" value={gifQuery} onChange={(e) => setGifQuery(e.target.value)} />
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#a3a3a3] pointer-events-none"><FiSearch size={14} /></span>
+                      <input aria-label="Search GIFs" className="field !bg-[#1a1a1a]" style={{ paddingLeft: 34, paddingTop: 7, paddingBottom: 7 }} placeholder="Search GIFs" value={gifQuery} onChange={(e) => setGifQuery(e.target.value)} />
                     </div>
                   </div>
                   <div className="overflow-y-auto max-h-[300px] px-2.5 pb-2.5 min-h-[140px]">
@@ -2803,13 +2902,13 @@ export default function App() {
                             <button title={g.title} onClick={() => insertGifLink(g)} className="rounded-md overflow-hidden hover:scale-[1.02] transition-transform block w-full">
                               <img src={g.preview} alt={g.title} loading="lazy" className="w-full aspect-video object-cover block" />
                             </button>
-                            <button title={favGifs.some((x) => x.full === g.full) ? "Remove from favorites" : "Save to favorites"} onClick={() => { const isFav = favGifs.some((x) => x.full === g.full); toggleFavGif(g); showToast(isFav ? "Removed from favorites" : "Saved to favorites"); }} className={`absolute top-1 right-1 w-6 h-6 rounded-full text-[13px] flex items-center justify-center transition-all ${favGifs.some((x) => x.full === g.full) ? "bg-[#e5e5e5] text-black opacity-100" : "bg-black/60 text-white opacity-0 group-hover/gif:opacity-100"}`}>★</button>
+                            <button title={favGifs.some((x) => x.full === g.full) ? "Remove from favorites" : "Save to favorites"} onClick={() => { const isFav = favGifs.some((x) => x.full === g.full); toggleFavGif(g); showToast(isFav ? "Removed from favorites" : "Saved to favorites"); }} className={`absolute top-1 right-1 w-6 h-6 rounded-full text-[13px] flex items-center justify-center transition-all ${favGifs.some((x) => x.full === g.full) ? "bg-[#e5e5e5] text-black opacity-100" : "bg-black/60 text-white opacity-0 group-hover/gif:opacity-100 focus-visible:opacity-100 focus-within:opacity-100"}`}>★</button>
                           </div>
                         ))}
                       </div>
                     )}
                   </div>
-                  <div className="h-9 shrink-0 border-t border-white/[0.06] flex items-center px-2.5 text-[11px] text-[#737373]">
+                  <div className="h-9 shrink-0 border-t border-white/[0.06] flex items-center px-2.5 text-[11px] text-[#a3a3a3]">
                     Powered by {gifProvider === "klippy" ? "Klippy" : "GIPHY"} · sends as link, previews inline
                   </div>
                 </div>
@@ -2819,8 +2918,8 @@ export default function App() {
                 <div className="absolute bottom-full left-4 mb-2 w-[384px] max-w-[94vw] bg-[#262626] rounded-md shadow-2xl z-30 fade-up flex flex-col overflow-hidden">
                   <div className="p-2.5 pb-2">
                     <div className="relative">
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#737373] pointer-events-none"><FiSearch size={14} /></span>
-                      <input className="field !bg-[#1a1a1a]" style={{ paddingLeft: 34, paddingTop: 7, paddingBottom: 7 }} placeholder="Find the perfect emoji" value={emojiQuery} onChange={(e) => setEmojiQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const first = emojiQuery.trim() ? EMOJI_CATS.flatMap((c) => c.emojis).find(([em, nm]) => nm.includes(emojiQuery.trim().toLowerCase()) || em.includes(emojiQuery.trim())) : (recents[0] ?? EMOJI_CATS.find((c) => c.name === emojiCat)?.emojis[0]); if (first) chooseEmoji(first[0], first[1]); } }} />
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#a3a3a3] pointer-events-none"><FiSearch size={14} /></span>
+                      <input aria-label="Search emoji" className="field !bg-[#1a1a1a]" style={{ paddingLeft: 34, paddingTop: 7, paddingBottom: 7 }} placeholder="Find the perfect emoji" value={emojiQuery} onChange={(e) => setEmojiQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const first = emojiQuery.trim() ? EMOJI_CATS.flatMap((c) => c.emojis).find(([em, nm]) => nm.includes(emojiQuery.trim().toLowerCase()) || em.includes(emojiQuery.trim())) : (recents[0] ?? EMOJI_CATS.find((c) => c.name === emojiCat)?.emojis[0]); if (first) chooseEmoji(first[0], first[1]); } }} />
                     </div>
                   </div>
                   <div className="flex min-h-0">
@@ -2881,9 +2980,10 @@ export default function App() {
                 <button className="icon-btn shrink-0" title="Emoji" disabled={sending} onClick={() => { setShowEmoji((v) => !v); setShowGif(false); }}><FiSmile size={21} /></button>
                 {gifEnabled && <button className="shrink-0 h-9 px-2 rounded-md text-[10px] font-extrabold tracking-wide border border-white/25 text-[#a3a3a3] hover:text-white hover:border-white/50 transition-colors" title="GIFs" disabled={sending} onClick={() => { setShowGif((v) => !v); setShowEmoji(false); }}>GIF</button>}
                 <textarea
+                  aria-label="Message"
                   ref={composerRef}
                   rows={1}
-                  className="flex-1 bg-transparent border-none outline-none text-[15px] leading-relaxed text-white placeholder-[#737373] px-1 py-2 min-w-0 resize-none overflow-y-auto"
+                  className="flex-1 bg-transparent border-none outline-none text-[15px] leading-relaxed text-white placeholder-[#a3a3a3] px-1 py-2 min-w-0 resize-none overflow-y-auto"
                   placeholder={selGroup && !selGroup.accepted ? "Join the group to message it" : "Message"}
                   value={composer}
                   disabled={!!(selGroup && !selGroup.accepted)}
@@ -2904,7 +3004,7 @@ export default function App() {
                     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
                   }}
                 />
-                <input ref={fileInputRef} type="file" multiple className="hidden" onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
+                <input ref={fileInputRef} type="file" multiple accept="image/*,audio/*,video/*,application/pdf,text/*,.zip,.gz" aria-label="Attach files" className="hidden" onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
                 <button className="icon-btn shrink-0" title="Attach files (images compressed to 512 KB)" disabled={sending} onClick={() => fileInputRef.current?.click()}><FiPaperclip size={20} /></button>
                 <button className="icon-btn shrink-0" title="Record voice note" aria-label="Record voice note" disabled={sending} onClick={() => void startRecording()}><FiMic size={19} /></button>
                 <button
@@ -2932,7 +3032,7 @@ export default function App() {
         )}
       </main>
       {showInfoPane && (infoGroup || infoContact) && (
-        <aside className="pane-in w-[320px] shrink-0 bg-[#1a1a1a] border-l border-white/[0.06] flex flex-col min-h-0">
+        <aside className="roat-info pane-in w-[320px] shrink-0 bg-[#1a1a1a] border-l border-white/[0.06] flex flex-col min-h-0">
           <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06] shrink-0">
             <span className="font-semibold text-sm">{infoGroup ? "Group info" : "User info"}</span>
             <button className="icon-btn !w-8 !h-8" onClick={() => setShowInfoPane(false)} aria-label="Close info pane"><FiX size={16} /></button>
@@ -2975,11 +3075,11 @@ export default function App() {
                 <label className="text-[13px] font-bold text-[#d4d4d4] mt-1">Members</label>
                 <div className="flex flex-col gap-0.5">
                   {infoGroup.members.map((uid) => (
-                    <div key={uid} className="flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-white/[0.04] cursor-pointer" onClick={() => { setProfileUser(uid); setModal("profile"); }}>
+                    <div key={uid} tabIndex={0} role="button" aria-label={`View profile of ${nameOf(uid)}`} className="flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-white/[0.04] cursor-pointer" onClick={() => { setProfileUser(uid); setModal("profile"); }} onKeyDown={(ev) => { if (ev.target !== ev.currentTarget) return; if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setProfileUser(uid); setModal("profile"); } }}>
                       <Avatar name={nameOf(uid)} userid={uid} size={38} picB64={picFor(uid)} />
                       <span className="flex flex-col min-w-0 flex-1">
                         <strong className="text-sm font-semibold truncate">{nameOf(uid)}{uid === snap.userid ? " (you)" : ""}</strong>
-                        <span className="text-xs text-[#737373] font-mono truncate">{shortId(uid)}</span>
+                        <span className="text-xs text-[#a3a3a3] font-mono truncate">{shortId(uid)}</span>
                       </span>
                       {uid === infoGroup.owner_userid && <span className="text-[11px] font-bold bg-white/10 rounded px-1.5 py-0.5 shrink-0">owner</span>}
                       {infoGroup.owner_userid === snap.userid && uid !== snap.userid && (removeFor === uid ? (
@@ -3030,13 +3130,13 @@ export default function App() {
                 <div className="flex flex-col items-center gap-2 py-2">
                   <Avatar name={infoContact.name} userid={infoContact.userid} size={84} picB64={infoContact.pic_b64} />
                   <h4 className="font-display font-bold text-[20px] m-0">{infoContact.name || shortId(infoContact.userid)}</h4>
-                  <span className="text-[#737373] text-xs font-mono break-all text-center px-4">{infoContact.userid}</span>
+                  <span className="text-[#a3a3a3] text-xs font-mono break-all text-center px-4">{infoContact.userid}</span>
                 </div>
                 <div className="bg-[#111111] rounded-md p-4 flex flex-col gap-2">
                   <p className="flex items-center gap-2 font-bold text-sm m-0 text-[#d4d4d4]"><FiShield size={16} /> Fingerprints</p>
                   <p className="font-mono text-xs text-[#8a8a8a] m-0 break-all">Recipient key<br /><span className="text-[#e8e5e0]">{infoContact.recipient_key_id}</span></p>
                   <p className="font-mono text-xs text-[#8a8a8a] m-0 break-all">Signer key<br /><span className="text-[#e8e5e0]">{infoContact.sender_key_id}</span></p>
-                  <p className="text-[#737373] text-xs m-0 leading-relaxed">Only these keys can send you messages. Compare out-of-band to verify identity.</p>
+                  <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Only these keys can send you messages. Compare out-of-band to verify identity.</p>
                 </div>
                 {infoContact.pending && <p className="text-xs bg-[#262626] rounded-md px-3 py-2 m-0 leading-relaxed">Friend request sent — waiting for them to accept. They become a normal contact once they do.</p>}
                 <div className="flex gap-2">
@@ -3060,10 +3160,10 @@ export default function App() {
 
       {showSwitcher && (
         <div className="fixed inset-0 bg-black/70 fade-in flex items-start justify-center z-[60] p-4 pt-[10vh]" onClick={() => setShowSwitcher(false)}>
-          <div className="w-[560px] max-w-[94vw] bg-[#262626] panel-grad rounded-xl shadow-2xl ring-1 ring-white/10 p-3 flex flex-col gap-2 fade-up" onClick={(e) => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-label="Quick switcher" className="w-[560px] max-w-[94vw] bg-[#262626] panel-grad rounded-xl shadow-2xl ring-1 ring-white/10 p-3 flex flex-col gap-2 fade-up" onClick={(e) => e.stopPropagation()}>
             <div className="relative">
-              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#737373] pointer-events-none"><FiSearch size={16} /></span>
-              <input className="field !bg-[#1a1a1a]" style={{ paddingLeft: 38 }} placeholder="Jump to a chat or search all messages" value={switcherQuery} autoFocus onChange={(e) => { setSwitcherQuery(e.target.value); setSwitcherIdx(0); }}
+              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#a3a3a3] pointer-events-none"><FiSearch size={16} /></span>
+              <input aria-label="Jump to a chat or search all messages" className="field !bg-[#1a1a1a]" style={{ paddingLeft: 38 }} placeholder="Jump to a chat or search all messages" value={switcherQuery} autoFocus onChange={(e) => { setSwitcherQuery(e.target.value); setSwitcherIdx(0); }}
                 onKeyDown={(e) => {
                   if (e.key === "ArrowDown") { e.preventDefault(); setSwitcherIdx((i) => Math.min(i + 1, Math.max(0, switcherPoolLen - 1))); }
                   else if (e.key === "ArrowUp") { e.preventDefault(); setSwitcherIdx((i) => Math.max(0, i - 1)); }
@@ -3101,13 +3201,13 @@ export default function App() {
                       <span className="text-sm font-semibold truncate">{title}</span>
                       <span className="text-xs text-[#8a8a8a] truncate">{snippet}</span>
                     </span>
-                    <span className="text-[11px] text-[#737373] shrink-0">{fmtListTime(r.m.ts)}</span>
+                    <span className="text-[11px] text-[#a3a3a3] shrink-0">{fmtListTime(r.m.ts)}</span>
                   </button>
                 );
               })}
               {switcherPoolLen === 0 && <p className="text-center text-sm text-[#8a8a8a] py-6 m-0">No matches</p>}
             </div>
-            <p className="text-[11px] text-[#737373] m-0 px-1">↑↓ navigate · ↵ open · esc close · Ctrl+K anywhere</p>
+            <p className="text-[11px] text-[#a3a3a3] m-0 px-1">↑↓ navigate · ↵ open · esc close · Ctrl+K anywhere</p>
           </div>
         </div>
       )}
@@ -3183,8 +3283,8 @@ export default function App() {
                   <IdentityCard name={snap.display_name || "roat user"} userid={snap.userid ?? ""} senderKeyId={snap.sender_key_id} picB64={snap.profile_pic_b64} />
                 </div>
                 <div className="flex gap-2">
-                  <button className="btn flex-1 justify-center" onClick={() => void (async () => { try { const c = await call<string>("export_card"); void navigator.clipboard.writeText(c); showToast("Contact card copied"); } catch (e) { setError(String(e)); } })()}><FiCopy size={15} /> Copy card</button>
-                  <button className="btn flex-1 justify-center" onClick={() => { void navigator.clipboard.writeText(snap.userid ?? ""); showToast("User ID copied"); }}>Copy user ID</button>
+                  <button className="btn flex-1 justify-center" onClick={() => void (async () => { try { const c = await call<string>("export_card"); await copyText(c, "Contact card copied"); } catch (e) { setError(String(e)); } })()}><FiCopy size={15} /> Copy card</button>
+                  <button className="btn flex-1 justify-center" onClick={() => { void copyText(snap.userid ?? "", "User ID copied"); }}>Copy user ID</button>
                 </div>
                 <button className="btn-primary w-full" style={{ padding: "12px 18px", fontSize: 16 }} onClick={() => setShowSetupReplay(false)}>Done</button>
               </>
@@ -3198,7 +3298,7 @@ export default function App() {
       )}
 
       {showRackInfo && infoRackState && (
-        <aside className="pane-in w-[320px] shrink-0 bg-[#1a1a1a] border-l border-white/[0.06] flex flex-col min-h-0">
+        <aside className="roat-info pane-in w-[320px] shrink-0 bg-[#1a1a1a] border-l border-white/[0.06] flex flex-col min-h-0">
           <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06] shrink-0">
             <span className="font-semibold text-sm">Rack info</span>
             <button className="icon-btn !w-8 !h-8" onClick={() => setShowRackInfo(false)} aria-label="Close rack info"><FiX size={16} /></button>
@@ -3234,7 +3334,7 @@ export default function App() {
                       <Avatar userid={rg.group_id} size={34} />
                       <span className="flex flex-col min-w-0 flex-1">
                         <span className="text-sm font-semibold truncate">{known?.name ?? rg.name}</span>
-                        <span className="text-[11px] text-[#737373]">{known ? `${known.members.length} members` : "Not a member"}</span>
+                        <span className="text-[11px] text-[#a3a3a3]">{known ? `${known.members.length} members` : "Not a member"}</span>
                       </span>
                       {gu > 0 && <span className="badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-bold flex items-center justify-center shrink-0">{gu}</span>}
                     </button>
@@ -3250,7 +3350,7 @@ export default function App() {
                   </div>
                 );
               })}
-              {infoRackState.groups.length === 0 && <p className="text-[#737373] text-xs px-1 py-1">No groups in this rack yet{infoRackState.owner_userid === snap.userid ? " — add one below or create a new group." : "."}</p>}
+              {infoRackState.groups.length === 0 && <p className="text-[#a3a3a3] text-xs px-1 py-1">No groups in this rack yet{infoRackState.owner_userid === snap.userid ? " — add one below or create a new group." : "."}</p>}
             </div>
             {infoRackState.owner_userid === snap.userid && (
               <>
@@ -3270,11 +3370,11 @@ export default function App() {
             <label className="text-[13px] font-bold text-[#d4d4d4] mt-1">Members</label>
             <div className="flex flex-col gap-0.5">
               {infoRackState.members.map((uid) => (
-                <div key={uid} className="flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-white/[0.04] cursor-pointer" onClick={() => { setProfileUser(uid); setModal("profile"); }}>
+                <div key={uid} tabIndex={0} role="button" aria-label={`View profile of ${nameOf(uid)}`} className="flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-white/[0.04] cursor-pointer" onClick={() => { setProfileUser(uid); setModal("profile"); }} onKeyDown={(ev) => { if (ev.target !== ev.currentTarget) return; if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setProfileUser(uid); setModal("profile"); } }}>
                   <Avatar userid={uid} size={36} picB64={picFor(uid)} />
                   <span className="flex flex-col min-w-0 flex-1">
                     <strong className="text-sm font-semibold truncate">{nameOf(uid)}{uid === snap.userid ? " (you)" : ""}</strong>
-                    <span className="text-xs text-[#737373] font-mono truncate">{shortId(uid)}</span>
+                    <span className="text-xs text-[#a3a3a3] font-mono truncate">{shortId(uid)}</span>
                   </span>
                   {uid === infoRackState.owner_userid && <span className="text-[11px] font-bold bg-white/10 rounded px-1.5 py-0.5 shrink-0">owner</span>}
                   {infoRackState.owner_userid === snap.userid && uid !== snap.userid && (rackMemberRemoveArm === uid ? (
@@ -3316,7 +3416,7 @@ export default function App() {
 
       {modal && (
         <div className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => { setModal(null); setGroupForRack(null); }}>
-          <div className={`${modal === "settings" ? "w-[1080px] h-[760px] overflow-hidden" : "w-[480px] overflow-y-auto"} max-w-[96vw] max-h-[94vh] rounded-xl bg-[#1a1a1a] panel-grad p-6 shadow-2xl ring-1 ring-white/[0.06] flex flex-col gap-3 fade-in`} onClick={(e) => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-label={modal === "settings" ? "Settings" : modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "group" ? "Create group" : modal === "forward" ? "Forward message" : modal === "profile" ? "Profile" : modal === "rack" ? "New rack" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : "Dialog"} className={`${modal === "settings" ? "w-[1080px] h-[760px] overflow-hidden roat-settings" : "w-[480px] overflow-y-auto"} max-w-[96vw] max-h-[94vh] rounded-xl bg-[#1a1a1a] panel-grad p-6 shadow-2xl ring-1 ring-white/[0.06] flex flex-col gap-3 fade-in`} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-[19px] m-0">
                 {modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "forward" ? "Forward message" : modal === "info" ? "Info" : modal === "group" ? "Create group" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : modal === "profile" ? "Profile" : modal === "rack" ? "New rack" : "Settings"}
@@ -3338,10 +3438,10 @@ export default function App() {
                 <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Share the card and the other person adds you. The QR carries your user ID for out-of-band comparison; the card text carries your keys.</p>
                 <textarea className="field font-mono !text-xs" readOnly value={cardText} rows={6} />
                 <div className="flex gap-2">
-                  <button className="btn-primary flex-1" onClick={() => { void navigator.clipboard.writeText(cardText); showToast("Contact card copied"); }}>
+                  <button className="btn-primary flex-1" onClick={() => { void copyText(cardText, "Contact card copied"); }}>
                     <FiCopy size={15} /> Copy card
                   </button>
-                  <button className="btn" onClick={() => { void navigator.clipboard.writeText(snap.userid ?? ""); showToast("User ID copied"); }}>
+                  <button className="btn" onClick={() => { void copyText(snap.userid ?? "", "User ID copied"); }}>
                     Copy user ID
                   </button>
                 </div>
@@ -3361,7 +3461,7 @@ export default function App() {
                       <span className="text-sm font-medium truncate">{c.name || shortId(c.userid)}</span>
                     </label>
                   ))}
-                  {contacts.length === 0 && <p className="text-[#737373] text-xs px-1 py-2">Add a person first, then create a rack with them.</p>}
+                  {contacts.length === 0 && <p className="text-[#a3a3a3] text-xs px-1 py-2">Add a person first, then create a rack with them.</p>}
                 </div>
                 <label className="text-[13px] font-bold text-[#d4d4d4]">Groups to include (optional)</label>
                 <div className="flex flex-col gap-0.5 max-h-36 overflow-y-auto">
@@ -3373,7 +3473,7 @@ export default function App() {
                       {g.owner_userid === snap.userid && <span className="text-[11px] font-bold bg-white/10 rounded px-1.5 py-0.5">owner</span>}
                     </label>
                   ))}
-                  {groups.length === 0 && <p className="text-[#737373] text-xs px-1 py-2">No groups yet — you can add some later from rack info.</p>}
+                  {groups.length === 0 && <p className="text-[#a3a3a3] text-xs px-1 py-2">No groups yet — you can add some later from rack info.</p>}
                 </div>
                 <button className="btn-primary" disabled={!rackName.trim() || busy} onClick={() => void act(async () => { const r = await call<{ rack_id: string }>("create_rack", { name: rackName.trim(), memberUserids: rackMembers }); for (const gid of rackGroupsSel) { try { await call("add_group_to_rack", { rackId: r.rack_id, groupId: gid }); } catch { /* ignore */ } } setRackName(""); setRackMembers([]); setRackGroupsSel([]); setModal(null); }, "Rack created")}>Create rack</button>
               </>
@@ -3386,7 +3486,7 @@ export default function App() {
                   <h4 className="font-display font-bold text-[22px] m-0 text-center">{profileName}</h4>
                   {profileContact?.pending && <span className="text-[11px] font-bold bg-white/10 rounded px-2 py-0.5">friend request sent · pending</span>}
                   {!profileContact && <span className="text-[11px] font-bold bg-white/10 rounded px-2 py-0.5">not in your contacts yet</span>}
-                  <span className="text-[#737373] text-xs font-mono break-all text-center px-4">{profileUser}</span>
+                  <span className="text-[#a3a3a3] text-xs font-mono break-all text-center px-4">{profileUser}</span>
                 </div>
                 <div className="flex gap-2 justify-center flex-wrap">
                   {profileContact ? (
@@ -3397,9 +3497,9 @@ export default function App() {
                   ) : profileDetail || profileReq ? (
                     <button className="btn-primary" onClick={() => void act(async () => { await call("send_friend_request", { toUserid: profileUser }); }, "Friend request sent")}>Send friend request</button>
                   ) : (
-                    <button className="btn-primary" onClick={() => { void navigator.clipboard.writeText(profileUser); showToast("User ID copied"); }}>Copy user ID</button>
+                    <button className="btn-primary" onClick={() => { void copyText(profileUser, "User ID copied"); }}>Copy user ID</button>
                   )}
-                  <button className="btn" onClick={() => { void navigator.clipboard.writeText(profileUser); showToast("User ID copied"); }}><FiCopy size={15} /> Copy ID</button>
+                  <button className="btn" onClick={() => { void copyText(profileUser, "User ID copied"); }}><FiCopy size={15} /> Copy ID</button>
                 </div>
                 {profileReq && (
                   <div className="bg-[#111111] rounded-md p-4 flex flex-col gap-2">
@@ -3416,7 +3516,7 @@ export default function App() {
                     <p className="flex items-center gap-2 font-bold text-sm m-0 text-[#d4d4d4]"><FiShield size={16} /> Fingerprints</p>
                     {profileRecipKey && <p className="font-mono text-xs text-[#8a8a8a] m-0 break-all">Recipient key<br /><span className="text-[#e8e5e0]">{profileRecipKey}</span></p>}
                     {profileSenderKey && <p className="font-mono text-xs text-[#8a8a8a] m-0 break-all">Signer key<br /><span className="text-[#e8e5e0]">{profileSenderKey}</span></p>}
-                    <p className="text-[#737373] text-xs m-0 leading-relaxed">Compare these out-of-band to verify this is the right person.</p>
+                    <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Compare these out-of-band to verify this is the right person.</p>
                   </div>
                 )}
                 {profileGroups.length > 0 && (
@@ -3443,8 +3543,8 @@ export default function App() {
             {modal === "add" && (
               <>
                 <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Paste a contact card someone shared with you. Their signing key gets pinned, so only their keys can message you.</p>
-                <textarea className="field font-mono !text-xs" placeholder="Paste contact card" value={addCard} onChange={(e) => setAddCard(e.target.value)} rows={6} autoFocus />
-                <input className="field" placeholder="Name for this contact (optional)" value={addName} onChange={(e) => setAddName(e.target.value)} />
+                <textarea aria-label="Contact card" className="field font-mono !text-xs" placeholder="Paste contact card" value={addCard} onChange={(e) => setAddCard(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && addCard.trim() && !busy) void act(async () => { await call("add_contact", { card: addCard, name: addName }); setAddCard(""); setAddName(""); setModal(null); }, "Person added"); }} rows={6} autoFocus />
+                <input aria-label="Name for this contact (optional)" className="field" placeholder="Name for this contact (optional)" value={addName} onChange={(e) => setAddName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && addCard.trim() && !busy) void act(async () => { await call("add_contact", { card: addCard, name: addName }); setAddCard(""); setAddName(""); setModal(null); }, "Person added"); }} />
                 <button className="btn-primary" disabled={!addCard.trim() || busy} onClick={() => void act(async () => {
                   await call("add_contact", { card: addCard, name: addName });
                   setAddCard(""); setAddName(""); setModal(null);
@@ -3475,7 +3575,7 @@ export default function App() {
               <>
                 <p className="text-sm m-0 leading-relaxed text-[#8a8a8a]">Name your group and pick members. Invites are sent as sealed messages.</p>
                 {groupForRack && <p className="text-xs text-[#8a8a8a] m-0">This group will be added to <strong className="text-[#d4d4d4]">{racks.find((r) => r.rack_id === groupForRack)?.name ?? "the rack"}</strong>.</p>}
-                <input className="field" placeholder="Group name" value={groupName} onChange={(e) => setGroupName(e.target.value)} autoFocus />
+                <input aria-label="Group name" className="field" placeholder="Group name" value={groupName} onChange={(e) => setGroupName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && groupName.trim() && groupMembers.length > 0 && !busy) void act(async () => { const r = await call<{ group_id: string }>("create_group", { name: groupName, memberUserids: groupMembers }); if (groupForRack) { try { await call("add_group_to_rack", { rackId: groupForRack, groupId: r.group_id }); } catch { /* ignore */ } } setGroupName(""); setGroupMembers([]); setGroupForRack(null); setModal(null); }, "Group created"); }} autoFocus />
                 <label className="text-[13px] font-bold text-[#d4d4d4]">Members</label>
                 <div className="flex flex-col gap-0.5 max-h-56 overflow-y-auto">
                   {contacts.map((c) => (
@@ -3488,7 +3588,7 @@ export default function App() {
                   {contacts.length === 0 && <p className="text-[#8a8a8a] text-xs px-1 py-2">Add a person first, then create a group with them.</p>}
                 </div>
                 <button className="btn-primary" disabled={!groupName.trim() || groupMembers.length === 0 || busy} onClick={() => void act(async () => { const r = await call<{ group_id: string }>("create_group", { name: groupName, memberUserids: groupMembers }); if (groupForRack) { try { await call("add_group_to_rack", { rackId: groupForRack, groupId: r.group_id }); } catch { /* ignore */ } } setGroupName(""); setGroupMembers([]); setGroupForRack(null); setModal(null); }, "Group created")}>Create group</button>
-                {contacts.length > 0 && groupMembers.length === 0 && <p className="text-[#737373] text-xs m-0">Pick at least one member.</p>}
+                {contacts.length > 0 && groupMembers.length === 0 && <p className="text-[#a3a3a3] text-xs m-0">Pick at least one member.</p>}
               </>
             )}
 
@@ -3507,23 +3607,23 @@ export default function App() {
                 <input className="field font-mono !text-[13px]" placeholder="hub.example:4002" value={hubAddrInput} onChange={(e) => setHubAddrInput(e.target.value)} autoFocus />
                 <label className="text-[13px] font-bold text-[#d4d4d4]">Fingerprint</label>
                 <input className="field font-mono !text-[13px]" placeholder="Hub pubkey fingerprint (recommended)" value={hubFpInput} onChange={(e) => setHubFpInput(e.target.value)} />
-                <p className="text-[#737373] text-xs m-0">Shown as hub_id in the hub log. Leave empty to accept any hub key (less safe).</p>
+                <p className="text-[#a3a3a3] text-xs m-0">Shown as hub_id in the hub log. Leave empty to accept any hub key (less safe).</p>
                 <button className="btn-primary" disabled={!hubAddrInput.trim() || busy} onClick={() => void act(async () => { const entry = hubFpInput.trim() ? `${hubAddrInput.trim()}@${hubFpInput.trim()}` : hubAddrInput.trim(); await call("set_hubs", { csv: [...(snap.hubs ?? []), entry].join(",") }); setHubAddrInput(""); setHubFpInput(""); setModal(null); }, "Hub added, directory refreshed")}>Save hub</button>
               </>
             )}
             {modal === "settings" && (
-                <div className="flex gap-5 flex-1 min-h-0">
-                <div className="w-56 shrink-0 flex flex-col gap-1 overflow-y-auto min-h-0 pr-1 pb-2">
+                <div className="roat-settings-body flex gap-5 flex-1 min-h-0">
+                <div className="roat-settings-nav w-56 shrink-0 flex flex-col gap-1 overflow-y-auto min-h-0 pr-1 pb-2">
                 <div className="relative mb-3 sticky top-0 z-10 sidebar-search pb-2">
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#737373] pointer-events-none"><FiSearch size={14} /></span>
-                  <input className="field !bg-[#262626]" style={{ paddingLeft: 34 }} placeholder="Search settings..." value={settingsSearch} onChange={(e) => setSettingsSearch(e.target.value)} />
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#a3a3a3] pointer-events-none"><FiSearch size={14} /></span>
+                  <input aria-label="Search settings" autoFocus className="field !bg-[#262626]" style={{ paddingLeft: 34 }} placeholder="Search settings..." value={settingsSearch} onChange={(e) => setSettingsSearch(e.target.value)} />
                 </div>
                 {SETTINGS_GROUPS.map((group) => {
                   const items = group.items.filter((it) => !settingsSearch.trim() || it.label.toLowerCase().includes(settingsSearch.trim().toLowerCase()));
                   if (!items.length) return null;
                   return (
                     <div key={group.label} className="flex flex-col gap-0.5 mb-3">
-                      <span className="text-[11px] font-semibold text-[#737373] px-2.5 pb-1">{group.label}</span>
+                      <span className="text-[11px] font-semibold text-[#a3a3a3] px-2.5 pb-1">{group.label}</span>
                       {items.map((item) => { const Icon = item.icon; return (
                         <button key={item.id} onClick={() => setSettingsTab(item.id)} className={`flex items-center gap-2.5 px-2.5 py-2 rounded-md text-sm w-full text-left transition-colors ${settingsTab === item.id ? "bg-[#262626] text-white font-semibold" : "text-[#8a8a8a] hover:bg-white/[0.04] hover:text-white"}`}><Icon size={16} />{item.label}</button>
                       ); })}
@@ -3531,9 +3631,9 @@ export default function App() {
                   );
                 })}
               </div>
-              <div key={settingsTab} className="flex-1 min-w-0 flex flex-col gap-3 overflow-y-auto min-h-0 pr-1 pb-1 fade-in">
+              <div key={settingsTab} className="roat-settings-content flex-1 min-w-0 flex flex-col gap-3 overflow-y-auto min-h-0 pr-1 pb-1 fade-in">
                 <div className="shrink-0">
-                  <h3 className="font-display font-bold text-[20px] m-0">{SETTINGS_META[settingsTab].title}</h3>
+                  <h4 className="font-display font-bold text-[20px] m-0">{SETTINGS_META[settingsTab].title}</h4>
                   <p className="text-[#8a8a8a] text-[13px] m-0 mt-1">{SETTINGS_META[settingsTab].desc}</p>
                 </div>
                 <div className="bg-[#262626] panel-grad rounded-lg p-4 flex flex-col gap-3 ring-1 ring-white/[0.05]">
@@ -3546,7 +3646,7 @@ export default function App() {
                 <div className="flex items-center gap-4">
                   <Avatar name={snap.display_name || "You"} userid={snap.userid ?? "you"} size={64} picB64={snap.profile_pic_b64} />
                   <div className="flex flex-col gap-2 min-w-0">
-                    <p className="text-xs text-[#737373] m-0 leading-relaxed">Shown to people who have your card. Without one, your generated 12×12 picture is used.</p>
+                    <p className="text-xs text-[#a3a3a3] m-0 leading-relaxed">Shown to people who have your card. Without one, your generated 12×12 picture is used.</p>
                     <div className="flex gap-2">
                       <button className="btn !py-1.5 !text-sm" onClick={() => profilePicInputRef.current?.click()}><FiUpload size={14} /> Upload photo</button>
                       {snap.profile_pic_b64 && <button className="btn !py-1.5 !text-sm !text-[#ff8a7a]" disabled={busy} onClick={() => void act(async () => { await call("set_profile_pic", { picB64: "" }); }, "Profile picture removed")}>Remove</button>}
@@ -3561,7 +3661,7 @@ export default function App() {
 
                 {settingsTab === "network" && (<>
                 <label className="text-[13px] font-bold text-[#d4d4d4]">Relay nodes</label>
-                <p className="text-[#737373] text-xs m-0">Nodes store your sealed mailboxes. Clients deposit to up to 3 replicas picked by recipient hash.</p>
+                <p className="text-[#a3a3a3] text-xs m-0">Nodes store your sealed mailboxes. Clients deposit to up to 3 replicas picked by recipient hash.</p>
                 <div className="grid grid-cols-2 gap-2">
                   {(snap.nodes ?? []).map((addr) => {
                     const st = (snap.node_status ?? []).find((n) => n.addr === addr);
@@ -3588,7 +3688,7 @@ export default function App() {
                 </div>
 
                 <label className="text-[13px] font-bold text-[#d4d4d4] mt-2">Hubs (directory)</label>
-                <p className="text-[#737373] text-xs m-0">Hubs list live relay nodes by signed heartbeat directory. They never see your messages.</p>
+                <p className="text-[#a3a3a3] text-xs m-0">Hubs list live relay nodes by signed heartbeat directory. They never see your messages.</p>
                 <div className="grid grid-cols-2 gap-2">
                   {(snap.hubs ?? []).map((h) => {
                     const [addr, fp] = h.split("@");
@@ -3600,7 +3700,7 @@ export default function App() {
                           <button className="icon-btn !w-6 !h-6" title="Remove hub" onClick={() => void act(async () => { await call("set_hubs", { csv: (snap.hubs ?? []).filter((x) => x !== h).join(",") }); })}><FiX size={13} /></button>
                         </div>
                         <span className="font-mono text-xs break-all">{addr}</span>
-                        {fp && <span className="font-mono text-[10px] text-[#737373] truncate" title={fp}>fp {fp.slice(0, 12)}...</span>}
+                        {fp && <span className="font-mono text-[10px] text-[#a3a3a3] truncate" title={fp}>fp {fp.slice(0, 12)}...</span>}
                       </div>
                     );
                   })}
@@ -3609,7 +3709,7 @@ export default function App() {
 
                 {(snap.discovered?.length ?? 0) > 0 && (<>
                 <label className="text-[13px] font-bold text-[#d4d4d4] mt-2">Discovered via hubs</label>
-                <p className="text-[#737373] text-xs m-0">Live nodes from hub directories. Add one to pin it as your relay.</p>
+                <p className="text-[#a3a3a3] text-xs m-0">Live nodes from hub directories. Add one to pin it as your relay.</p>
                 <div className="grid grid-cols-2 gap-2">
                   {snap.discovered!.map((d) => {
                     const added = (snap.nodes ?? []).includes(d.addr);
@@ -3618,7 +3718,7 @@ export default function App() {
                         <div className="flex items-center gap-2">
                           <span className="text-[10px] font-bold tracking-wide bg-white/10 rounded px-1.5 py-0.5">{d.type.toUpperCase()}</span>
                           <span className="flex-1" />
-                          <span className="text-[11px] text-[#737373]">{d.capacity} slots{d.region ? ` - ${d.region}` : ""}</span>
+                          <span className="text-[11px] text-[#a3a3a3]">{d.capacity} slots{d.region ? ` - ${d.region}` : ""}</span>
                         </div>
                         <span className="font-mono text-xs break-all">{d.addr}</span>
                         {added ? (
@@ -3634,7 +3734,7 @@ export default function App() {
                 </>)}
                 {settingsTab === "appearance" && (<>
                 <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Theme</p><p className="text-[#737373] text-xs m-0 mt-0.5">Dark or light interface</p></div>
+                  <div><p className="text-sm font-semibold m-0">Theme</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Dark or light interface</p></div>
                   <div className="flex bg-[#1a1a1a] rounded-md p-0.5 shrink-0">
                     {([["dark", "Dark"], ["light", "Light"]] as const).map(([v, l]) => (
                       <button key={v} onClick={() => setTheme(v)} className={`px-3.5 py-1.5 rounded text-sm font-semibold transition-colors ${theme === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
@@ -3643,7 +3743,7 @@ export default function App() {
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Text size</p><p className="text-[#737373] text-xs m-0 mt-0.5">Scales text across the app</p></div>
+                  <div><p className="text-sm font-semibold m-0">Text size</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Scales text across the app</p></div>
                   <div className="flex bg-[#1a1a1a] rounded-md p-0.5 shrink-0">
                     {([["15px", "Small"], ["16px", "Default"], ["17px", "Large"]] as const).map(([v, l]) => (
                       <button key={v} onClick={() => setFontSize(v)} className={`px-3 py-1.5 rounded text-sm font-semibold transition-colors ${fontSize === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
@@ -3652,7 +3752,7 @@ export default function App() {
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Chat layout</p><p className="text-[#737373] text-xs m-0 mt-0.5">Normal bubbles, or one-way Discord-style list</p></div>
+                  <div><p className="text-sm font-semibold m-0">Chat layout</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Normal bubbles, or one-way Discord-style list</p></div>
                   <div className="flex bg-[#1a1a1a] rounded-md p-0.5 shrink-0">
                     {([["normal", "Normal"], ["oneway", "One-way"]] as const).map(([v, l]) => (
                       <button key={v} onClick={() => setChatLayout(v)} className={`px-3.5 py-1.5 rounded text-sm font-semibold transition-colors ${chatLayout === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
@@ -3660,7 +3760,7 @@ export default function App() {
                   </div>
                 </div>
                 <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Font</p><p className="text-[#737373] text-xs m-0 mt-0.5">Interface typeface</p></div>
+                  <div><p className="text-sm font-semibold m-0">Font</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Interface typeface</p></div>
                   <div className="flex bg-[#1a1a1a] rounded-md p-0.5 shrink-0 flex-wrap justify-end">
                     {FONT_OPTIONS.map((f) => (
                       <button key={f.id} onClick={() => setFontId(f.id)} style={{ fontFamily: f.stack }} className={`px-3 py-1.5 rounded text-sm font-semibold transition-colors ${fontId === f.id ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{f.name}</button>
@@ -3669,7 +3769,7 @@ export default function App() {
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Background image</p><p className="text-[#737373] text-xs m-0 mt-0.5">Photo/PNG behind the app (chat area)</p></div>
+                  <div><p className="text-sm font-semibold m-0">Background image</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Photo/PNG behind the app (chat area)</p></div>
                   <div className="flex gap-2 shrink-0">
                     <button className="btn !py-1.5 !text-sm" onClick={() => bgInputRef.current?.click()}>Upload</button>
                     {bgImage && <button className="btn !py-1.5 !text-sm !text-[#ff8a7a]" onClick={() => { setBgImage(""); try { localStorage.removeItem("roat_bg_image"); } catch { /* ignore */ } }}>Remove</button>}
@@ -3678,12 +3778,12 @@ export default function App() {
                 <input ref={bgInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadBgImage(f); e.target.value = ""; }} />
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Low-end mode</p><p className="text-[#737373] text-xs m-0 mt-0.5">Disables animations/effects on weaker devices (auto-on for ≤2-core devices)</p></div>
+                  <div><p className="text-sm font-semibold m-0">Low-end mode</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Disables animations/effects on weaker devices (auto-on for ≤2-core devices)</p></div>
                   <Toggle on={lowEnd} onChange={setLowEnd} />
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Accent color</p><p className="text-[#737373] text-xs m-0 mt-0.5">Primary buttons, badges and your bubbles</p></div>
+                  <div><p className="text-sm font-semibold m-0">Accent color</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Primary buttons, badges and your bubbles</p></div>
                   <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
                     {ACCENT_PRESETS.map((p) => (
                       <button key={p.id} title={p.name} onClick={() => { setAccentPresetId(p.id); setAccentCustom(""); }} className={`w-8 h-8 rounded-full transition-transform hover:scale-110 ${!accentCustom && accentPresetId === p.id ? "ring-2 ring-white/70 ring-offset-2 ring-offset-[#262626]" : ""}`} style={{ background: p.accent }} />
@@ -3693,7 +3793,7 @@ export default function App() {
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Appearance code</p><p className="text-[#737373] text-xs m-0 mt-0.5">Share theme, accent, wallpaper and layout as one code</p></div>
+                  <div><p className="text-sm font-semibold m-0">Appearance code</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Share theme, accent, wallpaper and layout as one code</p></div>
                 </div>
                 <div className="flex gap-2">
                   <button className="btn !py-1.5 !text-sm shrink-0" onClick={exportAppearance}>Copy code</button>
@@ -3703,30 +3803,30 @@ export default function App() {
                 </>)}
                 {settingsTab === "notifications" && (<>
                 <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Enable notifications</p><p className="text-[#737373] text-xs m-0 mt-0.5">Desktop alerts for incoming messages and friend requests</p></div>
+                  <div><p className="text-sm font-semibold m-0">Enable notifications</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Desktop alerts for incoming messages and friend requests</p></div>
                   <Toggle on={notifEnabled} onChange={setNotifEnabled} />
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Show message previews</p><p className="text-[#737373] text-xs m-0 mt-0.5">Include message text in alerts (off = generic “New message”)</p></div>
+                  <div><p className="text-sm font-semibold m-0">Show message previews</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Include message text in alerts (off = generic “New message”)</p></div>
                   <Toggle on={notifPreview} onChange={setNotifPreview} />
                 </div>
                 <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Notification sound</p><p className="text-[#737373] text-xs m-0 mt-0.5">Soft pop when a message arrives</p></div>
+                  <div><p className="text-sm font-semibold m-0">Notification sound</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Soft pop when a message arrives</p></div>
                   <Toggle on={notifSound} onChange={setNotifSound} />
                 </div>
                 <div className="h-px bg-white/[0.06]" />
-                <p className="text-[#737373] text-xs m-0 leading-relaxed">Notifications are skipped while you're viewing that chat with roat focused. @mentions are flagged in the alert.</p>
+                <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Notifications are skipped while you're viewing that chat with roat focused. @mentions are flagged in the alert.</p>
                 <button className="btn self-start" onClick={() => void fireNotify("roat", "Notifications are working")}>Send test notification</button>
                 </>)}
                 {settingsTab === "gifs" && (<>
                 <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Enable GIF picker</p><p className="text-[#737373] text-xs m-0 mt-0.5">Adds a GIF button to the composer</p></div>
+                  <div><p className="text-sm font-semibold m-0">Enable GIF picker</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Adds a GIF button to the composer</p></div>
                   <Toggle on={gifEnabled} onChange={setGifEnabled} />
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Provider</p><p className="text-[#737373] text-xs m-0 mt-0.5">Where GIF searches go</p></div>
+                  <div><p className="text-sm font-semibold m-0">Provider</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Where GIF searches go</p></div>
                   <div className="flex bg-[#1a1a1a] rounded-md p-0.5 shrink-0">
                     {([["giphy", "GIPHY"], ["klippy", "Klippy"]] as const).map(([v, l]) => (
                       <button key={v} onClick={() => setGifProvider(v)} className={`px-3.5 py-1.5 rounded text-sm font-semibold transition-colors ${gifProvider === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
@@ -3736,20 +3836,20 @@ export default function App() {
                 <div className="h-px bg-white/[0.06]" />
                 <label className="text-[13px] font-bold text-[#d4d4d4]">API key</label>
                 <input className="field font-mono !text-[13px]" type="password" autoComplete="off" placeholder={gifProvider === "klippy" ? "Klippy API key" : "GIPHY API key"} value={gifApiKey} onChange={(e) => setGifApiKey(e.target.value)} />
-                <p className="text-[#737373] text-xs m-0 leading-relaxed">
+                <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">
                   Stored only on this device and sent only to {gifProvider === "klippy" ? "Klippy" : "GIPHY"} when you search. Get a free key:{" "}
-                  <a href="https://developers.giphy.com" target="_blank" rel="noreferrer" className="md-link">GIPHY</a>
+                  <a href="https://developers.giphy.com" target="_blank" rel="noreferrer noopener" className="md-link">GIPHY</a>
                   {" · "}
-                  <a href="https://www.klippy.com/api" target="_blank" rel="noreferrer" className="md-link">Klippy</a>
+                  <a href="https://www.klippy.com/api" target="_blank" rel="noreferrer noopener" className="md-link">Klippy</a>
                 </p>
                 <div className="flex gap-2 items-center">
                   <button className="btn" disabled={!gifApiKey || gifTesting} onClick={() => void testGifKey()}>{gifTesting ? "Testing..." : "Test connection"}</button>
                   {gifTestMsg && <span className="text-xs text-[#8a8a8a]">{gifTestMsg}</span>}
                 </div>
-                <p className="text-[#737373] text-xs m-0 leading-relaxed">GIFs are sent as links and preview inline in the chat — no download, no size limit. Favorites below work without any API key.</p>
+                <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">GIFs are sent as links and preview inline in the chat — no download, no size limit. Favorites below work without any API key.</p>
                 <div className="h-px bg-white/[0.06]" />
                 <label className="text-[13px] font-bold text-[#d4d4d4]">Favorite GIFs</label>
-                <p className="text-[#737373] text-xs m-0 leading-relaxed">Saved on this device — usable in the picker anytime, no API key needed. Star a search result to save it here, or add a direct GIF/image URL:</p>
+                <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Saved on this device — usable in the picker anytime, no API key needed. Star a search result to save it here, or add a direct GIF/image URL:</p>
                 <div className="flex gap-2">
                   <input className="field font-mono !text-xs flex-1 min-w-0" placeholder="https://…/fun.gif" value={favGifUrl} onChange={(e) => setFavGifUrl(e.target.value)} />
                   <button className="btn !py-1.5 !text-sm shrink-0" disabled={!favGifUrl.trim()} onClick={() => { const u = favGifUrl.trim(); if (mediaKind(u) !== "image") { showToast("Paste a direct GIF/image URL"); return; } toggleFavGif({ full: u, preview: u, title: "Favorite" }); setFavGifUrl(""); showToast("Saved to favorites"); }}>Add</button>
@@ -3759,7 +3859,7 @@ export default function App() {
                     {favGifs.map((g) => (
                       <div key={g.full} className="relative group/fav">
                         <img src={g.preview} alt={g.title} className="w-full aspect-video object-cover rounded-md block" loading="lazy" />
-                        <button className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/60 text-white text-xs flex items-center justify-center opacity-0 group-hover/fav:opacity-100 transition-opacity" title="Remove favorite" onClick={() => toggleFavGif(g)}>✕</button>
+                        <button className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/60 text-white text-xs flex items-center justify-center opacity-0 group-hover/fav:opacity-100 focus-visible:opacity-100 transition-opacity" title="Remove favorite" aria-label="Remove favorite GIF" onClick={() => toggleFavGif(g)}>✕</button>
                       </div>
                     ))}
                   </div>
@@ -3767,7 +3867,7 @@ export default function App() {
                 </>)}
                 {settingsTab === "chats" && (<>
                 <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Chat wallpaper</p><p className="text-[#737373] text-xs m-0 mt-0.5">Pattern behind messages</p></div>
+                  <div><p className="text-sm font-semibold m-0">Chat wallpaper</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Pattern behind messages</p></div>
                   <div className="flex bg-[#1a1a1a] rounded-md p-0.5 shrink-0 flex-wrap justify-end">
                     {([["dots", "Dots"], ["grid", "Grid"], ["matrix", "Matrix"], ["gradient", "Gradient"], ["none", "None"]] as const).map(([v, l]) => (
                       <button key={v} onClick={() => setWallpaperPattern(v)} className={`px-3 py-1.5 rounded text-sm font-semibold transition-colors ${wallpaperPattern === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
@@ -3776,7 +3876,7 @@ export default function App() {
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Chat background</p><p className="text-[#737373] text-xs m-0 mt-0.5">Custom color behind messages (off = theme default)</p></div>
+                  <div><p className="text-sm font-semibold m-0">Chat background</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Custom color behind messages (off = theme default)</p></div>
                   <div className="flex items-center gap-2 shrink-0">
                     <input type="color" title="Chat background color" value={chatBg || "#1a1a1a"} onChange={(e) => setChatBg(e.target.value)} className="w-9 h-9 rounded-md cursor-pointer bg-transparent border border-white/15 p-0.5" />
                     {chatBg && <button className="btn !py-1 !px-2.5 !text-xs" onClick={() => setChatBg("")}>Reset</button>}
@@ -3784,23 +3884,23 @@ export default function App() {
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Compact density</p><p className="text-[#737373] text-xs m-0 mt-0.5">Tighter chat list and bubbles</p></div>
+                  <div><p className="text-sm font-semibold m-0">Compact density</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Tighter chat list and bubbles</p></div>
                   <Toggle on={densityCompact} onChange={setDensityCompact} />
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Delivery status</p><p className="text-[#737373] text-xs m-0 mt-0.5">Ticks and Sent/Delivered/Read labels on your messages</p></div>
+                  <div><p className="text-sm font-semibold m-0">Delivery status</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Ticks and Sent/Delivered/Read labels on your messages</p></div>
                   <Toggle on={showStatus} onChange={setShowStatus} />
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Hide message previews</p><p className="text-[#737373] text-xs m-0 mt-0.5">Privacy: incoming previews in the chat list show “Message hidden”</p></div>
+                  <div><p className="text-sm font-semibold m-0">Hide message previews</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Privacy: incoming previews in the chat list show “Message hidden”</p></div>
                   <Toggle on={hidePreviews} onChange={setHidePreviews} />
                 </div>
                 </>)}
                 {settingsTab === "lock" && (<>
                 <label className="text-[13px] font-bold text-[#d4d4d4] mt-2">App lock</label>
-                <p className="text-[#737373] text-xs m-0 leading-relaxed">Optional PIN for this device screen only. Your identity stays sealed by your recovery phrase underneath, and this device still unlocks automatically after a restart until the PIN was enabled.</p>
+                <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Optional PIN for this device screen only. Your identity stays sealed by your recovery phrase underneath, and this device still unlocks automatically after a restart until the PIN was enabled.</p>
                 {!snap.lock_enabled ? (
                   <>
                     <input className="field" type="password" placeholder="New PIN (4+ characters)" value={pinNew} onChange={(e) => setPinNew(e.target.value)} />
@@ -3836,13 +3936,13 @@ export default function App() {
                 <label className="text-[13px] font-bold text-[#d4d4d4] mt-2">Advanced</label>
                 <div className="bg-[#111111] rounded-md p-4 flex flex-col gap-3">
                   <p className="font-bold text-sm m-0">First-time setup</p>
-                  <p className="text-[#737373] text-xs m-0 leading-relaxed">Replay the welcome flow: theme, accent, wallpaper, font, network nodes/hubs, and your identity card.</p>
+                  <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Replay the welcome flow: theme, accent, wallpaper, font, network nodes/hubs, and your identity card.</p>
                   <button className="btn self-start" onClick={openSetupReplay}>Open first-time setup</button>
                   <div className="h-px bg-white/10 my-1" />
                   <p className="font-bold text-sm m-0">Backup</p>
-                  <p className="text-[#737373] text-xs m-0 leading-relaxed">Export your encrypted state file to Downloads. Keep it with your recovery phrase: the backup alone cannot unlock without it.</p>
+                  <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Export your encrypted state file to Downloads. Keep it with your recovery phrase: the backup alone cannot unlock without it.</p>
                   <button className="btn self-start" disabled={busy} onClick={() => void act(async () => { const r = await call<{ path: string }>("export_state_backup"); showToast(`Backup saved: ${r.path}`); })}>Export backup</button>
-                  <p className="text-[#737373] text-xs m-0 leading-relaxed">Import a backup replaces this device's current account state. Afterwards unlock with the recovery phrase for that backup.</p>
+                  <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Import a backup replaces this device's current account state. Afterwards unlock with the recovery phrase for that backup.</p>
                   <input ref={importInputRef} type="file" accept=".sealed,.json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (!f) return; setImportName(f.name); setImportArmed(false); const r = new FileReader(); r.onload = () => setImportText(String(r.result ?? "")); r.readAsText(f); e.target.value = ""; }} />
                   <div className="flex gap-2 items-center">
                     <button className="btn" onClick={() => importInputRef.current?.click()}>Choose backup file</button>
@@ -3853,7 +3953,7 @@ export default function App() {
                   </button>
                   <div className="h-px bg-white/10 my-1" />
                   <p className="font-bold text-sm m-0 text-[#ff8a7a]">Forget account</p>
-                  <p className="text-[#737373] text-xs m-0 leading-relaxed">Removes your identity, chats and device key from this device only. The same recovery phrase can restore the identity anywhere else.</p>
+                  <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Removes your identity, chats and device key from this device only. The same recovery phrase can restore the identity anywhere else.</p>
                   {resetButton}
                 </div>
                 </>)}
@@ -3867,7 +3967,7 @@ export default function App() {
                 </>)}
                 {settingsTab === "updates" && (<>
                 <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Automatic update checks</p><p className="text-[#737373] text-xs m-0 mt-0.5">Check GitHub releases on launch and install new versions automatically (app restarts itself)</p></div>
+                  <div><p className="text-sm font-semibold m-0">Automatic update checks</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Check GitHub releases on launch and install new versions automatically (app restarts itself)</p></div>
                   <Toggle on={autoUpdate} onChange={setAutoUpdate} />
                 </div>
                 <div className="h-px bg-white/[0.06]" />
@@ -3881,11 +3981,11 @@ export default function App() {
                   <div className="bg-[#1a1a1a] rounded-md p-4 flex items-center gap-3">
                     <div className="flex-1 min-w-0">
                       <p className="font-bold text-sm m-0">Version {updInfo.tag} is available</p>
-                      <p className="text-[#737373] text-xs m-0 mt-0.5">Downloaded, installed and restarted automatically.</p>
+                      <p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Downloaded, installed and restarted automatically.</p>
                     </div>
                     <div className="flex flex-col items-end gap-1 shrink-0">
                       <button className="btn-primary" style={{ padding: "8px 14px" }} disabled={updBusy} onClick={() => void performUpdate()}>{updBusy ? "Updating…" : "Update now"}</button>
-                      <button className="text-[11px] text-[#737373] hover:text-white underline underline-offset-2" onClick={() => void call("open_external", { url: updInfo.url }).catch(() => undefined)}>Download manually instead</button>
+                      <button className="text-[11px] text-[#a3a3a3] hover:text-white underline underline-offset-2" onClick={() => void call("open_external", { url: updInfo.url }).catch(() => undefined)}>Download manually instead</button>
                     </div>
                   </div>
                 )}
@@ -3895,7 +3995,7 @@ export default function App() {
                   <p className="flex items-center gap-2 font-bold text-sm m-0 text-[#d4d4d4]"><FiShield size={16} /> Security</p>
                   <p className="font-mono text-xs text-[#8a8a8a] m-0 break-all">Recipient key<br /><span className="text-[#e8e5e0]">{snap.recipient_key_id}</span></p>
                   <p className="font-mono text-xs text-[#8a8a8a] m-0 break-all">Signer key<br /><span className="text-[#e8e5e0]">{snap.sender_key_id}</span></p>
-                  <p className="text-[#737373] text-xs m-0 leading-relaxed">There is no forward secrecy in the xsro envelope yet, so recorded messages decrypt if a recipient key leaks. This device stays unlocked with an encrypted device key stored only here; delete device.key in the app data folder to require the phrase again.</p>
+                  <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">There is no forward secrecy in the xsro envelope yet, so recorded messages decrypt if a recipient key leaks. This device stays unlocked with an encrypted device key stored only here; delete device.key in the app data folder to require the phrase again.</p>
                   <p className="text-[#47586b] text-[11px] m-0">Interface designed with LavUIX</p>
                 </div>
 
@@ -3924,18 +4024,18 @@ export default function App() {
       {ctxMenu && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setCtxMenu(null)} onContextMenu={(e) => { e.preventDefault(); setCtxMenu(null); }} />
-          <div className="fixed z-50 w-[224px] bg-[#242424] rounded-md shadow-2xl ring-1 ring-white/10 p-1.5 flex flex-col fade-in" style={{ left: Math.min(ctxMenu.x, window.innerWidth - 236), top: Math.min(ctxMenu.y, window.innerHeight - 360) }}>
+          <div role="dialog" aria-modal="true" aria-label={ctxMenu.kind === "msg" ? "Message actions" : "Chat actions"} className="fixed z-50 w-[224px] bg-[#242424] rounded-md shadow-2xl ring-1 ring-white/10 p-1.5 flex flex-col fade-in" style={{ left: Math.min(ctxMenu.x, window.innerWidth - 236), top: Math.min(ctxMenu.y, window.innerHeight - 360) }}>
             {ctxMenu.kind === "msg" && ctxMenu.msg && (<>
               <div className="flex flex-wrap items-center justify-center gap-1 py-1.5 border-b border-white/[0.06] mb-1">
                 {REACTIONS.map((em) => (
-                  <button key={em} className="text-xl hover:scale-125 transition-transform px-1" disabled={busy} onClick={() => { void toggleReaction(ctxMenu.conv, ctxMenu.msg!, em); setCtxMenu(null); }}>{em}</button>
+                  <button key={em} className="text-xl hover:scale-125 transition-transform px-1" disabled={reactionBusy} onClick={() => { void toggleReaction(ctxMenu.conv, ctxMenu.msg!, em); setCtxMenu(null); }}>{em}</button>
                 ))}
               </div>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setReplyMsg(ctxMenu.msg!); setEditMsg(null); setCtxMenu(null); composerRef.current?.focus(); }}><FiCornerUpLeft size={15} /> Reply</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setForwardSrc({ conv: ctxMenu.conv, id: ctxMenu.msg!.id }); setModal("forward"); setCtxMenu(null); }}><FiShare2 size={15} /> Forward</button>
-              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { void navigator.clipboard.writeText(ctxMenu.msg!.body); showToast("Copied"); setCtxMenu(null); }}><FiCopy size={15} /> Copy text</button>
+              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { void copyText(ctxMenu.msg!.body, "Copied"); setCtxMenu(null); }}><FiCopy size={15} /> Copy text</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setPinnedMsgFor(ctxMenu.conv, ctxMenu.msg!.id); setCtxMenu(null); showToast("Message pinned to this chat"); }}><FiPin size={15} /> Pin to chat</button>
-              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { void navigator.clipboard.writeText(`roat://chat/${ctxMenu.conv}?msg=${ctxMenu.msg!.id}`); showToast("Message link copied"); setCtxMenu(null); }}><FiCopy size={15} /> Copy message link</button>
+              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { void copyText(`roat://chat/${ctxMenu.conv}?msg=${ctxMenu.msg!.id}`, "Message link copied"); setCtxMenu(null); }}><FiCopy size={15} /> Copy message link</button>
               {ctxMenu.msg.dir === "out" && !ctxMenu.msg.deleted && !ctxMenu.msg.file && (
                 <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setEditMsg(ctxMenu.msg!); setReplyMsg(null); setComposer(ctxMenu.msg!.body); setCtxMenu(null); }}><FiEdit2 size={15} /> Edit</button>
               )}
@@ -3952,8 +4052,7 @@ export default function App() {
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("set_pinned", { conv: ctxMenu.conv, pinned: !ctxEntry.pinned }); }); }}>{ctxEntry.pinned ? <FiPinFill size={15} /> : <FiPin size={15} />} {ctxEntry.pinned ? "Unpin chat" : "Pin chat"}</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("set_archived", { conv: ctxMenu.conv, archived: !ctxEntry.archived }); }); }}><FiArchive size={15} /> {ctxEntry.archived ? "Unarchive chat" : "Archive chat"}</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("read_conversation", { conv: ctxMenu.conv }); }); }}><FiCheck size={15} /> Mark as read</button>
-              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { const conv = ctxMenu.conv; const msgs = snap.history?.[conv] ?? []; const text = msgs.map((x) => `[${fmtTime(x.ts)}] ${x.body || x.file?.name || ""}`.trim()).join("\n"); void navigator.clipboard.writeText(text); showToast("Transcript copied"); setCtxMenu(null); }}><FiCopy size={15} /> Copy transcript</button>
-              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { const conv = ctxMenu.conv; const msgs = snap.history?.[conv] ?? []; const text = msgs.map((x) => `[${fmtTime(x.ts)}] ${x.body || x.file?.name || ""}`.trim()).join("\n"); void navigator.clipboard.writeText(text); showToast("Transcript copied"); setCtxMenu(null); }}><FiCopy size={15} /> Copy transcript</button>
+                            <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { const conv = ctxMenu.conv; const msgs = snap.history?.[conv] ?? []; const text = msgs.map((x) => `[${fmtTime(x.ts)}] ${x.body || x.file?.name || ""}`.trim()).join("\n"); void copyText(text, "Transcript copied"); setCtxMenu(null); }}><FiCopy size={15} /> Copy transcript</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full text-[#ff8a7a]" onClick={() => { setCtxMenu(null); void act(async () => { await call("delete_conversation", { conv: ctxMenu.conv }); if (selected === ctxMenu.conv) { setSelected(""); setShowInfoPane(false); } }); }}><FiTrash2 size={15} /> Delete chat</button>
             </>)}
           </div>
@@ -3970,12 +4069,12 @@ export default function App() {
         </div>
       )}
       {lightbox && (
-        <div className="fixed inset-0 z-[90] bg-black/90 flex flex-col items-center justify-center p-6" onClick={() => setLightbox(null)}>
+        <div role="dialog" aria-modal="true" aria-label="Image viewer" className="fixed inset-0 z-[90] bg-black/90 flex flex-col items-center justify-center p-6" onClick={() => setLightbox(null)}>
           <img src={lightbox.src} alt={lightbox.name} className="lightbox-in max-h-[80vh] max-w-[92vw] object-contain rounded-md shadow-2xl" onClick={(e) => e.stopPropagation()} />
           <div className="flex items-center gap-3 mt-4" onClick={(e) => e.stopPropagation()}>
             <span className="text-sm text-[#d4d4d4] font-mono">{lightbox.name} - {fmtBytes(lightbox.size)}</span>
             <button className="btn" onClick={() => void act(async () => { await call("download_attachment", { conv: lightbox.conv, msgId: lightbox.msgId }); }, "Saved to Downloads")}><FiDownload size={15} /> Download</button>
-            <button className="icon-btn" onClick={() => setLightbox(null)} aria-label="Close image viewer"><FiX size={18} /></button>
+            <button autoFocus className="icon-btn" onClick={() => setLightbox(null)} aria-label="Close image viewer"><FiX size={18} /></button>
           </div>
         </div>
       )}

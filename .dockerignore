@@ -6,3 +6,7 @@ dist/
 *.log
 roat-node-data/
 PLAN.md
+*.key
+*.sealed
+phrase.txt
+bot-data/

@@ -40,7 +40,7 @@ Messages travel through volunteer **relay nodes** that keep sealed mailboxes. A 
 - **Seed-only identity** — a 24-word phrase generated automatically at signup is the only secret. No password, email, or phone. The same phrase restores your identity (and user ID) on any device.
 - **Persistent login** — after unlocking once with your phrase, the state key is also wrapped by an on-device key, so the app reopens without re-typing anything. Deleting `device.key` forces phrase unlock again.
 - **Users + groups, nothing else** — 1:1 DMs, group DMs with signed membership descriptors and revision history, sealed invites.
-- **Messenger basics, done sealed** — replies/quotes, reactions, edit, delete-for-everyone, forward, typing indicators, read receipts (Sent ✓ / Delivered ✓✓ / Read green ✓✓), file attachments up to 700 KB, in-chat search.
+- **Messenger basics, done sealed** — replies/quotes, reactions, edit, delete-for-everyone, forward, typing indicators, read receipts (Sent ✓ / Delivered ✓✓ / Read green ✓✓), file attachments up to 1 MiB, in-chat search.
 - **Offline delivery** — outbox retries with backoff; mailboxes on relay nodes hold sealed envelopes until recipients poll.
 - **Optional app lock** — PIN lock screen with inactivity auto-lock, set from Settings. Forget-account on lock screens deletes only the local copy.
 - **Self-hostable** — the same binary runs as the desktop app, a relay node, or a hub: `roat`, `roat --node`, `roat --hub`. Deployment-only source lives in [TriponOSS/roat-node](https://github.com/TriponOSS/roat-node).

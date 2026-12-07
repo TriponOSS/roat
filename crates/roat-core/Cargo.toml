@@ -1,6 +1,7 @@
 [package]
 name = "roat-core"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 version.workspace = true
 
@@ -21,3 +22,4 @@ tokio = { version = "1", features = ["full"] }
 xsro-rs = { path = "../xsro-rs" }
 
 [dev-dependencies]
+xsro-rs = { path = "../xsro-rs" }

@@ -133,6 +133,9 @@ pub struct HistoryMsg {
     /// User IDs who have read this (outgoing) message, from sealed receipts.
     #[serde(default)]
     pub read_by: Vec<String>,
+    /// Local-only star (saved message). Never sent over the wire.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub starred: bool,
 }
 
 /// An inbound friend request: the sender's full contact card, received in a
@@ -165,6 +168,9 @@ pub struct OutboxEntry {
 pub struct RackGroupRef {
     pub group_id: String,
     pub name: String,
+    /// Optional sidebar category header inside the rack ("" = uncategorized).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub category: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -177,6 +183,19 @@ pub struct RackDescriptor {
     pub created_ms: u64,
     pub members: Vec<GroupMember>,
     pub groups: Vec<RackGroupRef>,
+    /// Server picture (JPEG, base64url). Excluded from signed bytes (like
+    /// member pics) so older clients still verify; only the owner-bound
+    /// envelope sender can set it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pic_b64: String,
+    /// Server description. Also excluded from signed bytes for old-client
+    /// verification; owner-bound sender only.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Channel opened when the server header is clicked ("" = none).
+    /// Unsigned like pic/description for old-client verification.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub default_group_id: String,
     #[serde(default)]
     pub sig_ed_b64: String,
     #[serde(default)]
@@ -189,9 +208,16 @@ impl RackDescriptor {
         clone.sig_ed_b64 = String::new();
         clone.sig_pq_b64 = String::new();
         // Member pics ride along unsigned (see GroupDescriptor): old clients
-        // verify these descriptors without knowing the pic field.
+        // verify these descriptors without knowing the pic field. Server
+        // pic/description follow the same rule.
         for m in clone.members.iter_mut() {
             m.pic_b64.clear();
+        }
+        clone.pic_b64.clear();
+        clone.description.clear();
+        clone.default_group_id.clear();
+        for g in clone.groups.iter_mut() {
+            g.category.clear();
         }
         serde_json::to_vec(&clone).expect("rack descriptor json")
     }
@@ -248,6 +274,9 @@ pub struct AppState {
     /// Unsent composer drafts by conversation id (inside sealed state).
     #[serde(default)]
     pub drafts: BTreeMap<String, String>,
+    /// Conversations muted locally (no sound/desktop alerts).
+    #[serde(default)]
+    pub muted: Vec<String>,
 }
 
 impl Default for AppState {
@@ -270,6 +299,7 @@ impl Default for AppState {
             profile_pic_b64: String::new(),
             racks: BTreeMap::new(),
             drafts: BTreeMap::new(),
+            muted: Vec::new(),
         }
     }
 }

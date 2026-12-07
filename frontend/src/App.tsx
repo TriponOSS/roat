@@ -82,6 +82,28 @@ const SETTINGS_GROUPS: { label: string; items: { id: SettingsTab; label: string;
   ] },
 ];
 
+const TAB_KEYWORDS: Record<SettingsTab, string> = {
+  general: "name profile picture photo avatar",
+  appearance: "theme accent color font wallpaper bubble amoled dark light text size",
+  chats: "wallpaper bubbles ticks density layout width messages reading compact",
+  notifications: "alerts sound pop desktop preview mentions bell",
+  gifs: "gif tenor picker sticker animated",
+  lock: "pin app lock auto lock timeout password",
+  network: "relay hub node nodes hubs server servers mailbox directory ping",
+  security: "keys fingerprints device unlock seed phrase recovery fingerprint",
+  advanced: "backup export import forget delete account data restore",
+  updates: "version update upgrade github release",
+  about: "version diagnostics info build",
+};
+
+function settingsMatches(it: { id: SettingsTab; label: string }, rawQ: string): boolean {
+  const q = rawQ.trim().toLowerCase();
+  if (!q) return true;
+  return it.label.toLowerCase().includes(q)
+    || SETTINGS_META[it.id].desc.toLowerCase().includes(q)
+    || (TAB_KEYWORDS[it.id] ?? "").includes(q);
+}
+
 const SETTINGS_META: Record<SettingsTab, { title: string; desc: string }> = {
   general: { title: "General", desc: "Your display name and how people find you." },
   appearance: { title: "Appearance", desc: "Theme and text size across the app." },
@@ -99,7 +121,7 @@ const SETTINGS_META: Record<SettingsTab, { title: string; desc: string }> = {
 interface Contact { userid: string; name: string; pending?: boolean; pic_b64?: string; recipient_key_id?: string; sender_key_id?: string; relay_addr?: string | null; relay_state?: string }
 interface GroupMemberDetail { userid: string; recipient_key_id: string; sender_key_id: string; pic_b64?: string }
 interface Group { group_id: string; name: string; accepted: boolean; members: string[]; members_detail?: GroupMemberDetail[]; owner_userid: string; revision: number; relay_state?: string }
-interface Rack { rack_id: string; name: string; owner_userid: string; revision: number; accepted: boolean; members: string[]; members_detail?: { userid: string; pic_b64?: string }[]; groups: { group_id: string; name: string }[] }
+interface Rack { rack_id: string; name: string; owner_userid: string; revision: number; accepted: boolean; members: string[]; members_detail?: { userid: string; pic_b64?: string }[]; groups: { group_id: string; name: string; category?: string }[]; pic_b64?: string; description?: string; default_group_id?: string; created_ms?: number }
 interface FriendRequest { userid: string; name: string; ts: number; pic_b64?: string; recipient_key_id?: string; sender_key_id?: string }
 interface GifItem { preview: string; full: string; title: string }
 interface FileData { name: string; mime: string; size: number; data_b64: string }
@@ -107,7 +129,7 @@ interface Msg {
   id: string; dir: string; from_userid?: string; ts: number; body: string;
   delivered: boolean; sent?: boolean; read: boolean;
   reply_to?: string; reply_from?: string; reply_body?: string; forward_from?: string;
-  file?: FileData; reactions?: Record<string, string>; edited?: boolean; deleted?: boolean; mentions?: string[]; read_by?: string[]; pending?: boolean;
+  file?: FileData; reactions?: Record<string, string>; edited?: boolean; deleted?: boolean; mentions?: string[]; read_by?: string[]; pending?: boolean; starred?: boolean;
 }
 interface Snapshot {
   unlocked: boolean; has_saved: boolean; auth_mode?: string;
@@ -118,7 +140,7 @@ interface Snapshot {
   outbox_len?: number; nodes?: string[]; hubs?: string[];
   node_status?: { addr: string; state: "ok" | "err" | "unknown"; error?: string | null; at_ms: number }[];
   discovered?: { addr: string; type: string; capacity: number; region: string }[];
-  pinned?: string[]; archived?: string[]; typing?: string[]; auto_available?: boolean;
+  pinned?: string[]; archived?: string[]; muted?: string[]; typing?: string[]; auto_available?: boolean;
   friend_requests?: FriendRequest[];
   profile_pic_b64?: string;
   racks?: Rack[];
@@ -128,7 +150,7 @@ interface Snapshot {
 interface PendingFile { name: string; mime: string; size: number; data_b64: string }
 interface Entry {
   conv: string; title: string; avatarId: string; isGroup: boolean;
-  last?: Msg; unread: number; pinned: boolean; archived: boolean;
+  last?: Msg; unread: number; pinned: boolean; archived: boolean; muted?: boolean;
   group?: Group; contact?: Contact; relayState?: string;
 }
 
@@ -288,6 +310,9 @@ const ACCENT_PRESETS: AccentPreset[] = [
   { id: "ocean", name: "Ocean", accent: "#38bdf8", ink: "#082f49", own: "#1f4d66", ownLight: "#bfe9ff" },
   { id: "sunset", name: "Sunset", accent: "#fb923c", ink: "#3b1503", own: "#6b3a22", ownLight: "#ffd9b8" },
   { id: "crimson", name: "Crimson", accent: "#f87171", ink: "#330b0b", own: "#6e2b2b", ownLight: "#ffc9c9" },
+  { id: "sakura", name: "Sakura", accent: "#f472b6", ink: "#380a22", own: "#6e2a4d", ownLight: "#ffd2e8" },
+  { id: "gold", name: "Gold", accent: "#f59e0b", ink: "#3a2403", own: "#6d4c14", ownLight: "#ffe6b3" },
+  { id: "teal", name: "Teal", accent: "#2dd4bf", ink: "#04231e", own: "#134f45", ownLight: "#b5f0e6" },
 ];
 
 // Canvas matrix rain (identity card + optional chat wallpaper). Pauses when
@@ -520,7 +545,10 @@ export default function App() {
   const [resetArmed, setResetArmed] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [settingsSearch, setSettingsSearch] = useState("");
-  const [theme, setTheme] = useState<"dark" | "light">(() => { try { return localStorage.getItem("roat_theme") === "light" ? "light" : "dark"; } catch { return "dark"; } });
+  const [theme, setTheme] = useState<"dark" | "light" | "amoled" | "system">(() => { try { const v = localStorage.getItem("roat_theme"); return v === "light" || v === "amoled" || v === "system" ? v : "dark"; } catch { return "dark"; } });
+  const [systemDark, setSystemDark] = useState(() => { try { return window.matchMedia("(prefers-color-scheme: dark)").matches; } catch { return true; } });
+  useEffect(() => { const mq = window.matchMedia("(prefers-color-scheme: dark)"); const fn = (e: MediaQueryListEvent) => setSystemDark(e.matches); mq.addEventListener("change", fn); return () => mq.removeEventListener("change", fn); }, []);
+  const resolvedTheme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
   const [wallpaperPattern, setWallpaperPattern] = useState<"dots" | "grid" | "gradient" | "matrix" | "none">(() => { try { const p = localStorage.getItem("roat_wallpaper_pattern"); if (p === "dots" || p === "grid" || p === "gradient" || p === "matrix" || p === "none") return p; return localStorage.getItem("roat_wallpaper") === "0" ? "none" : "dots"; } catch { return "dots"; } });
   const [chatBg, setChatBg] = useState(() => { try { return localStorage.getItem("roat_chat_bg") || ""; } catch { return ""; } });
   const [accentPresetId, setAccentPresetId] = useState(() => { try { return localStorage.getItem("roat_accent_preset") || "mono"; } catch { return "mono"; } });
@@ -535,6 +563,8 @@ export default function App() {
   const [fontSize, setFontSize] = useState(() => { try { return localStorage.getItem("roat_fontsize") || "16px"; } catch { return "16px"; } });
   const [showStatus, setShowStatus] = useState(() => { try { return localStorage.getItem("roat_show_status") !== "0"; } catch { return true; } });
   const [chatLayout, setChatLayout] = useState<"normal" | "oneway">(() => { try { return localStorage.getItem("roat_chat_layout") === "oneway" ? "oneway" : "normal"; } catch { return "normal"; } });
+  const [bubbleShape, setBubbleShape] = useState<"rounded" | "sharp" | "pill">(() => { try { const v = localStorage.getItem("roat_bubble_shape"); return v === "sharp" || v === "pill" ? v : "rounded"; } catch { return "rounded"; } });
+  const [chatWidth, setChatWidth] = useState<"narrow" | "default" | "wide">(() => { try { const v = localStorage.getItem("roat_chat_width"); return v === "narrow" || v === "wide" ? v : "default"; } catch { return "default"; } });
   const [notifEnabled, setNotifEnabled] = useState(() => { try { return localStorage.getItem("roat_notif") !== "0"; } catch { return true; } });
   const [notifPreview, setNotifPreview] = useState(() => { try { return localStorage.getItem("roat_notif_preview") !== "0"; } catch { return true; } });
   const [autoUpdate, setAutoUpdate] = useState(() => { try { return localStorage.getItem("roat_auto_update") !== "0"; } catch { return true; } });
@@ -616,6 +646,14 @@ export default function App() {
   const [rackRemoveArm, setRackRemoveArm] = useState<string | null>(null);
   const [rackMemberRemoveArm, setRackMemberRemoveArm] = useState<string | null>(null);
   const [rackLeaveArmed, setRackLeaveArmed] = useState(false);
+  const [rackDescDraft, setRackDescDraft] = useState("");
+  const [rackPicDraft, setRackPicDraft] = useState("");
+  const [rackCardText, setRackCardText] = useState("");
+  const [rackDeleteArmed, setRackDeleteArmed] = useState(false);
+  const [nodeRemoveArm, setNodeRemoveArm] = useState<string | null>(null);
+  const [deleteArmId, setDeleteArmId] = useState<string | null>(null);
+  const [showStarred, setShowStarred] = useState(false);
+  const rackPicInputRef = useRef<HTMLInputElement>(null);
   const [rackName, setRackName] = useState("");
   const [rackMembers, setRackMembers] = useState<string[]>([]);
   const [rackGroupsSel, setRackGroupsSel] = useState<string[]>([]);
@@ -748,6 +786,53 @@ export default function App() {
     }
   }, [showToast]);
 
+  const normPhrase = (s: string) => s.trim().split(/\s+/).filter(Boolean).join(" ");
+
+  // Plain-text diagnostics for bug reports (no phrase/keys/history/pics).
+  function diagnosticsText(): string {
+    return [
+      `roat ${appVersion || "?"}`,
+      `userid: ${snap?.userid ?? "?"}`,
+      `outbox queued: ${snap?.outbox_len ?? 0}`,
+      `contacts: ${snap?.contacts?.length ?? 0} groups: ${snap?.groups?.length ?? 0} servers: ${snap?.racks?.length ?? 0}`,
+      `nodes: ${(snap?.nodes ?? []).join(", ") || "(none)"}`,
+      ...(snap?.node_status ?? []).map((n) => `  ${n.addr}: ${n.state}${n.error ? ` (${n.error})` : ""}`),
+      `hubs: ${(snap?.hubs ?? []).join(", ") || "(none)"}`,
+      `discovered: ${snap?.discovered?.length ?? 0}`,
+    ].join("\n");
+  }
+
+  // Pull a roat contact card out of prose/quotes/backticks (or a pasted raw
+  // JSON card). The backend still strictly decodes + verifies keys, so
+  // frontend cleaning can never weaken validation.
+  function extractCard(text: string): string {
+    const cleaned = text.replace(/["'`]/g, " ").replace(/\s+/g, " ").trim();
+    const tokens = cleaned.match(/[A-Za-z0-9_-]{200,}/g) ?? [];
+    if (tokens.length) { const best = tokens.sort((a, b) => b.length - a.length)[0]; if (best) return best; }
+    const b0 = cleaned.indexOf("{");
+    const b1 = cleaned.lastIndexOf("}");
+    if (b0 >= 0 && b1 > b0) {
+      try {
+        const obj = JSON.parse(cleaned.slice(b0, b1 + 1)) as Record<string, unknown>;
+        if (obj && typeof obj.userid === "string" && obj.recipient_public && obj.signer_public) {
+          const bytes = new TextEncoder().encode(JSON.stringify(obj));
+          let bin = "";
+          for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+          return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+        }
+      } catch { /* not a JSON card */ }
+    }
+    return text.trim();
+  }
+
+  function pasteCardHandler(set: (v: string) => void) {
+    return (e: { clipboardData: DataTransfer; preventDefault: () => void }) => {
+      const t = e.clipboardData.getData("text");
+      const ex = extractCard(t);
+      if (ex && ex !== t.trim()) { e.preventDefault(); set(ex); showToast("Contact card detected"); }
+    };
+  }
+
   const fireNotify = useCallback(async (title: string, body: string) => {
     try {
       const { isPermissionGranted, requestPermission, sendNotification } = await import("@tauri-apps/plugin-notification");
@@ -857,7 +942,6 @@ export default function App() {
 
   useEffect(() => {
     if (modal === "settings" && snap) {
-      setSettingsTab("general");
       setNameDraft(snap.display_name ?? "");
     }
     if (modal === "info") {
@@ -919,9 +1003,11 @@ export default function App() {
       localStorage.setItem("roat_notif_sound", notifSound ? "1" : "0");
       localStorage.setItem("roat_hide_previews", hidePreviews ? "1" : "0");
       localStorage.setItem("roat_theme", theme);
+      localStorage.setItem("roat_bubble_shape", bubbleShape);
+      localStorage.setItem("roat_chat_width", chatWidth);
       document.documentElement.style.fontSize = fontSize;
     } catch { /* storage unavailable */ }
-  }, [wallpaperPattern, chatBg, densityCompact, fontSize, showStatus, theme, chatLayout, notifEnabled, notifPreview, autoUpdate, gifEnabled, gifProvider, notifSound, hidePreviews]);
+  }, [wallpaperPattern, chatBg, densityCompact, fontSize, showStatus, theme, chatLayout, notifEnabled, notifPreview, autoUpdate, gifEnabled, gifProvider, notifSound, hidePreviews, bubbleShape, chatWidth]);
 
   // Persist GIF API key via backend command (debounced, memory fallback).
   useEffect(() => {
@@ -994,6 +1080,14 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [modal]);
+
+  // Esc closes the info/server modal overlays too.
+  useEffect(() => {
+    if (!showInfoPane && !showRackInfo) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.isComposing) { setShowInfoPane(false); setShowRackInfo(false); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showInfoPane, showRackInfo]);
 
   // Ctrl+K quick switcher.
   useEffect(() => {
@@ -1089,7 +1183,7 @@ export default function App() {
   useEffect(() => {
     if (!snap?.unlocked || snap.ui_locked) return;
     const onPaste = (e: ClipboardEvent) => {
-      if (!selected) return;
+      if (!selected || modal) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA") && target !== composerRef.current) return;
       const files: File[] = [];
@@ -1100,7 +1194,7 @@ export default function App() {
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [selected, snap?.unlocked, snap?.ui_locked]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selected, snap?.unlocked, snap?.ui_locked, modal]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Mark the open conversation read as new messages arrive in it (clears the
   // sidebar badge immediately and sends read receipts while you watch).
@@ -1192,10 +1286,10 @@ export default function App() {
     const newRackInvite = unacceptedRacks > prevUnacceptedRacksRef.current;
     prevUnacceptedRacksRef.current = unacceptedRacks;
     if (!notifEnabledRef.current) return;
-    if (notifSoundRef.current && (newRequest || newRackInvite || fresh.some(({ conv }) => !(conv === selectedRef.current && focusedRef.current)))) playPop();
+    if (notifSoundRef.current && (newRequest || newRackInvite || fresh.some(({ conv }) => !(conv === selectedRef.current && focusedRef.current) && !(snap.muted ?? []).includes(conv)))) playPop();
     if (newRequest) void fireNotify("Friend request", "Someone sent you a friend request");
-    if (newRackInvite) void fireNotify("Rack invitation", "You've been invited to a rack");
-    const notifyNow = fresh.filter(({ conv }) => !(conv === selectedRef.current && focusedRef.current));
+    if (newRackInvite) void fireNotify("Server invitation", "You've been invited to a server");
+    const notifyNow = fresh.filter(({ conv }) => !(conv === selectedRef.current && focusedRef.current) && !(snap.muted ?? []).includes(conv));
     if (notifyNow.length === 1) {
       const { conv, m } = notifyNow[0];
       const title = conv.startsWith("group:")
@@ -1218,7 +1312,14 @@ export default function App() {
       await refresh();
       if (okMsg) showToast(okMsg);
     } catch (e) {
-      setError(String(e));
+      const raw = String(e);
+      setError(
+        raw === "locked" ? "roat is locked — unlock and try again."
+        : raw.includes("invalid recovery phrase") || raw.includes("wrong passphrase") || raw.includes("wrong recovery phrase") ? "That recovery phrase doesn't unlock this account."
+        : raw.includes("card userid does not match") ? "This card doesn't match its user ID — ask them to resend it."
+        : raw.includes("unknown contact") ? "You don't have this person's keys yet — exchange contact cards first."
+        : raw,
+      );
     } finally {
       setBusy(false);
     }
@@ -1236,7 +1337,7 @@ export default function App() {
   async function createFromPhrase(phraseText: string) {
     let ok = false;
     await act(async () => {
-      await call("create_identity", { phrase: phraseText, displayName });
+      await call("create_identity", { phrase: normPhrase(phraseText), displayName });
       ok = true;
       setPhrase("");
       setRestorePhrase("");
@@ -1261,7 +1362,7 @@ export default function App() {
   }
 
   async function unlock() {
-    await act(async () => { await call("unlock", { phrase: unlockPhrase }); setUnlockPhrase(""); }, "Unlocked");
+    await act(async () => { await call("unlock", { phrase: normPhrase(unlockPhrase) }); setUnlockPhrase(""); }, "Unlocked");
   }
 
   async function openConv(conv: string) {
@@ -1281,6 +1382,7 @@ export default function App() {
     setComposer(prev && prev !== conv ? (drafts[conv] ?? "") : composer);
     setReplyMsg(null); setEditMsg(null); setPendingFiles([]); setReactFor(null); setSeenByFor(null);
     setChatQuery(""); setShowChatSearch(false); setShowEmoji(false); setShowGif(false); setMentionToken(null); setShortcodeToken(null);
+    window.requestAnimationFrame(() => composerRef.current?.focus());
     try { await call("read_conversation", { conv }); await refresh(); } catch { /* ignore */ }
   }
 
@@ -1535,8 +1637,33 @@ export default function App() {
     } catch (e) { setError(String(e)); }
   }
 
+  async function fileToPicB64(file: File): Promise<string | null> {
+    try {
+      const bitmap = await createImageBitmap(file);
+      const S = 224;
+      const scale = Math.max(S / bitmap.width, S / bitmap.height);
+      const canvas = document.createElement("canvas");
+      canvas.width = S;
+      canvas.height = S;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, S, S);
+      ctx.drawImage(bitmap, (S - bitmap.width * scale) / 2, (S - bitmap.height * scale) / 2, bitmap.width * scale, bitmap.height * scale);
+      const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/jpeg", 0.82));
+      if (!blob) return null;
+      return blobToB64(blob);
+    } catch { return null; }
+  }
+
+  async function pickRackPic(file: File) {
+    const b64 = await fileToPicB64(file);
+    if (b64) setRackPicDraft(b64);
+    else showToast("Could not read that image");
+  }
+
   function exportAppearance() {
-    const payload = { v: 1, theme, preset: accentPresetId, custom: accentCustom, pattern: wallpaperPattern, layout: chatLayout, bg: chatBg };
+    const payload = { v: 2, theme, preset: accentPresetId, custom: accentCustom, pattern: wallpaperPattern, layout: chatLayout, bg: chatBg, shape: bubbleShape, width: chatWidth, font: fontId, compact: densityCompact };
     const code = btoa(unescape(encodeURIComponent(JSON.stringify(payload)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     void copyText(code, "Appearance code copied");
   }
@@ -1545,12 +1672,16 @@ export default function App() {
     try {
       let b64 = appearanceCode.trim().replace(/-/g, "+").replace(/_/g, "/");
       while (b64.length % 4) b64 += "=";
-      const payload = JSON.parse(decodeURIComponent(escape(atob(b64)))) as { theme?: string; preset?: string; custom?: string; pattern?: string; layout?: string; bg?: string };
-      if (payload.theme === "light" || payload.theme === "dark") setTheme(payload.theme);
+      const payload = JSON.parse(decodeURIComponent(escape(atob(b64)))) as { theme?: string; preset?: string; custom?: string; pattern?: string; layout?: string; bg?: string; shape?: string; width?: string; font?: string; compact?: boolean };
+      if (payload.theme === "light" || payload.theme === "dark" || payload.theme === "amoled" || payload.theme === "system") setTheme(payload.theme);
       if (typeof payload.preset === "string" && ACCENT_PRESETS.some((p) => p.id === payload.preset)) setAccentPresetId(payload.preset);
       if (typeof payload.custom === "string") setAccentCustom(payload.custom);
       if (payload.pattern && ["dots", "grid", "matrix", "gradient", "none"].includes(payload.pattern)) setWallpaperPattern(payload.pattern as "dots" | "grid" | "gradient" | "matrix" | "none");
       if (payload.layout === "oneway" || payload.layout === "normal") setChatLayout(payload.layout);
+      if (payload.shape === "rounded" || payload.shape === "sharp" || payload.shape === "pill") setBubbleShape(payload.shape);
+      if (payload.width === "narrow" || payload.width === "default" || payload.width === "wide") setChatWidth(payload.width);
+      if (typeof payload.font === "string" && FONT_OPTIONS.some((f) => f.id === payload.font)) setFontId(payload.font);
+      if (typeof payload.compact === "boolean") setDensityCompact(payload.compact);
       if (typeof payload.bg === "string") setChatBg(payload.bg);
       setAppearanceCode("");
       showToast("Appearance imported");
@@ -1712,17 +1843,18 @@ export default function App() {
     if (!snap) return [];
     const pinnedLocal = new Set(snap.pinned ?? []);
     const archivedLocal = new Set(snap.archived ?? []);
+    const mutedLocal = new Set(snap.muted ?? []);
     const unreadLocal = (conv: string) => (snap.history?.[conv] ?? []).filter((m) => m.dir === "in" && !m.read).length;
     return [
       ...(snap.contacts ?? []).map((c) => {
         const conv = c.userid;
         const hist = snap.history?.[conv] ?? [];
-        return { conv, title: c.name || shortId(c.userid), avatarId: c.userid, isGroup: false, contact: c, relayState: c.relay_state, last: hist[hist.length - 1], unread: conv === selected ? 0 : unreadLocal(conv), pinned: pinnedLocal.has(conv), archived: archivedLocal.has(conv) };
+        return { conv, title: c.name || shortId(c.userid), avatarId: c.userid, isGroup: false, contact: c, relayState: c.relay_state, last: hist[hist.length - 1], unread: conv === selected ? 0 : unreadLocal(conv), pinned: pinnedLocal.has(conv), archived: archivedLocal.has(conv), muted: mutedLocal.has(conv) };
       }),
       ...(snap.groups ?? []).map((g) => {
         const conv = `group:${g.group_id}`;
         const hist = snap.history?.[conv] ?? [];
-        return { conv, title: g.name, avatarId: g.group_id, isGroup: true, group: g, relayState: g.relay_state, last: hist[hist.length - 1], unread: conv === selected ? 0 : unreadLocal(conv), pinned: pinnedLocal.has(conv), archived: archivedLocal.has(conv) };
+        return { conv, title: g.name, avatarId: g.group_id, isGroup: true, group: g, relayState: g.relay_state, last: hist[hist.length - 1], unread: conv === selected ? 0 : unreadLocal(conv), pinned: pinnedLocal.has(conv), archived: archivedLocal.has(conv), muted: mutedLocal.has(conv) };
       }),
     ];
   }, [snap, selected]);
@@ -1748,7 +1880,7 @@ export default function App() {
 
   if (!snap) {
     return (
-      <div className={`h-screen w-screen bg-[#111111] flex flex-col overflow-hidden ${theme === "light" ? "theme-light" : ""}`} aria-busy="true">
+      <div className={`h-screen w-screen bg-[#111111] flex flex-col overflow-hidden ${resolvedTheme === "light" ? "theme-light" : resolvedTheme === "amoled" ? "theme-amoled" : ""}`} aria-busy="true">
         <WindowChrome className="fixed top-0 inset-x-0 z-[95]" />
         <div className="flex flex-1 min-h-0 w-full pt-9">
           <div className="w-[340px] max-w-[42vw] shrink-0 p-4 flex flex-col gap-3 border-r border-white/[0.06]">
@@ -1793,7 +1925,7 @@ export default function App() {
   if (!snap.unlocked && !snap.has_saved) {
     const words = phrase.split(/\s+/).filter(Boolean);
     return (
-      <div className={`h-screen w-screen bg-[#111111] flex items-center justify-center relative overflow-hidden p-4 ${theme === "light" ? "theme-light" : ""}`}>
+      <div className={`h-screen w-screen bg-[#111111] flex items-center justify-center relative overflow-hidden p-4 ${resolvedTheme === "light" ? "theme-light" : resolvedTheme === "amoled" ? "theme-amoled" : ""}`}>
         <WindowChrome className="fixed top-0 inset-x-0 z-[95]" />
         <div className="absolute inset-0 flex items-center justify-center opacity-70 pointer-events-none"><Rings /></div>
         <div key={`setup-${setupStage}-${step}`} className="relative w-[480px] max-w-[94vw] rounded-md bg-[#1a1a1a] p-8 shadow-[0_24px_70px_rgba(0,0,0,0.55)] ring-1 ring-white/[0.06] flex flex-col gap-4 fade-up max-h-[92vh] overflow-y-auto">
@@ -1813,7 +1945,7 @@ export default function App() {
               <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Choose a theme, accent color and chat wallpaper. Everything can be changed later in Settings.</p>
               <label className="text-[13px] font-bold text-[#d4d4d4]">Theme</label>
               <div className="flex bg-[#111111] rounded-md p-0.5 self-start">
-                {([["dark", "Dark"], ["light", "Light"]] as const).map(([v, l]) => (
+                {([["dark", "Dark"], ["light", "Light"], ["amoled", "AMOLED"], ["system", "System"]] as const).map(([v, l]) => (
                   <button key={v} onClick={() => setTheme(v)} className={`px-4 py-1.5 rounded text-sm font-semibold transition-colors ${theme === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
                 ))}
               </div>
@@ -1855,6 +1987,7 @@ export default function App() {
               <h2 className="font-display font-bold text-[22px] m-0">Restore your identity</h2>
               <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Paste the 24-word recovery phrase you saved when you created this identity. It becomes the key to your identity from now on.</p>
               <textarea className="field font-mono !text-sm" rows={4} placeholder="word1 word2 word3 ..." value={restorePhrase} onChange={(e) => setRestorePhrase(e.target.value)} autoFocus />
+              <p className="text-[#a3a3a3] text-xs m-0">{restorePhrase.trim() ? restorePhrase.trim().split(/\s+/).length : 0}/24 words</p>
               <input className="field" placeholder="Display name (optional)" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
               <div className="flex gap-2">
                 <button className="btn-ghost" onClick={() => { setWizardRestore(false); setRestorePhrase(""); }}>Back</button>
@@ -1931,7 +2064,7 @@ export default function App() {
   // ---------- unlock ----------
   if (!snap.unlocked) {
     return (
-      <div className={`h-screen w-screen bg-[#111111] flex items-center justify-center relative overflow-hidden p-4 ${theme === "light" ? "theme-light" : ""}`}>
+      <div className={`h-screen w-screen bg-[#111111] flex items-center justify-center relative overflow-hidden p-4 ${resolvedTheme === "light" ? "theme-light" : resolvedTheme === "amoled" ? "theme-amoled" : ""}`}>
         <WindowChrome className="fixed top-0 inset-x-0 z-[95]" />
         <div className="absolute inset-0 flex items-center justify-center opacity-70 pointer-events-none"><Rings /></div>
         <div className="relative w-[430px] max-w-[94vw] rounded-md bg-[#1a1a1a] p-8 shadow-[0_24px_70px_rgba(0,0,0,0.55)] ring-1 ring-white/[0.06] flex flex-col gap-4 fade-up">
@@ -1946,7 +2079,7 @@ export default function App() {
           <textarea aria-label="Recovery phrase" className="field font-mono !text-sm" rows={3} placeholder="word1 word2 word3 ..." value={unlockPhrase} autoFocus
             onChange={(e) => setUnlockPhrase(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) void unlock(); }} />
-          <p className="text-[#a3a3a3] text-xs m-0">Press Enter (or Ctrl+Enter) to unlock.</p>
+          <p className="text-[#a3a3a3] text-xs m-0">Press Enter (or Ctrl+Enter) to unlock.{unlockPhrase.trim() ? ` ${unlockPhrase.trim().split(/\s+/).length}/24 words` : ""}</p>
           <button className="btn-primary w-full" style={{ padding: "12px 18px", fontSize: 16 }} disabled={busy || !unlockPhrase.trim()} onClick={() => void unlock()}>Unlock</button>
           {resetButton}
         </div>
@@ -1958,7 +2091,7 @@ export default function App() {
   // ---------- PIN lock screen ----------
   if (snap.unlocked && snap.ui_locked) {
     return (
-      <div className={`h-screen w-screen bg-[#111111] flex items-center justify-center relative overflow-hidden p-4 ${theme === "light" ? "theme-light" : ""}`}>
+      <div className={`h-screen w-screen bg-[#111111] flex items-center justify-center relative overflow-hidden p-4 ${resolvedTheme === "light" ? "theme-light" : resolvedTheme === "amoled" ? "theme-amoled" : ""}`}>
         <WindowChrome className="fixed top-0 inset-x-0 z-[95]" />
         <div className="absolute inset-0 flex items-center justify-center opacity-70 pointer-events-none"><Rings /></div>
         <div className="relative w-[430px] max-w-[94vw] rounded-md bg-[#1a1a1a] p-8 shadow-[0_24px_70px_rgba(0,0,0,0.55)] ring-1 ring-white/[0.06] flex flex-col gap-4 fade-up">
@@ -2015,6 +2148,7 @@ export default function App() {
   const mainEntries = sortEntries(entries.filter((e) => !e.archived && matchesQ(e) && (chatFilter === "all" || (chatFilter === "unread" ? e.unread > 0 : e.isGroup)) && !(e.isGroup && sidebarWidth >= 120 && rackedGroupIds.has(e.group!.group_id))));
   quickJumpRef.current = (n: number) => { const c = mainEntries[n]; if (c) void openConv(c.conv); };
   const archivedEntries = sortEntries(entries.filter((e) => e.archived && matchesQ(e)));
+  const starredMsgs = useMemo(() => Object.entries(snap?.history ?? {}).flatMap(([conv, msgs]) => msgs.filter((m) => m.starred).map((m) => ({ conv, m }))).sort((a, b) => b.m.ts - a.m.ts).slice(0, 50), [snap]);
   const sidebarCollapsed = sidebarWidth < 120;
   const nodeCount = snap.nodes?.length ?? 0;
 
@@ -2053,7 +2187,7 @@ export default function App() {
   const switcherQ = switcherQuery.trim().toLowerCase();
   const switcherChats = sortEntries(switcherQ ? entries.filter((e) => e.title.toLowerCase().includes(switcherQ) || e.conv.toLowerCase().includes(switcherQ)) : [...entries]);
   const switcherMsgs = switcherQ.length < 2 ? [] : Object.entries(snap.history ?? {})
-    .flatMap(([conv, msgs]) => msgs.filter((m) => m.body.toLowerCase().includes(switcherQ)).map((m) => ({ conv, m })))
+    .flatMap(([conv, msgs]) => msgs.filter((m) => m.body.toLowerCase().includes(switcherQ) || (m.file?.name ?? "").toLowerCase().includes(switcherQ)).map((m) => ({ conv, m })))
     .sort((a, b) => b.m.ts - a.m.ts)
     .slice(0, 8);
   const switcherPoolLen = switcherChats.length + switcherMsgs.length;
@@ -2079,12 +2213,21 @@ export default function App() {
       window.setTimeout(() => setHighlightId((cur) => (cur === target.id ? null : cur)), 1800);
     }, 30);
   };
+  function openSettings(tab: SettingsTab) {
+    setSettingsTab(tab);
+    setModal("settings");
+  }
+
   function openRackInfo(rackId: string) {
     const r = racks.find((x) => x.rack_id === rackId);
     setInfoRack(rackId);
     setShowRackInfo(true);
     setShowInfoPane(false);
     setRackNameDraft(r?.name ?? "");
+    setRackDescDraft(r?.description ?? "");
+    setRackPicDraft("");
+    setRackCardText("");
+    setRackDeleteArmed(false);
     setRackGroupSel([]);
     setRackMemberSel([]);
     setRackRemoveArm(null);
@@ -2183,6 +2326,7 @@ export default function App() {
             {e.relayState === "err" && <span role="img" aria-label="Relay node unreachable" className="w-2.5 h-2.5 rounded-[3px] bg-[#ff8a7a] shrink-0" title="Relay node unreachable — chat frozen until it returns" />}
             {e.relayState === "unknown" && <span role="img" aria-label="Relay node not checked yet" className="w-2.5 h-2.5 rounded-[3px] bg-[#8a8a8a]/40 shrink-0" title="Relay node not checked yet" />}
             {e.pinned && <span className="text-[#d4d4d4] shrink-0"><FiPinFill size={13} /></span>}
+            {e.muted && <span className="text-[#8a8a8a] shrink-0 opacity-60" title="Muted — no alerts from this chat"><FiBell size={13} /></span>}
           </span>
           <span className={`text-[13px] truncate ${drafts[e.conv] ? "text-[#fb923c]" : e.unread > 0 && !active ? "text-white font-medium" : "text-[#8a8a8a]"}`}>{previewOf(e)}</span>
         </div>
@@ -2397,12 +2541,14 @@ export default function App() {
 
   function renderMsg(conv: string, m: Msg, grouped = false, fresh = false) {
     const own = m.dir === "out";
+    const shapeCls = bubbleShape === "sharp" ? "rounded-none" : bubbleShape === "pill" ? "rounded-3xl" : "rounded-md";
+    const cornerCls = bubbleShape === "rounded" ? " rounded-br-md" : "";
     if (m.deleted) {
       if (chatLayout === "oneway") {
         return (<div className="px-2 py-0.5"><p className="m-0 text-sm italic text-[#8a8a8a]">This message was deleted</p></div>);
       }
       return (
-        <div className={`max-w-[68%] px-3.5 py-2 rounded-md ${own ? "self-end bg-[#3d3d3d]/60 rounded-br-md" : "self-start bg-[#262626] rounded-bl-md"}`}>
+        <div className={`max-w-[68%] px-3.5 py-2 ${shapeCls} ${own ? "self-end bg-[#3d3d3d]/60" + cornerCls : "self-start bg-[#262626]"}`}>
           <p className="m-0 text-sm italic text-[#8a8a8a]">This message was deleted</p>
         </div>
       );
@@ -2413,8 +2559,13 @@ export default function App() {
         <button className="icon-btn !w-9 !h-9" title="Reply" onClick={() => { setReplyMsg(m); setEditMsg(null); composerRef.current?.focus(); }}><FiCornerUpLeft size={15} /></button>
         <button className="icon-btn !w-9 !h-9" title="Forward" onClick={() => { setForwardSrc({ conv, id: m.id }); setModal("forward"); }}><FiShare2 size={15} /></button>
         <button className="icon-btn !w-9 !h-9" title="Copy" onClick={() => { void copyText(m.body, "Copied"); }}><FiCopy size={15} /></button>
-        {own && !m.file && <button className="icon-btn !w-9 !h-9" title="Edit" onClick={() => { setEditMsg(m); setReplyMsg(null); setComposer(m.body); }}><FiEdit2 size={15} /></button>}
-        {own && <button className="icon-btn !w-9 !h-9 hover:!text-red-300" title="Delete" onClick={() => void act(async () => { await call("send_delete_msg", { conv, targetId: m.id }); }, "Message deleted")}><FiTrash2 size={15} /></button>}
+        <button className="icon-btn !w-9 !h-9" title={m.starred ? "Unstar message" : "Star message"} aria-label={m.starred ? "Unstar message" : "Star message"} style={m.starred ? { color: "var(--accent)" } : undefined} onClick={() => void act(async () => { await call("set_starred", { conv, msgId: m.id, starred: !m.starred }); })}>★</button>
+        {own && <button className="icon-btn !w-9 !h-9" title="Edit" onClick={() => { setEditMsg(m); setReplyMsg(null); setComposer(m.body); }}><FiEdit2 size={15} /></button>}
+        {own && (deleteArmId === m.id ? (
+          <button className="btn !py-1 !px-2 !text-xs !bg-[#5c2323] !text-[#ffb4a8] h-9" title="Tap again to delete for everyone" onClick={() => { setDeleteArmId(null); void act(async () => { await call("send_delete_msg", { conv, targetId: m.id }); }, "Message deleted"); }}>Delete?</button>
+        ) : (
+          <button className="icon-btn !w-9 !h-9 hover:!text-red-300" title="Delete" onClick={() => { setDeleteArmId(m.id); showToast("Tap Delete again to delete for everyone"); }}>{/* delete icon via trash */}<FiTrash2 size={15} /></button>
+        ))}
       </div>
     );
     const reactPop = (side: string) => (reactFor === m.id ? (
@@ -2427,10 +2578,10 @@ export default function App() {
     ) : null);
     const fwdLabel = m.forward_from ? <span className="block text-xs font-semibold text-[#d4d4d4] mb-0.5">Forwarded from {nameOf(m.forward_from)}</span> : null;
     const replyQuote = m.reply_body ? (
-      <div className="border-l-2 border-[#d4d4d4] pl-2 mb-1.5 opacity-90">
+      <button type="button" className="block w-full text-left border-l-2 border-[#d4d4d4] pl-2 mb-1.5 opacity-90 hover:opacity-100 cursor-pointer" title="Jump to original message" onClick={(e) => { e.stopPropagation(); if (m.reply_to) flashToMessage(conv, m.reply_to); }}>
         <span className="block text-xs font-bold text-[#d4d4d4]">{nameOf(m.reply_from)}</span>
         <span className="block text-[13px] text-[#a3a3a3] truncate">{m.reply_body}</span>
-      </div>
+      </button>
     ) : null;
     const fileBlock = m.file ? (
       <div className="mb-1.5">
@@ -2479,6 +2630,7 @@ export default function App() {
               <span className="flex items-baseline flex-wrap gap-x-2">
                 <strong className="text-[15px] font-semibold">{own ? (snap?.display_name || "You") : nameOf(m.from_userid)}</strong>
                 <span className="text-[11px] text-[#8a8a8a]" title={new Date(m.ts).toLocaleString()}>{fmtTime(m.ts)}</span>
+                {m.starred && <span className="text-[11px]" style={{ color: "var(--accent)" }} title="Starred">★</span>}
                 {m.edited && <span className="text-[11px] text-[#8a8a8a]">edited</span>}
               </span>
             )}
@@ -2496,13 +2648,14 @@ export default function App() {
     }
     return (
       <div className={`group/msg ${fresh ? "msg-in " : ""}relative max-w-[68%] ${own ? "self-end" : "self-start"}`} onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, kind: "msg", conv, msg: m }); }}>
-        <div className={`px-3.5 py-2 bubble-pad shadow-sm ${own ? "own-bubble rounded-md rounded-br-md" : "bg-[#262626] rounded-md rounded-bl-md"}${m.pending ? " opacity-60" : ""}`} onDoubleClick={(e) => { e.preventDefault(); void toggleReaction(conv, m, "❤️"); }}>
+        <div className={`px-3.5 py-2 bubble-pad shadow-sm ${own ? "own-bubble " + shapeCls + cornerCls : "bg-[#262626] " + shapeCls + (bubbleShape === "rounded" ? " rounded-bl-md" : "")}${m.pending ? " opacity-60" : ""}`} onDoubleClick={(e) => { e.preventDefault(); void toggleReaction(conv, m, "❤️"); }}>
           {fwdLabel}
           {replyQuote}
           {selGroup && !own && <span className="block text-xs font-bold text-[#d4d4d4] mb-0.5">{nameOf(m.from_userid)}</span>}
           {fileBlock}
           {bodyP}
           <span className={`flex items-center justify-end gap-1 text-[11px] mt-1 ${own ? "text-white/60" : "text-[#8a8a8a]"}`}>
+            {m.starred && <span title="Starred" style={{ color: "var(--accent)" }}>★</span>}
             {m.edited && <span>edited</span>}
             <span title={new Date(m.ts).toLocaleString()}>{fmtTime(m.ts)}</span>
             {ticks}
@@ -2529,12 +2682,12 @@ export default function App() {
   const profileSenderKey = profileContact?.sender_key_id ?? profileReq?.sender_key_id ?? profileDetail?.sender_key_id;
 
   return (
-    <div className={`h-screen w-screen bg-[#1a1a1a] flex flex-col overflow-hidden ${densityCompact ? "compact-ui" : ""} ${theme === "light" ? "theme-light" : ""} theme-trans ${lowEnd ? "low-end" : ""}`}
+    <div className={`h-screen w-screen bg-[#1a1a1a] flex flex-col overflow-hidden ${densityCompact ? "compact-ui" : ""} ${resolvedTheme === "light" ? "theme-light" : resolvedTheme === "amoled" ? "theme-amoled" : ""} theme-trans ${lowEnd ? "low-end" : ""}`}
       style={{ backgroundImage: bgImage ? `linear-gradient(rgba(0,0,0,0.45), rgba(0,0,0,0.45)), url(${bgImage})` : undefined, backgroundSize: "cover", backgroundPosition: "center" }}
-      onDragEnter={(e) => { e.preventDefault(); dragCounter.current++; setDragOver(true); }}
+      onDragEnter={(e) => { e.preventDefault(); dragCounter.current++; if (selectedRef.current) setDragOver(true); }}
       onDragLeave={() => { dragCounter.current = Math.max(0, dragCounter.current - 1); if (dragCounter.current === 0) setDragOver(false); }}
       onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => { e.preventDefault(); dragCounter.current = 0; setDragOver(false); void addFiles(e.dataTransfer.files); }}
+      onDrop={(e) => { e.preventDefault(); dragCounter.current = 0; setDragOver(false); if (!selectedRef.current) { showToast("Open a chat first to attach files"); return; } void addFiles(e.dataTransfer.files); }}
     >
       <WindowChrome />
       <div className="flex flex-1 min-h-0">
@@ -2547,6 +2700,17 @@ export default function App() {
             <button className="icon-btn" title="Create group" onClick={() => setModal("group")}><FiUsers size={17} /></button>
             <button className="icon-btn" title="Refresh mailbox" onClick={() => void act(async () => { await call("poll_now"); }, "Mailbox checked")}><FiRefreshCw size={16} /></button>
             <button className="icon-btn" title="Settings" onClick={() => setModal("settings")}><FiSettings size={19} /></button>
+            {mainEntries.slice(0, 14).map((e) => (
+              <button key={e.conv} title={e.title} aria-label={e.title} className="relative rounded-md hover:opacity-80 transition-opacity" onClick={() => void openConv(e.conv)}>
+                <Avatar userid={e.avatarId} size={40} picB64={picFor(e.avatarId)} />
+                {e.unread > 0 && <span className="badge-accent absolute -bottom-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center">{e.unread > 99 ? "99+" : e.unread}</span>}
+              </button>
+            ))}
+            {racksSorted.slice(0, 8).map((rack) => (
+              <button key={rack.rack_id} title={rack.name} aria-label={rack.name} className="relative rounded-md hover:opacity-80 transition-opacity" onClick={() => openRackInfo(rack.rack_id)}>
+                <Avatar userid={rack.rack_id} size={40} picB64={rack.pic_b64} />
+              </button>
+            ))}
           </div>
         ) : (
           <div className="flex items-center gap-1.5 px-3.5 pt-3">
@@ -2599,8 +2763,8 @@ export default function App() {
           {!sidebarCollapsed && racks.length > 0 && (
             <>
               <div className="flex items-center gap-2 px-3 pt-2 pb-1">
-                <span className="text-[11px] font-bold tracking-wider text-[#a3a3a3] uppercase flex-1">Racks</span>
-                <button className="icon-btn !w-7 !h-7" title="New rack" onClick={() => { setRackName(""); setRackMembers([]); setRackGroupsSel([]); setModal("rack"); }}><FiPlus size={15} /></button>
+                <span className="text-[11px] font-bold tracking-wider text-[#a3a3a3] uppercase flex-1">Servers</span>
+                <button className="icon-btn !w-7 !h-7" title="New server" onClick={() => { setRackName(""); setRackMembers([]); setRackGroupsSel([]); setModal("rack"); }}><FiPlus size={15} /></button>
               </div>
               {racksSorted.map((rack) => {
                 const expanded = expandedRacks[rack.rack_id] !== false;
@@ -2608,28 +2772,32 @@ export default function App() {
                 return (
                   <div key={rack.rack_id} className="flex flex-col">
                     <div className="flex items-center gap-1 px-3 py-1.5 rounded-md hover:bg-white/[0.04]">
-                      <button className="flex items-center gap-2.5 flex-1 min-w-0 text-left" onClick={() => setExpandedRacks((p) => ({ ...p, [rack.rack_id]: !(p[rack.rack_id] !== false) }))}>
-                        <Avatar userid={rack.rack_id} size={32} />
+                      <button className="flex items-center gap-2.5 flex-1 min-w-0 text-left" onClick={() => { const dg = rack.groups.find((g) => g.group_id === rack.default_group_id); const knownD = dg ? groups.find((g) => g.group_id === dg.group_id) : undefined; if (rack.accepted && dg && knownD?.members.includes(snap.userid ?? "")) void openConv(`group:${dg.group_id}`); else setExpandedRacks((p) => ({ ...p, [rack.rack_id]: !(p[rack.rack_id] !== false) })); }}>
+                        <Avatar userid={rack.rack_id} size={32} picB64={rack.pic_b64} />
                         <span className="text-sm font-semibold truncate flex-1">{rack.name}{!rack.accepted ? <span className="text-[11px] text-[#8a8a8a] font-medium"> · invite</span> : ""}</span>
                         {rUnread > 0 && <span className="badge-pop badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-bold flex items-center justify-center shrink-0">{rUnread}</span>}
                         <span className="text-[#a3a3a3] text-xs shrink-0">{expanded ? "▾" : "▸"}</span>
                       </button>
                       {!rack.accepted && rack.members.includes(snap.userid ?? "") && (
-                        <button className="btn-primary !py-0.5 !px-2.5 !text-[11px] shrink-0" disabled={busy} onClick={() => void act(async () => { await call("accept_rack", { rackId: rack.rack_id }); }, "Joined rack")}>Join</button>
+                        <button className="btn-primary !py-0.5 !px-2.5 !text-[11px] shrink-0" disabled={busy} onClick={() => void act(async () => { await call("accept_rack", { rackId: rack.rack_id }); }, "Joined server")}>Join</button>
                       )}
-                      <button className="icon-btn !w-7 !h-7 shrink-0" title="Rack info" onClick={() => openRackInfo(rack.rack_id)}><FiInfo size={15} /></button>
+                      <button className="icon-btn !w-7 !h-7 shrink-0" title="Server info" onClick={() => openRackInfo(rack.rack_id)}><FiInfo size={15} /></button>
                     </div>
-                    {expanded && rack.groups.map((rg) => {
+                    {expanded && rack.groups.map((rg, gi) => {
                       const known = groups.find((g) => g.group_id === rg.group_id);
                       const isMember = !!known && known.members.includes(snap.userid ?? "");
                       const gu = unreadOf(`group:${rg.group_id}`);
+                      const prevCat = gi > 0 ? rack.groups[gi - 1].category : undefined;
                       return (
-                        <button key={rg.group_id} onClick={() => { if (isMember) void openConv(`group:${rg.group_id}`); else showToast("You're not a member of this group"); }} className={`flex items-center gap-2.5 pl-[52px] pr-3 py-1.5 rounded-md text-left w-full transition-colors ${selected === `group:${rg.group_id}` ? "bg-[#3d3d3d]" : "hover:bg-white/[0.04]"} ${isMember ? "" : "opacity-50"}`}>
-                          <Avatar userid={rg.group_id} size={28} />
-                          <span className="text-sm font-medium truncate flex-1">{known?.name ?? rg.name}</span>
-                          {!isMember && <FiLock size={13} className="text-[#a3a3a3] shrink-0" />}
-                          {gu > 0 && <span className="badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-bold flex items-center justify-center shrink-0">{gu}</span>}
-                        </button>
+                        <div key={rg.group_id}>
+                          {rg.category && rg.category !== prevCat && <div className="pl-[52px] pr-3 pt-2 pb-0.5 text-[10px] font-bold tracking-wider uppercase text-[#8a8a8a]">{rg.category}</div>}
+                          <button onClick={() => { if (isMember) void openConv(`group:${rg.group_id}`); else showToast("You're not a member of this channel"); }} className={`flex items-center gap-2.5 pl-[52px] pr-3 py-1.5 rounded-md text-left w-full transition-colors ${selected === `group:${rg.group_id}` ? "bg-[#3d3d3d]" : "hover:bg-white/[0.04]"} ${isMember ? "" : "opacity-50"}`}>
+                            <Avatar userid={rg.group_id} size={28} />
+                            <span className="text-sm font-medium truncate flex-1">{known?.name ?? rg.name}</span>
+                            {!isMember && <FiLock size={13} className="text-[#a3a3a3] shrink-0" />}
+                            {gu > 0 && <span className="badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-bold flex items-center justify-center shrink-0">{gu}</span>}
+                          </button>
+                        </div>
                       );
                     })}
                   </div>
@@ -2675,6 +2843,27 @@ export default function App() {
               {showArchived && archivedEntries.map(renderEntry)}
             </>
           )}
+          {starredMsgs.length > 0 && (
+            <>
+              <button className={`flex items-center gap-3 px-3 py-2.5 rounded-md hover:bg-[#222222] text-left w-full ${sidebarCollapsed ? "justify-center px-2" : ""}`} onClick={() => setShowStarred((v) => !v)}>
+                <span className="w-[46px] h-[46px] rounded-md bg-[#262626] flex items-center justify-center shrink-0" style={{ color: "var(--accent)" }}>★</span>
+                {!sidebarCollapsed && (<>
+                <span className="flex-1 text-[15px] font-medium">Starred messages</span>
+                <span className="min-w-5 h-5 px-1.5 rounded bg-[#262626] text-[#a3a3a3] text-[11px] font-bold flex items-center justify-center">{starredMsgs.length}</span>
+                </>)}
+              </button>
+              {showStarred && starredMsgs.map(({ conv, m }) => (
+                <button key={`${conv}:${m.id}`} className="flex items-center gap-3 px-3 py-2 rounded-md hover:bg-white/[0.04] text-left w-full" onClick={() => flashToMessage(conv, m.id)}>
+                  <span className="w-[46px] shrink-0 text-center" style={{ color: "var(--accent)" }}>★</span>
+                  <span className="flex flex-col min-w-0 flex-1">
+                    <span className="text-sm font-semibold truncate">{conv.startsWith("group:") ? (groups.find((g) => `group:${g.group_id}` === conv)?.name ?? "Channel") : nameOf(conv)}</span>
+                    <span className="text-[13px] text-[#8a8a8a] truncate">{m.deleted ? "Deleted message" : m.body || m.file?.name || "Attachment"}</span>
+                  </span>
+                  <span className="text-[11px] text-[#8a8a8a] shrink-0">{fmtListTime(m.ts)}</span>
+                </button>
+              ))}
+            </>
+          )}
           {mainEntries.map(renderEntry)}
           {mainEntries.length === 0 && archivedEntries.length === 0 && (
             <div className="flex flex-col items-center gap-3 py-10 px-6 text-center">
@@ -2693,7 +2882,7 @@ export default function App() {
             <Avatar name={snap.display_name || "You"} userid={snap.userid ?? "you"} size={32} picB64={snap.profile_pic_b64} />
             <div className="flex flex-col min-w-0 flex-1">
               <span className="text-[13px] font-semibold leading-tight truncate">{snap.display_name || "You"}</span>
-              <span className="text-[11px] text-[#a3a3a3] truncate">{nodeCount > 0 ? `${nodeCount} relay${nodeCount > 1 ? "s" : ""} configured` : "No relay configured"}{snap.outbox_len ? ` - ${snap.outbox_len} queued` : ""}</span>
+              <button type="button" className="text-left text-[11px] text-[#a3a3a3] truncate hover:text-white transition-colors" title={nodeCount === 0 ? "Open Settings > Network to add a relay" : "Network settings"} onClick={() => openSettings("network")}>{nodeCount > 0 ? `${nodeCount} relay${nodeCount > 1 ? "s" : ""} configured` : "No relay configured — tap to add one"}{snap.outbox_len ? ` - ${snap.outbox_len} queued` : ""}</button>
             </div>
             <button className="icon-btn" title="Share my card" onClick={() => void act(async () => { setCardText(await call<string>("export_card")); setModal("card"); })}><FiCopy size={16} /></button>
           </div>
@@ -2752,9 +2941,9 @@ export default function App() {
               <div className="flex items-center gap-2 px-4 py-2 bg-[#1a1a1a] fade-up">
                 <div className="relative flex-1">
                   <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#a3a3a3] pointer-events-none"><FiSearch size={15} /></span>
-                  <input aria-label="Search messages" className="field !bg-[#262626]" style={{ paddingLeft: 38 }} placeholder="Search messages" value={chatQuery} onChange={(e) => { setChatQuery(e.target.value); setChatSearchIdx(0); }} autoFocus />
+                  <input aria-label="Search messages" className="field !bg-[#262626]" style={{ paddingLeft: 38 }} placeholder="Search messages" value={chatQuery} onChange={(e) => { setChatQuery(e.target.value); setChatSearchIdx(0); }} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); jumpToMatch(e.shiftKey ? -1 : 1); } else if (e.key === "Escape") { setShowChatSearch(false); setChatQuery(""); } }} autoFocus />
                 </div>
-                <span className="text-xs text-[#8a8a8a]">{chatQ ? history.length : ""}</span>
+                <span className="text-xs text-[#8a8a8a]">{chatQ ? (history.length ? `${chatSearchIdx + 1}/${history.length}` : "0/0") : ""}</span>
                 <button className="icon-btn !w-8 !h-8 text-sm" title="Previous match" disabled={!chatQ || history.length === 0} onClick={() => jumpToMatch(-1)}>↑</button>
                 <button className="icon-btn !w-8 !h-8 text-sm" title="Next match" disabled={!chatQ || history.length === 0} onClick={() => jumpToMatch(1)}>↓</button>
                 <button type="button" aria-label="Close search" title="Close search" className="icon-btn" onClick={() => { setShowChatSearch(false); setChatQuery(""); }}><FiX size={17} /></button>
@@ -2770,12 +2959,12 @@ export default function App() {
               className="flex-1 overflow-y-auto px-5 py-4 flex flex-col gap-1.5 min-h-0 relative"
               style={{
                 backgroundColor: chatBg || undefined,
-                backgroundImage: wallpaperPattern === "dots" ? "radial-gradient(rgba(255,255,255,0.035) 1px, transparent 1px)" : wallpaperPattern === "grid" ? "linear-gradient(rgba(255,255,255,0.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.035) 1px, transparent 1px)" : wallpaperPattern === "gradient" ? "radial-gradient(1000px 520px at 85% -10%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 60%), radial-gradient(800px 520px at -10% 110%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 55%)" : undefined,
+                backgroundImage: wallpaperPattern === "dots" ? `radial-gradient(${resolvedTheme === "light" ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.035)"} 1px, transparent 1px)` : wallpaperPattern === "grid" ? `linear-gradient(${resolvedTheme === "light" ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.035)"} 1px, transparent 1px), linear-gradient(90deg, ${resolvedTheme === "light" ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.035)"} 1px, transparent 1px)` : wallpaperPattern === "gradient" ? "radial-gradient(1000px 520px at 85% -10%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 60%), radial-gradient(800px 520px at -10% 110%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 55%)" : undefined,
                 backgroundSize: wallpaperPattern === "grid" ? "26px 26px" : wallpaperPattern === "dots" ? "22px 22px" : undefined,
               }}
             >
               {wallpaperPattern === "matrix" && <MatrixRain className="absolute inset-0 w-full h-full opacity-45 pointer-events-none" interval={90} />}
-              <div className="relative flex flex-col gap-1.5 mt-auto">
+              <div className="relative flex flex-col gap-1.5 mt-auto w-full mx-auto" style={{ maxWidth: chatWidth === "narrow" ? 680 : chatWidth === "wide" ? 1040 : 840 }}>
               {history.map((m, i) => {
                 const prev = history[i - 1];
                 const showDay = !prev || dayLabel(prev.ts) !== dayLabel(m.ts);
@@ -2808,7 +2997,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="px-4 pb-3.5 pt-1.5 relative">
+            <div className="px-4 pb-3.5 pt-1.5 relative w-full" style={{ maxWidth: chatWidth === "narrow" ? 712 : chatWidth === "wide" ? 1072 : 872, marginInline: "auto" }}>
               {!stickBottom && (
                 <button className="absolute -top-12 right-5 z-20 w-9 h-9 rounded-full bg-[#262626] shadow-xl flex items-center justify-center hover:bg-[#333333] fade-in text-lg leading-none" title="Jump to latest" aria-label="Jump to latest" onClick={() => { const el = msgScrollRef.current; if (el) { el.scrollTop = el.scrollHeight; stickRef.current = true; setStickBottom(true); } }}>↓</button>
               )}
@@ -3001,6 +3190,14 @@ export default function App() {
                       if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); acceptMention(mentionFiltered[Math.min(mentionIdx, mentionFiltered.length - 1)]); return; }
                       if (e.key === "Escape") { setMentionToken(null); return; }
                     }
+                    if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+                      if (editMsg) { setEditMsg(null); setComposer(""); e.preventDefault(); return; }
+                      if (replyMsg) { setReplyMsg(null); e.preventDefault(); return; }
+                    }
+                    if (e.key === "ArrowUp" && !e.nativeEvent.isComposing && composer === "" && !editMsg && !replyMsg) {
+                      const lastOwn = [...(snap?.history?.[selected] ?? [])].reverse().find((x) => x.dir === "out" && !x.deleted);
+                      if (lastOwn) { e.preventDefault(); setEditMsg(lastOwn); setComposer(lastOwn.body); return; }
+                    }
                     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
                   }}
                 />
@@ -3032,7 +3229,8 @@ export default function App() {
         )}
       </main>
       {showInfoPane && (infoGroup || infoContact) && (
-        <aside className="roat-info pane-in w-[320px] shrink-0 bg-[#1a1a1a] border-l border-white/[0.06] flex flex-col min-h-0">
+        <div className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => setShowInfoPane(false)}>
+        <aside role="dialog" aria-modal="true" aria-label="Chat info" className="w-[520px] max-w-[96vw] max-h-[88vh] rounded-xl bg-[#1a1a1a] panel-grad shadow-2xl ring-1 ring-white/[0.06] flex flex-col min-h-0 fade-in" onClick={(e) => e.stopPropagation()}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06] shrink-0">
             <span className="font-semibold text-sm">{infoGroup ? "Group info" : "User info"}</span>
             <button className="icon-btn !w-8 !h-8" onClick={() => setShowInfoPane(false)} aria-label="Close info pane"><FiX size={16} /></button>
@@ -3068,7 +3266,7 @@ export default function App() {
                       </>
                     )}
                     <label className="text-[13px] font-bold text-[#d4d4d4]">Add by contact card</label>
-                    <textarea className="field font-mono !text-xs" rows={3} placeholder="Paste a contact card to add someone new" value={groupCardText} onChange={(e) => setGroupCardText(e.target.value)} />
+                    <textarea className="field font-mono !text-xs" rows={3} placeholder="Paste a contact card to add someone new" value={groupCardText} onChange={(e) => setGroupCardText(e.target.value)} onPaste={pasteCardHandler(setGroupCardText)} />
                     <button className="btn self-start" disabled={!groupCardText.trim() || busy} onClick={() => void (async () => { try { setBusy(true); const r = await call<{ userid: string }>("add_contact", { card: groupCardText, name: "" }); await call("add_group_member", { groupId: infoGroup.group_id, userid: r.userid }); setGroupCardText(""); await refresh(); showToast("Member added"); } catch (e) { setError(String(e)); } finally { setBusy(false); } })()}>Add from card</button>
                   </>
                 )}
@@ -3103,11 +3301,11 @@ export default function App() {
                     className={`btn justify-center ${convertArmed ? "!bg-[#5c2323] !text-[#ffb4a8]" : ""}`}
                     disabled={busy}
                     onClick={() => {
-                      if (!convertArmed) { setConvertArmed(true); showToast("Tap again to create a rack from this group"); return; }
-                      void act(async () => { await call("convert_group_to_rack", { groupId: infoGroup.group_id }); setConvertArmed(false); }, "Rack created — find it in the Racks section");
+                      if (!convertArmed) { setConvertArmed(true); showToast("Tap again to create a server from this group"); return; }
+                      void act(async () => { await call("convert_group_to_rack", { groupId: infoGroup.group_id }); setConvertArmed(false); }, "Server created — find it in the Servers section");
                     }}
                   >
-                    {convertArmed ? "Tap again to convert to rack" : "Convert to rack"}
+                    {convertArmed ? "Tap again to convert to server" : "Convert to server"}
                   </button>
                 )}
                 <button
@@ -3155,6 +3353,7 @@ export default function App() {
             )}
           </div>
         </aside>
+        </div>
       )}
 
 
@@ -3191,7 +3390,7 @@ export default function App() {
                 const i = switcherChats.length + ri;
                 const isGroup = r.conv.startsWith("group:");
                 const title = isGroup ? (groups.find((g) => `group:${g.group_id}` === r.conv)?.name ?? "Group") : nameOf(r.conv);
-                const body = r.m.body;
+                const body = r.m.body || r.m.file?.name || "";
                 const at = body.toLowerCase().indexOf(switcherQ);
                 const snippet = at > 0 ? `…${body.slice(Math.max(0, at - 24), at + 48)}` : body.slice(0, 72);
                 return (
@@ -3213,7 +3412,7 @@ export default function App() {
       )}
 
       {showSetupReplay && (
-        <div className={`fixed inset-0 z-[70] bg-[#111111] flex items-center justify-center overflow-hidden p-4 ${theme === "light" ? "theme-light" : ""}`}>
+        <div className={`fixed inset-0 z-[70] bg-[#111111] flex items-center justify-center overflow-hidden p-4 ${resolvedTheme === "light" ? "theme-light" : resolvedTheme === "amoled" ? "theme-amoled" : ""}`}>
           <div className="absolute inset-0 flex items-center justify-center opacity-70 pointer-events-none"><Rings /></div>
           <div className="relative w-[480px] max-w-[94vw] rounded-md bg-[#1a1a1a] p-8 shadow-[0_24px_70px_rgba(0,0,0,0.55)] ring-1 ring-white/[0.06] flex flex-col gap-4 fade-up max-h-[92vh] overflow-y-auto">
             <div className="flex items-center gap-4">
@@ -3232,7 +3431,7 @@ export default function App() {
                 <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Theme, accent, wallpaper and font — same choices as the welcome flow, applied instantly.</p>
                 <label className="text-[13px] font-bold text-[#d4d4d4]">Theme</label>
                 <div className="flex bg-[#111111] rounded-md p-0.5 self-start">
-                  {([["dark", "Dark"], ["light", "Light"]] as const).map(([v, l]) => (
+                  {([["dark", "Dark"], ["light", "Light"], ["amoled", "AMOLED"], ["system", "System"]] as const).map(([v, l]) => (
                     <button key={v} onClick={() => setTheme(v)} className={`px-4 py-1.5 rounded text-sm font-semibold transition-colors ${theme === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
                   ))}
                 </div>
@@ -3298,28 +3497,41 @@ export default function App() {
       )}
 
       {showRackInfo && infoRackState && (
-        <aside className="roat-info pane-in w-[320px] shrink-0 bg-[#1a1a1a] border-l border-white/[0.06] flex flex-col min-h-0">
+        <div className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => setShowRackInfo(false)}>
+        <aside role="dialog" aria-modal="true" aria-label="Server info" className="w-[560px] max-w-[96vw] max-h-[88vh] rounded-xl bg-[#1a1a1a] panel-grad shadow-2xl ring-1 ring-white/[0.06] flex flex-col min-h-0 fade-in" onClick={(e) => e.stopPropagation()}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06] shrink-0">
-            <span className="font-semibold text-sm">Rack info</span>
+            <span className="font-semibold text-sm">Server info</span>
             <button className="icon-btn !w-8 !h-8" onClick={() => setShowRackInfo(false)} aria-label="Close rack info"><FiX size={16} /></button>
           </div>
           <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3 min-h-0">
             <div className="flex flex-col items-center gap-2 py-2">
-              <Avatar userid={infoRackState.rack_id} size={84} />
+              <Avatar userid={infoRackState.rack_id} size={84} picB64={rackPicDraft || infoRackState.pic_b64} />
               <h4 className="font-display font-bold text-[20px] m-0 text-center">{infoRackState.name}</h4>
-              <span className="text-[#8a8a8a] text-[13px] text-center">owner {nameOf(infoRackState.owner_userid)}{infoRackState.owner_userid === snap.userid ? " (you)" : ""} · {infoRackState.groups.length} groups · {infoRackState.members.length} members</span>
+              <span className="text-[#8a8a8a] text-[13px] text-center">owner {nameOf(infoRackState.owner_userid)}{infoRackState.owner_userid === snap.userid ? " (you)" : ""} · {infoRackState.groups.length} channels · {infoRackState.members.length} members{infoRackState.created_ms ? ` · created ${new Date(infoRackState.created_ms).toLocaleDateString()}` : ""} · revision {infoRackState.revision}</span>
+              {infoRackState.description && <p className="text-[#d4d4d4] text-sm m-0 text-center leading-relaxed px-2">{infoRackState.description}</p>}
             </div>
             {!infoRackState.accepted && infoRackState.members.includes(snap.userid ?? "") && (
-              <button className="btn-primary justify-center" disabled={busy} onClick={() => void act(async () => { await call("accept_rack", { rackId: infoRackState.rack_id }); }, "Joined rack")}>Join rack</button>
+              <div className="flex gap-2">
+                <button className="btn-primary flex-1 justify-center" disabled={busy} onClick={() => void act(async () => { await call("accept_rack", { rackId: infoRackState.rack_id }); }, "Joined server")}>Join server</button>
+                <button className="btn flex-1 justify-center" disabled={busy} onClick={() => void act(async () => { await call("leave_rack", { rackId: infoRackState.rack_id }); setShowRackInfo(false); }, "Invite declined")}>Decline</button>
+              </div>
             )}
             {infoRackState.owner_userid === snap.userid && (
               <>
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Rack name</label>
+                <label className="text-[13px] font-bold text-[#d4d4d4]">Server name</label>
                 <div className="flex gap-2">
                   <input className="field flex-1" value={rackNameDraft} onChange={(e) => setRackNameDraft(e.target.value)} />
-                  <button className="btn" disabled={!rackNameDraft.trim() || rackNameDraft === infoRackState.name || busy} onClick={() => void act(async () => { await call("rename_rack", { rackId: infoRackState.rack_id, name: rackNameDraft }); }, "Rack renamed")}>Save</button>
+                  <button className="btn" disabled={!rackNameDraft.trim() || rackNameDraft === infoRackState.name || busy} onClick={() => void act(async () => { await call("rename_rack", { rackId: infoRackState.rack_id, name: rackNameDraft }); }, "Server renamed")}>Save</button>
                 </div>
-                <button className="btn self-start" disabled={busy} onClick={() => openGroupModalForRack(infoRackState.rack_id)}><FiPlus size={15} /> New group in rack</button>
+                <label className="text-[13px] font-bold text-[#d4d4d4]">Description</label>
+                <textarea className="field" rows={2} placeholder="What is this server about?" value={rackDescDraft} onChange={(e) => setRackDescDraft(e.target.value)} />
+                <div className="flex items-center gap-2">
+                  <button className="btn !py-1.5 !text-sm" disabled={busy} onClick={() => rackPicInputRef.current?.click()}>Upload picture</button>
+                  {rackPicDraft && <span className="text-xs text-[#a3a3a3]">New picture selected</span>}
+                  <button className="btn !py-1.5 !text-sm" disabled={busy} onClick={() => void act(async () => { await call("set_rack_profile", { rackId: infoRackState.rack_id, description: rackDescDraft, picB64: rackPicDraft || infoRackState.pic_b64 || "" }); setRackPicDraft(""); }, "Server profile saved")}>Save profile</button>
+                </div>
+                <input ref={rackPicInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void pickRackPic(f); e.target.value = ""; }} />
+                <button className="btn self-start" disabled={busy} onClick={() => openGroupModalForRack(infoRackState.rack_id)}><FiPlus size={15} /> New channel in server</button>
               </>
             )}
             <label className="text-[13px] font-bold text-[#d4d4d4] mt-1">Groups</label>
@@ -3333,16 +3545,18 @@ export default function App() {
                     <button className="flex items-center gap-2.5 flex-1 min-w-0 text-left" onClick={() => { if (isMember) void openConv(`group:${rg.group_id}`); else showToast("You're not a member of this group"); }}>
                       <Avatar userid={rg.group_id} size={34} />
                       <span className="flex flex-col min-w-0 flex-1">
-                        <span className="text-sm font-semibold truncate">{known?.name ?? rg.name}</span>
-                        <span className="text-[11px] text-[#a3a3a3]">{known ? `${known.members.length} members` : "Not a member"}</span>
+                        <span className="text-sm font-semibold truncate">{known?.name ?? rg.name}{infoRackState.default_group_id === rg.group_id && <span className="text-[10px] font-bold" style={{ color: "var(--accent)" }}> · default</span>}</span>
+                        <span className="text-[11px] text-[#a3a3a3]">{known ? `${known.members.length} members` : "Not a member"}{rg.category ? ` · ${rg.category}` : ""}</span>
                       </span>
                       {gu > 0 && <span className="badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-bold flex items-center justify-center shrink-0">{gu}</span>}
                     </button>
                     {infoRackState.owner_userid === snap.userid && (<>
                       <button className="icon-btn !w-7 !h-7 shrink-0" title="Move up" disabled={gi === 0 || busy} onClick={() => void act(async () => { await call("move_group_in_rack", { rackId: infoRackState.rack_id, groupId: rg.group_id, up: true }); })}>↑</button>
                       <button className="icon-btn !w-7 !h-7 shrink-0" title="Move down" disabled={gi === infoRackState.groups.length - 1 || busy} onClick={() => void act(async () => { await call("move_group_in_rack", { rackId: infoRackState.rack_id, groupId: rg.group_id, up: false }); })}>↓</button>
+                      <input key={rg.category ?? ""} defaultValue={rg.category ?? ""} placeholder="Category" aria-label="Channel category" className="field !w-24 !py-1 !text-xs shrink-0" onBlur={(e) => { const v = e.target.value.trim(); if (v !== (rg.category ?? "")) void act(async () => { await call("set_group_category", { rackId: infoRackState.rack_id, groupId: rg.group_id, category: v }); }, "Category saved"); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+                      <button className="icon-btn !w-7 !h-7 shrink-0" title={infoRackState.default_group_id === rg.group_id ? "Remove as default channel" : "Make default channel"} aria-label="Toggle default channel" style={infoRackState.default_group_id === rg.group_id ? { color: "var(--accent)" } : undefined} onClick={() => void act(async () => { await call("set_default_channel", { rackId: infoRackState.rack_id, groupId: infoRackState.default_group_id === rg.group_id ? "" : rg.group_id }); }, "Default channel updated")}>★</button>
                       {rackRemoveArm === rg.group_id ? (
-                        <button className="btn !py-1 !px-2.5 !text-xs !bg-[#5c2323] !text-[#ffb4a8] shrink-0" disabled={busy} onClick={() => void act(async () => { await call("remove_group_from_rack", { rackId: infoRackState.rack_id, groupId: rg.group_id }); setRackRemoveArm(null); }, "Group removed from rack")}>Remove?</button>
+                        <button className="btn !py-1 !px-2.5 !text-xs !bg-[#5c2323] !text-[#ffb4a8] shrink-0" disabled={busy} onClick={() => void act(async () => { await call("remove_group_from_rack", { rackId: infoRackState.rack_id, groupId: rg.group_id }); setRackRemoveArm(null); }, "Channel removed from server")}>Remove?</button>
                       ) : (
                         <button className="icon-btn !w-7 !h-7 shrink-0 hover:!text-red-300" title="Remove from rack" onClick={() => setRackRemoveArm(rg.group_id)}><FiX size={14} /></button>
                       )}
@@ -3398,6 +3612,9 @@ export default function App() {
                   ))}
                 </div>
                 <button className="btn self-start" disabled={!rackMemberSel.length || busy} onClick={() => void act(async () => { const ids = [...rackMemberSel]; for (const uid of ids) await call("add_rack_member", { rackId: infoRackState.rack_id, userid: uid }); setRackMemberSel([]); }, "Member(s) added")}>Add selected{rackMemberSel.length ? ` (${rackMemberSel.length})` : ""}</button>
+                <label className="text-[13px] font-bold text-[#d4d4d4]">Invite by contact card</label>
+                <textarea className="field font-mono !text-xs" rows={3} placeholder="Paste a contact card to invite someone new" value={rackCardText} onChange={(e) => setRackCardText(e.target.value)} onPaste={pasteCardHandler(setRackCardText)} />
+                <button className="btn self-start" disabled={!rackCardText.trim() || busy} onClick={() => void (async () => { try { setBusy(true); const r = await call<{ userid: string }>("add_contact", { card: rackCardText, name: "" }); await call("add_rack_member", { rackId: infoRackState.rack_id, userid: r.userid }); setRackCardText(""); await refresh(); showToast("Member invited"); } catch (e) { setError(String(e)); } finally { setBusy(false); } })()}>Invite from card</button>
               </>
             )}
             <button
@@ -3405,21 +3622,34 @@ export default function App() {
               disabled={busy}
               onClick={() => {
                 if (!rackLeaveArmed) { setRackLeaveArmed(true); return; }
-                void act(async () => { await call("leave_rack", { rackId: infoRackState.rack_id }); setShowRackInfo(false); }, "Left rack");
+                void act(async () => { await call("leave_rack", { rackId: infoRackState.rack_id }); setShowRackInfo(false); }, "Left server");
               }}
             >
-              {rackLeaveArmed ? "Tap again to confirm leave" : "Leave rack"}
+              {rackLeaveArmed ? "Tap again to confirm leave" : "Leave server"}
             </button>
+            {infoRackState.owner_userid === snap.userid && (
+              <button
+                className={`btn justify-center ${rackDeleteArmed ? "!bg-[#5c2323] !text-[#ffb4a8]" : "!text-[#ff8a7a]"}`}
+                disabled={busy}
+                onClick={() => {
+                  if (!rackDeleteArmed) { setRackDeleteArmed(true); return; }
+                  void act(async () => { await call("delete_rack", { rackId: infoRackState.rack_id }); setShowRackInfo(false); }, "Server deleted");
+                }}
+              >
+                {rackDeleteArmed ? "Tap again to delete server for everyone" : "Delete server"}
+              </button>
+            )}
           </div>
         </aside>
+        </div>
       )}
 
       {modal && (
         <div className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => { setModal(null); setGroupForRack(null); }}>
-          <div role="dialog" aria-modal="true" aria-label={modal === "settings" ? "Settings" : modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "group" ? "Create group" : modal === "forward" ? "Forward message" : modal === "profile" ? "Profile" : modal === "rack" ? "New rack" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : "Dialog"} className={`${modal === "settings" ? "w-[1080px] h-[760px] overflow-hidden roat-settings" : "w-[480px] overflow-y-auto"} max-w-[96vw] max-h-[94vh] rounded-xl bg-[#1a1a1a] panel-grad p-6 shadow-2xl ring-1 ring-white/[0.06] flex flex-col gap-3 fade-in`} onClick={(e) => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-label={modal === "settings" ? "Settings" : modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "group" ? "Create group" : modal === "forward" ? "Forward message" : modal === "profile" ? "Profile" : modal === "rack" ? "New server" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : "Dialog"} className={`${modal === "settings" ? "w-[1080px] h-[760px] overflow-hidden roat-settings" : "w-[480px] overflow-y-auto"} max-w-[96vw] max-h-[94vh] rounded-xl bg-[#1a1a1a] panel-grad p-6 shadow-2xl ring-1 ring-white/[0.06] flex flex-col gap-3 fade-in`} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-[19px] m-0">
-                {modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "forward" ? "Forward message" : modal === "info" ? "Info" : modal === "group" ? "Create group" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : modal === "profile" ? "Profile" : modal === "rack" ? "New rack" : "Settings"}
+                {modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "forward" ? "Forward message" : modal === "info" ? "Info" : modal === "group" ? "Create group" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : modal === "profile" ? "Profile" : modal === "rack" ? "New server" : "Settings"}
               </h3>
               <button className="icon-btn" onClick={() => { setModal(null); setGroupForRack(null); }} aria-label="Close"><FiX size={19} /></button>
             </div>
@@ -3431,7 +3661,7 @@ export default function App() {
                 </div>
                 <div className="flex items-center gap-4 justify-center">
                   <div className="bg-white rounded-lg p-2 shrink-0">
-                    {snap.userid && (<Suspense fallback={<div className="skeleton w-[96px] h-[96px] rounded-lg" />}><QRCodeLazy value={snap.userid} size={96} bgColor="#ffffff" fgColor="#111111" /></Suspense>)}
+                    {snap.userid && (<Suspense fallback={<div className="skeleton w-[176px] h-[176px] rounded-lg" />}><QRCodeLazy value={snap.userid} size={176} bgColor="#ffffff" fgColor="#111111" /></Suspense>)}
                   </div>
                   <p className="text-[#8a8a8a] text-xs m-0 leading-relaxed max-w-[240px]">Scan to compare user IDs out-of-band. The card text below carries your keys.</p>
                 </div>
@@ -3450,8 +3680,8 @@ export default function App() {
 
             {modal === "rack" && (
               <>
-                <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">A rack organizes your groups like channels. You're the rack owner: only you edit the rack and its groups list.</p>
-                <input className="field" placeholder="Rack name" value={rackName} onChange={(e) => setRackName(e.target.value)} autoFocus />
+                <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">A server organizes your groups like channels. You're the server owner: only you edit the server, its channels list and its members.</p>
+                <input className="field" placeholder="Server name" value={rackName} onChange={(e) => setRackName(e.target.value)} autoFocus />
                 <label className="text-[13px] font-bold text-[#d4d4d4]">Members (optional)</label>
                 <div className="flex flex-col gap-0.5 max-h-40 overflow-y-auto">
                   {contacts.map((c) => (
@@ -3475,7 +3705,7 @@ export default function App() {
                   ))}
                   {groups.length === 0 && <p className="text-[#a3a3a3] text-xs px-1 py-2">No groups yet — you can add some later from rack info.</p>}
                 </div>
-                <button className="btn-primary" disabled={!rackName.trim() || busy} onClick={() => void act(async () => { const r = await call<{ rack_id: string }>("create_rack", { name: rackName.trim(), memberUserids: rackMembers }); for (const gid of rackGroupsSel) { try { await call("add_group_to_rack", { rackId: r.rack_id, groupId: gid }); } catch { /* ignore */ } } setRackName(""); setRackMembers([]); setRackGroupsSel([]); setModal(null); }, "Rack created")}>Create rack</button>
+                <button className="btn-primary" disabled={!rackName.trim() || busy} onClick={() => void act(async () => { const r = await call<{ rack_id: string }>("create_rack", { name: rackName.trim(), memberUserids: rackMembers }); for (const gid of rackGroupsSel) { try { await call("add_group_to_rack", { rackId: r.rack_id, groupId: gid }); } catch { /* ignore */ } } setRackName(""); setRackMembers([]); setRackGroupsSel([]); setModal(null); }, "Server created")}>Create server</button>
               </>
             )}
 
@@ -3543,7 +3773,7 @@ export default function App() {
             {modal === "add" && (
               <>
                 <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Paste a contact card someone shared with you. Their signing key gets pinned, so only their keys can message you.</p>
-                <textarea aria-label="Contact card" className="field font-mono !text-xs" placeholder="Paste contact card" value={addCard} onChange={(e) => setAddCard(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && addCard.trim() && !busy) void act(async () => { await call("add_contact", { card: addCard, name: addName }); setAddCard(""); setAddName(""); setModal(null); }, "Person added"); }} rows={6} autoFocus />
+                <textarea aria-label="Contact card" className="field font-mono !text-xs" placeholder="Paste contact card" value={addCard} onChange={(e) => setAddCard(e.target.value)} onPaste={pasteCardHandler(setAddCard)} onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && addCard.trim() && !busy) void act(async () => { await call("add_contact", { card: addCard, name: addName }); setAddCard(""); setAddName(""); setModal(null); }, "Person added"); }} rows={6} autoFocus />
                 <input aria-label="Name for this contact (optional)" className="field" placeholder="Name for this contact (optional)" value={addName} onChange={(e) => setAddName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && addCard.trim() && !busy) void act(async () => { await call("add_contact", { card: addCard, name: addName }); setAddCard(""); setAddName(""); setModal(null); }, "Person added"); }} />
                 <button className="btn-primary" disabled={!addCard.trim() || busy} onClick={() => void act(async () => {
                   await call("add_contact", { card: addCard, name: addName });
@@ -3619,7 +3849,7 @@ export default function App() {
                   <input aria-label="Search settings" autoFocus className="field !bg-[#262626]" style={{ paddingLeft: 34 }} placeholder="Search settings..." value={settingsSearch} onChange={(e) => setSettingsSearch(e.target.value)} />
                 </div>
                 {SETTINGS_GROUPS.map((group) => {
-                  const items = group.items.filter((it) => !settingsSearch.trim() || it.label.toLowerCase().includes(settingsSearch.trim().toLowerCase()));
+                  const items = group.items.filter((it) => settingsMatches(it, settingsSearch));
                   if (!items.length) return null;
                   return (
                     <div key={group.label} className="flex flex-col gap-0.5 mb-3">
@@ -3630,6 +3860,9 @@ export default function App() {
                     </div>
                   );
                 })}
+                {settingsSearch.trim() && !SETTINGS_GROUPS.some((g) => g.items.some((it) => settingsMatches(it, settingsSearch))) && (
+                  <p className="text-[#a3a3a3] text-xs px-2.5 leading-relaxed">No settings match “{settingsSearch}”. Try “relay”, “backup” or “PIN”.</p>
+                )}
               </div>
               <div key={settingsTab} className="roat-settings-content flex-1 min-w-0 flex flex-col gap-3 overflow-y-auto min-h-0 pr-1 pb-1 fade-in">
                 <div className="shrink-0">
@@ -3673,9 +3906,15 @@ export default function App() {
                         <span className={`w-3 h-3 rounded-[4px] shrink-0 ${dotCls}`} title={dotTitle} aria-label={dotTitle} />
                         <span className="text-[10px] font-bold tracking-wide bg-white/10 rounded px-1.5 py-0.5">NODE</span>
                         <span className="flex-1" />
-                        <button className="icon-btn !w-6 !h-6" title="Remove node" onClick={() => void act(async () => { await call("set_relays", { addrsCsv: (snap.nodes ?? []).filter((a) => a !== addr).join(",") }); })}><FiX size={13} /></button>
+                        <button className="icon-btn !w-6 !h-6" title="Copy node address" onClick={() => void copyText(addr, "Node address copied")}><FiCopy size={12} /></button>
+                        {nodeRemoveArm === addr ? (
+                          <button className="btn !py-0.5 !px-2 !text-[11px] !bg-[#5c2323] !text-[#ffb4a8] shrink-0" onClick={() => { setNodeRemoveArm(null); void act(async () => { await call("set_relays", { addrsCsv: (snap.nodes ?? []).filter((a) => a !== addr).join(",") }); }); }}>Remove?</button>
+                        ) : (
+                          <button className="icon-btn !w-6 !h-6" title="Remove node" onClick={() => setNodeRemoveArm(addr)}><FiX size={13} /></button>
+                        )}
                       </div>
                       <span className="font-mono text-xs break-all">{addr}</span>
+                      <span className={`text-[11px] ${st?.state === "ok" ? "text-[#3dd68c]" : st?.state === "err" ? "text-[#ff8a7a]" : "text-[#8a8a8a]"}`}>{dotTitle}</span>
                     </div>
                     );
                   })}
@@ -3697,7 +3936,12 @@ export default function App() {
                         <div className="flex items-center gap-2">
                           <span className="text-[10px] font-bold tracking-wide bg-white/10 rounded px-1.5 py-0.5">HUB</span>
                           <span className="flex-1" />
-                          <button className="icon-btn !w-6 !h-6" title="Remove hub" onClick={() => void act(async () => { await call("set_hubs", { csv: (snap.hubs ?? []).filter((x) => x !== h).join(",") }); })}><FiX size={13} /></button>
+                          <button className="icon-btn !w-6 !h-6" title="Copy hub address + fingerprint" onClick={() => void copyText(h, "Hub copied")}><FiCopy size={12} /></button>
+                          {nodeRemoveArm === `hub:${h}` ? (
+                            <button className="btn !py-0.5 !px-2 !text-[11px] !bg-[#5c2323] !text-[#ffb4a8] shrink-0" onClick={() => { setNodeRemoveArm(null); void act(async () => { await call("set_hubs", { csv: (snap.hubs ?? []).filter((x) => x !== h).join(",") }); }); }}>Remove?</button>
+                          ) : (
+                            <button className="icon-btn !w-6 !h-6" title="Remove hub" onClick={() => setNodeRemoveArm(`hub:${h}`)}><FiX size={13} /></button>
+                          )}
                         </div>
                         <span className="font-mono text-xs break-all">{addr}</span>
                         {fp && <span className="font-mono text-[10px] text-[#a3a3a3] truncate" title={fp}>fp {fp.slice(0, 12)}...</span>}
@@ -3736,7 +3980,7 @@ export default function App() {
                 <div className="flex items-center justify-between gap-4 py-1">
                   <div><p className="text-sm font-semibold m-0">Theme</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Dark or light interface</p></div>
                   <div className="flex bg-[#1a1a1a] rounded-md p-0.5 shrink-0">
-                    {([["dark", "Dark"], ["light", "Light"]] as const).map(([v, l]) => (
+                    {([["dark", "Dark"], ["light", "Light"], ["amoled", "AMOLED"], ["system", "System"]] as const).map(([v, l]) => (
                       <button key={v} onClick={() => setTheme(v)} className={`px-3.5 py-1.5 rounded text-sm font-semibold transition-colors ${theme === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
                     ))}
                   </div>
@@ -3759,6 +4003,30 @@ export default function App() {
                     ))}
                   </div>
                 </div>
+                <div className="h-px bg-white/[0.06]" />
+                <div className="flex items-center justify-between gap-4 py-1">
+                  <div><p className="text-sm font-semibold m-0">Bubble shape</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Corner style for chat bubbles</p></div>
+                  <div className="flex bg-[#1a1a1a] rounded-md p-0.5 shrink-0">
+                    {([["rounded", "Rounded"], ["sharp", "Sharp"], ["pill", "Pill"]] as const).map(([v, l]) => (
+                      <button key={v} onClick={() => setBubbleShape(v)} className={`px-3 py-1.5 rounded text-sm font-semibold transition-colors ${bubbleShape === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
+                    ))}
+                  </div>
+                </div>
+                <div className="h-px bg-white/[0.06]" />
+                <div className="flex items-center justify-between gap-4 py-1">
+                  <div><p className="text-sm font-semibold m-0">Reading column</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Message width on wide windows</p></div>
+                  <div className="flex bg-[#1a1a1a] rounded-md p-0.5 shrink-0">
+                    {([["narrow", "Narrow"], ["default", "Default"], ["wide", "Wide"]] as const).map(([v, l]) => (
+                      <button key={v} onClick={() => setChatWidth(v)} className={`px-3 py-1.5 rounded text-sm font-semibold transition-colors ${chatWidth === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
+                    ))}
+                  </div>
+                </div>
+                <div className="h-px bg-white/[0.06]" />
+                <div className="flex items-center justify-between gap-4 py-1">
+                  <div><p className="text-sm font-semibold m-0">Discord layout preset</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Icon rail + one-way messages</p></div>
+                  <button className="btn !py-1.5 !text-sm shrink-0" onClick={() => { setChatLayout("oneway"); setSidebarWidth(72); sidebarWidthRef.current = 72; try { localStorage.setItem("roat_sidebar_width", "72"); } catch { /* ignore */ } }}>Apply preset</button>
+                </div>
+                <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
                   <div><p className="text-sm font-semibold m-0">Font</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Interface typeface</p></div>
                   <div className="flex bg-[#1a1a1a] rounded-md p-0.5 shrink-0 flex-wrap justify-end">
@@ -3920,7 +4188,7 @@ export default function App() {
                         onClick={() => void act(async () => { await call("remove_lock_pin", { currentPin: pinCurrent }); setPinCurrent(""); }, "App lock removed")}>Remove lock</button>
                     </div>
                     <label className="text-[13px] font-bold text-[#d4d4d4]">Auto-lock after inactivity</label>
-                    <select className="field" style={{ colorScheme: theme === "light" ? "light" : "dark" }} value={String(snap.lock_timeout_sec ?? 0)}
+                    <select className="field" style={{ colorScheme: resolvedTheme === "light" ? "light" : "dark" }} value={String(snap.lock_timeout_sec ?? 0)}
                       onChange={(e) => void act(async () => { await call("set_lock_timeout", { sec: Number(e.target.value) }); })}>
                       <option value="0">Never</option>
                       <option value="60">1 minute</option>
@@ -3963,6 +4231,8 @@ export default function App() {
                   <p className="font-display font-bold text-[26px] m-0">roat</p>
                   <p className="text-[#8a8a8a] text-sm text-center m-0 max-w-[340px] leading-relaxed">Seed-only decentralized messenger with xsro-sealed messages and relay mailboxes. Version {appVersion || "0.1.0"}</p>
                   <p className="text-[#666666] text-[11px] m-0">Interface designed with LavUIX</p>
+                  <button className="btn !py-1.5 !text-sm" onClick={() => void copyText(diagnosticsText(), "Diagnostics copied")}>Copy diagnostics</button>
+                  <p className="text-[#666666] text-[11px] m-0 text-center max-w-[340px]">Version, relay/hub status and counts only — never your phrase, keys or messages.</p>
                 </div>
                 </>)}
                 {settingsTab === "updates" && (<>
@@ -4035,15 +4305,15 @@ export default function App() {
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setForwardSrc({ conv: ctxMenu.conv, id: ctxMenu.msg!.id }); setModal("forward"); setCtxMenu(null); }}><FiShare2 size={15} /> Forward</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { void copyText(ctxMenu.msg!.body, "Copied"); setCtxMenu(null); }}><FiCopy size={15} /> Copy text</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setPinnedMsgFor(ctxMenu.conv, ctxMenu.msg!.id); setCtxMenu(null); showToast("Message pinned to this chat"); }}><FiPin size={15} /> Pin to chat</button>
-              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { void copyText(`roat://chat/${ctxMenu.conv}?msg=${ctxMenu.msg!.id}`, "Message link copied"); setCtxMenu(null); }}><FiCopy size={15} /> Copy message link</button>
-              {ctxMenu.msg.dir === "out" && !ctxMenu.msg.deleted && !ctxMenu.msg.file && (
+              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("set_starred", { conv: ctxMenu.conv, msgId: ctxMenu.msg!.id, starred: !ctxMenu.msg!.starred }); }); }}>{ctxMenu.msg.starred ? "★ Unstar message" : "★ Star message"}</button>
+              {ctxMenu.msg.dir === "out" && !ctxMenu.msg.deleted && (
                 <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setEditMsg(ctxMenu.msg!); setReplyMsg(null); setComposer(ctxMenu.msg!.body); setCtxMenu(null); }}><FiEdit2 size={15} /> Edit</button>
               )}
               {ctxMenu.msg.file && (
                 <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("download_attachment", { conv: ctxMenu.conv, msgId: ctxMenu.msg!.id }); }, "Saved to Downloads"); }}><FiDownload size={15} /> Download file</button>
               )}
               {ctxMenu.msg.dir === "out" && (
-                <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full text-[#ff8a7a]" onClick={() => { setCtxMenu(null); void act(async () => { await call("send_delete_msg", { conv: ctxMenu.conv, targetId: ctxMenu.msg!.id }); }, "Message deleted"); }}><FiTrash2 size={15} /> Delete</button>
+                <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full text-[#ff8a7a]" onClick={() => { const id = ctxMenu.msg!.id; setCtxMenu(null); if (deleteArmId !== id) { setDeleteArmId(id); showToast("Tap Delete again to delete for everyone"); return; } setDeleteArmId(null); void act(async () => { await call("send_delete_msg", { conv: ctxMenu.conv, targetId: id }); }, "Message deleted"); }}><FiTrash2 size={15} /> {deleteArmId === ctxMenu.msg.id ? "Tap again to delete" : "Delete"}</button>
               )}
             </>)}
             {ctxMenu.kind === "chat" && ctxEntry && (<>
@@ -4051,6 +4321,7 @@ export default function App() {
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setInfoConv(ctxMenu.conv); setShowInfoPane(true); setCtxMenu(null); }}><FiUser size={15} /> View profile</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("set_pinned", { conv: ctxMenu.conv, pinned: !ctxEntry.pinned }); }); }}>{ctxEntry.pinned ? <FiPinFill size={15} /> : <FiPin size={15} />} {ctxEntry.pinned ? "Unpin chat" : "Pin chat"}</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("set_archived", { conv: ctxMenu.conv, archived: !ctxEntry.archived }); }); }}><FiArchive size={15} /> {ctxEntry.archived ? "Unarchive chat" : "Archive chat"}</button>
+              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("set_muted", { conv: ctxMenu.conv, muted: !ctxEntry.muted }); }); }}><FiBell size={15} /> {ctxEntry.muted ? "Unmute chat" : "Mute chat"}</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("read_conversation", { conv: ctxMenu.conv }); }); }}><FiCheck size={15} /> Mark as read</button>
                             <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { const conv = ctxMenu.conv; const msgs = snap.history?.[conv] ?? []; const text = msgs.map((x) => `[${fmtTime(x.ts)}] ${x.body || x.file?.name || ""}`.trim()).join("\n"); void copyText(text, "Transcript copied"); setCtxMenu(null); }}><FiCopy size={15} /> Copy transcript</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full text-[#ff8a7a]" onClick={() => { setCtxMenu(null); void act(async () => { await call("delete_conversation", { conv: ctxMenu.conv }); if (selected === ctxMenu.conv) { setSelected(""); setShowInfoPane(false); } }); }}><FiTrash2 size={15} /> Delete chat</button>

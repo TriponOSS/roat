@@ -186,7 +186,11 @@ fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> 
                 "accepted": r.accepted,
                 "members": r.descriptor.members.iter().map(|m| m.userid.clone()).collect::<Vec<_>>(),
                 "members_detail": r.descriptor.members.iter().map(|m| json!({"userid": m.userid, "pic_b64": m.pic_b64})).collect::<Vec<_>>(),
-                "groups": r.descriptor.groups.iter().map(|g| json!({"group_id": g.group_id, "name": g.name})).collect::<Vec<_>>(),
+                "groups": r.descriptor.groups.iter().map(|g| json!({"group_id": g.group_id, "name": g.name, "category": g.category})).collect::<Vec<_>>(),
+                "pic_b64": r.descriptor.pic_b64,
+                "description": r.descriptor.description,
+                "default_group_id": r.descriptor.default_group_id,
+                "created_ms": r.descriptor.created_ms,
             })
         })
         .collect();
@@ -208,6 +212,7 @@ fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> 
         "discovered": directory.iter().filter_map(|r| r.descriptor.addrs.first().map(|a| json!({"addr": a, "type": r.descriptor.node_type, "capacity": r.descriptor.capacity, "region": r.descriptor.region}))).collect::<Vec<_>>(),
         "pinned": core.state.pinned,
         "archived": core.state.archived,
+        "muted": core.state.muted,
         "typing": core
             .typing
             .iter()
@@ -869,7 +874,10 @@ async fn import_state_backup(
         let version = peek_seal_version_str(&content);
         let entropy = core.identity.entropy.clone();
         let tmp_path = inner.data_dir.join("import-check.sealed");
-        if std::fs::write(&tmp_path, &content).is_ok() {
+        // Fail closed: if the dry-run check file cannot be written, abort
+        // the import instead of overwriting state unverified.
+        std::fs::write(&tmp_path, &content).map_err(|e| format!("backup check failed: {e}"))?;
+        {
             let tmp_str = tmp_path.to_string_lossy().to_string();
             let dry = if version == 2 {
                 load_sealed_v2_seed(&tmp_str, &entropy)
@@ -1041,6 +1049,9 @@ async fn send_reaction(
     target_id: String,
     emoji: String,
 ) -> Result<(), String> {
+    if emoji.chars().count() > 32 {
+        return Err("reaction too long".into());
+    }
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
@@ -1183,6 +1194,7 @@ async fn create_group(
     name: String,
     member_userids: Vec<String>,
 ) -> Result<Value, String> {
+    check_display_name(&name)?;
     check_member_count(&member_userids)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
@@ -1278,6 +1290,7 @@ async fn rename_group(
     group_id: String,
     name: String,
 ) -> Result<(), String> {
+    check_display_name(&name)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
@@ -1665,6 +1678,7 @@ async fn create_rack(
     name: String,
     member_userids: Vec<String>,
 ) -> Result<Value, String> {
+    check_display_name(&name)?;
     check_member_count(&member_userids)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
@@ -1698,7 +1712,9 @@ async fn accept_rack(state: tauri::State<'_, SharedState>, rack_id: String) -> R
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
-    core.accept_rack(&rack_id).map_err(|e| e.to_string())?;
+    core.accept_rack(&rack_id)
+        .await
+        .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -1709,6 +1725,7 @@ async fn rename_rack(
     rack_id: String,
     name: String,
 ) -> Result<(), String> {
+    check_display_name(&name)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
@@ -1806,6 +1823,98 @@ async fn leave_rack(state: tauri::State<'_, SharedState>, rack_id: String) -> Re
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
     core.leave_rack(&rack_id).await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_rack_profile(
+    state: tauri::State<'_, SharedState>,
+    rack_id: String,
+    description: String,
+    pic_b64: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.set_rack_profile(&rack_id, &description, &pic_b64)
+        .await
+        .map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_group_category(
+    state: tauri::State<'_, SharedState>,
+    rack_id: String,
+    group_id: String,
+    category: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.set_group_category(&rack_id, &group_id, &category)
+        .await
+        .map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_default_channel(
+    state: tauri::State<'_, SharedState>,
+    rack_id: String,
+    group_id: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.set_default_channel(&rack_id, &group_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn delete_rack(state: tauri::State<'_, SharedState>, rack_id: String) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.delete_rack(&rack_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_starred(
+    state: tauri::State<'_, SharedState>,
+    conv: String,
+    msg_id: String,
+    starred: bool,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.set_starred(&conv, &msg_id, starred)
+        .map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_muted(
+    state: tauri::State<'_, SharedState>,
+    conv: String,
+    muted: bool,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.set_muted(&conv, muted);
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -2012,6 +2121,12 @@ pub fn run() {
             add_rack_member,
             remove_rack_member,
             leave_rack,
+            set_rack_profile,
+            set_group_category,
+            set_default_channel,
+            delete_rack,
+            set_starred,
+            set_muted,
             get_gif_api_key,
             set_gif_api_key,
             get_drafts,

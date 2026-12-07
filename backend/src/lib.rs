@@ -132,7 +132,10 @@ fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> 
         .state
         .contacts
         .values()
-        .map(|c| json!({"userid": c.userid, "name": c.name, "recipient_key_id": c.recipient_key_id(), "sender_key_id": c.sender_key_id()}))
+        .map(|c| {
+            let (relay_addr, relay_state) = core.peer_relay(&c.userid);
+            json!({"userid": c.userid, "name": c.name, "recipient_key_id": c.recipient_key_id(), "sender_key_id": c.sender_key_id(), "relay_addr": relay_addr, "relay_state": relay_state})
+        })
         .collect();
     let groups: Vec<Value> = core
         .state
@@ -145,6 +148,7 @@ fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> 
                 "owner_userid": g.descriptor.owner_userid,
                 "revision": g.descriptor.revision,
                 "accepted": g.accepted,
+                "relay_state": core.any_node_state(),
                 "members": g.descriptor.members.iter().map(|m| m.userid.clone()).collect::<Vec<_>>(),
             })
         })
@@ -161,6 +165,7 @@ fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> 
         "history": core.state.history,
         "outbox_len": core.state.outbox.len(),
         "nodes": core.nodes.iter().map(|n| n.addr.clone()).collect::<Vec<_>>(),
+        "node_status": core.node_statuses(),
         "hubs": hubs.iter().map(|h| match &h.fingerprint { Some(fp) => format!("{}@{}", h.addr, fp), None => h.addr.clone() }).collect::<Vec<_>>(),
         "discovered": directory.iter().filter_map(|r| r.descriptor.addrs.first().map(|a| json!({"addr": a, "type": r.descriptor.node_type, "capacity": r.descriptor.capacity, "region": r.descriptor.region}))).collect::<Vec<_>>(),
         "pinned": core.state.pinned,
@@ -197,6 +202,7 @@ async fn status_value(shared: &SharedState) -> Value {
             "auth_mode": inner.auth_mode.clone().unwrap_or_else(|| "seed+device".to_string()),
             "userid": core.identity.userid,
             "nodes": core.nodes.iter().map(|n| n.addr.clone()).collect::<Vec<_>>(),
+            "node_status": core.node_statuses(),
             "outbox_len": core.state.outbox.len(),
         }),
         None => json!({

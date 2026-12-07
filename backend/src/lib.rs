@@ -134,7 +134,7 @@ fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> 
         .values()
         .map(|c| {
             let (relay_addr, relay_state) = core.peer_relay(&c.userid);
-            json!({"userid": c.userid, "name": c.name, "pending": c.pending, "recipient_key_id": c.recipient_key_id(), "sender_key_id": c.sender_key_id(), "relay_addr": relay_addr, "relay_state": relay_state})
+            json!({"userid": c.userid, "name": c.name, "pending": c.pending, "pic_b64": c.pic_b64, "recipient_key_id": c.recipient_key_id(), "sender_key_id": c.sender_key_id(), "relay_addr": relay_addr, "relay_state": relay_state})
         })
         .collect();
     let groups: Vec<Value> = core
@@ -150,7 +150,7 @@ fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> 
                 "accepted": g.accepted,
                 "relay_state": core.any_node_state(),
                 "members": g.descriptor.members.iter().map(|m| m.userid.clone()).collect::<Vec<_>>(),
-                "members_detail": g.descriptor.members.iter().map(|m| json!({"userid": m.userid, "recipient_key_id": m.recipient_public.key_id(), "sender_key_id": m.signer_public.key_id()})).collect::<Vec<_>>(),
+                "members_detail": g.descriptor.members.iter().map(|m| json!({"userid": m.userid, "recipient_key_id": m.recipient_public.key_id(), "sender_key_id": m.signer_public.key_id(), "pic_b64": m.pic_b64})).collect::<Vec<_>>(),
             })
         })
         .collect();
@@ -180,7 +180,8 @@ fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> 
         "ui_locked": false,
         "lock_enabled": core.state.lock_enabled,
         "lock_timeout_sec": core.state.lock_timeout_sec,
-        "friend_requests": core.state.friend_requests.iter().map(|r| json!({"userid": r.userid, "name": r.name, "ts": r.ts, "recipient_key_id": r.card.recipient_public.key_id(), "sender_key_id": r.card.signer_public.key_id()})).collect::<Vec<_>>(),
+        "profile_pic_b64": core.state.profile_pic_b64,
+        "friend_requests": core.state.friend_requests.iter().map(|r| json!({"userid": r.userid, "name": r.name, "ts": r.ts, "pic_b64": r.card.pic_b64, "recipient_key_id": r.card.recipient_public.key_id(), "sender_key_id": r.card.signer_public.key_id()})).collect::<Vec<_>>(),
     })
 }
 
@@ -886,12 +887,24 @@ async fn send_reaction(
 #[tauri::command]
 async fn send_typing(
     state: tauri::State<'_, SharedState>,
-    to_userid: String,
+    conv: String,
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
-    let _ = core.send_typing(&to_userid).await;
+    let _ = core.send_typing_conv(&conv).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn send_typing_stop(
+    state: tauri::State<'_, SharedState>,
+    conv: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    let _ = core.send_typing_stop_conv(&conv).await;
     Ok(())
 }
 
@@ -1187,8 +1200,8 @@ async fn check_updates() -> Result<Value, String> {
 
 #[tauri::command]
 fn open_external(url: String) -> Result<(), String> {
-    if !url.starts_with("https://github.com/TriponOSS/roat/") {
-        return Err("only https://github.com/TriponOSS/roat links are allowed".into());
+    if !["https://github.com/TriponOSS/roat/", "https://developers.giphy.com/", "https://developers.tenor.com/"].iter().any(|p| url.starts_with(p)) {
+        return Err("only allowlisted https links are allowed".into());
     }
     let mut cmd = if cfg!(target_os = "windows") {
         let mut c = std::process::Command::new("cmd");
@@ -1204,6 +1217,25 @@ fn open_external(url: String) -> Result<(), String> {
         c
     };
     cmd.spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_profile_pic(
+    state: tauri::State<'_, SharedState>,
+    pic_b64: String,
+) -> Result<(), String> {
+    if !pic_b64.trim().is_empty() {
+        let raw = roat_core::proto::b64_decode_any(&pic_b64)?;
+        if raw.len() > 200 * 1024 {
+            return Err("profile picture too large".into());
+        }
+    }
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.state.profile_pic_b64 = pic_b64;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -1269,6 +1301,7 @@ pub fn run() {
             send_delete_msg,
             send_reaction,
             send_typing,
+            send_typing_stop,
             forward_msg,
             set_pinned,
             set_archived,
@@ -1284,6 +1317,7 @@ pub fn run() {
             leave_group,
             set_relays,
             set_display_name,
+            set_profile_pic,
             send_friend_request,
             accept_friend_request,
             decline_friend_request,

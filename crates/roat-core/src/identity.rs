@@ -44,6 +44,9 @@ pub struct ContactCard {
     pub name: Option<String>,
     pub recipient_public: RecipientPublic,
     pub signer_public: SignerPublic,
+    /// Optional small profile picture (JPEG, base64url), shared with the card.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pic_b64: String,
 }
 
 pub struct Identity {
@@ -156,6 +159,7 @@ impl Identity {
             name,
             recipient_public: self.recipient.public.clone(),
             signer_public: self.signer.public.clone(),
+            pic_b64: String::new(),
         }
     }
 

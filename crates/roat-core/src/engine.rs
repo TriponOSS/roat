@@ -105,11 +105,14 @@ pub struct Core {
     pub typing: HashMap<String, u64>,
     /// addr -> last register/poll outcome, in-memory only
     pub node_status: HashMap<String, NodeStatus>,
+    /// Node addrs this session already registered on (poll skips the extra
+    /// register round-trip; evicted when a node says "not registered").
+    pub registered_nodes: HashSet<String>,
 }
 
 impl Core {
     pub fn new(identity: Identity, state: AppState, nodes: Vec<RelayNode>) -> Self {
-        Self { identity, state, nodes, typing: HashMap::new(), node_status: HashMap::new() }
+        Self { identity, state, nodes, typing: HashMap::new(), node_status: HashMap::new(), registered_nodes: HashSet::new() }
     }
 
     fn set_node_ok(&mut self, addr: &str) {
@@ -174,7 +177,9 @@ impl Core {
     }
 
     pub fn my_card_json(&self) -> String {
-        Identity::encode_card(&self.identity.card(Some(self.state.display_name.clone())))
+        let mut card = self.identity.card(Some(self.state.display_name.clone()));
+        card.pic_b64 = self.state.profile_pic_b64.clone();
+        Identity::encode_card(&card)
     }
 
     pub fn add_contact(&mut self, card_encoded: &str, petname: &str) -> Result<Contact> {
@@ -269,6 +274,9 @@ impl Core {
                 Ok(true)
             }
             Ok(RelayResp::Err { error }) => {
+                if error.contains("not registered") {
+                    self.registered_nodes.remove(&node.addr);
+                }
                 if let Some(e) = self.state.outbox.iter_mut().find(|e| e.id == entry_id) {
                     e.attempts += 1;
                 }
@@ -409,6 +417,31 @@ impl Core {
         Ok(())
     }
 
+    pub async fn send_typing_conv(&mut self, conv: &str) -> Result<()> {
+        self.send_typing_signal(conv, "typing").await
+    }
+
+    pub async fn send_typing_stop_conv(&mut self, conv: &str) -> Result<()> {
+        self.send_typing_signal(conv, "typing_stop").await
+    }
+
+    async fn send_typing_signal(&mut self, conv: &str, kind: &str) -> Result<()> {
+        if let Some(gid) = conv.strip_prefix("group:") {
+            let Some(g) = self.state.groups.get(gid).cloned() else { return Ok(()) };
+            let mut inner = Inner::new(kind);
+            inner.group_id = Some(gid.to_string());
+            let my = self.identity.userid.clone();
+            let rcpts: Vec<String> = g.descriptor.members.iter().map(|m| m.userid.clone()).filter(|u| u != &my).collect();
+            self.fanout(&rcpts, inner).await;
+            Ok(())
+        } else {
+            let Some(contact) = self.state.contacts.get(conv).cloned() else { return Ok(()) };
+            let env = self.encrypt_inner(&contact, &Inner::new(kind))?;
+            let _ = self.deliver_once(conv, env).await;
+            Ok(())
+        }
+    }
+
     async fn fanout(&mut self, recipients: &[String], mut inner: Inner) {
         // cloned per recipient via encrypt per contact inside send_inner_to
         let base = std::mem::take(&mut inner);
@@ -524,12 +557,19 @@ impl Core {
     }
 
     pub async fn poll_all(&mut self) -> Result<usize> {
+        self.typing.retain(|_, expiry| *expiry > now_ms());
         // Per-node: one bad node must not block the others (its status goes
         // red instead). The first error is still returned at the end.
         let mut first_err: Option<String> = None;
         for node in self.nodes.clone() {
+            if self.registered_nodes.contains(&node.addr) {
+                continue;
+            }
             match self.register_on(&node).await {
-                Ok(()) => self.set_node_ok(&node.addr),
+                Ok(()) => {
+                    self.registered_nodes.insert(node.addr.clone());
+                    self.set_node_ok(&node.addr);
+                }
                 Err(e) => {
                     self.set_node_err(&node.addr, e.clone());
                     if first_err.is_none() {
@@ -539,22 +579,43 @@ impl Core {
             }
         }
         let _ = self.retry_outbox().await;
-        let mut processed = 0usize;
+        // Fetch from all nodes concurrently (one shared signature: the poll
+        // message only depends on mailbox token + timestamp), then process
+        // sequentially below since state mutation needs &mut self.
+        let fetch_ts = now_ms();
+        let fetch_sig = xsro_rs::b64u_encode(&self.identity.ed_sign(crate::proto::poll_sig_msg(&self.identity.mailbox_token, fetch_ts).as_bytes()));
+        let fetch_token = self.identity.mailbox_token.clone();
+        let mut joinset = tokio::task::JoinSet::new();
         for node in self.nodes.clone() {
-            let ts = now_ms();
-            let sig = self.identity.ed_sign(crate::proto::poll_sig_msg(&self.identity.mailbox_token, ts).as_bytes());
             let req = ClientReq::Poll {
-                token: self.identity.mailbox_token.clone(),
-                ts,
-                sig_b64: xsro_rs::b64u_encode(&sig),
+                token: fetch_token.clone(),
+                ts: fetch_ts,
+                sig_b64: fetch_sig.clone(),
             };
-            let messages = match send_req(&node.addr, &req).await {
+            let addr = node.addr.clone();
+            joinset.spawn(async move {
+                let resp = send_req(&addr, &req).await;
+                (addr, resp)
+            });
+        }
+        let mut fetched: Vec<(String, Result<RelayResp, String>)> = Vec::new();
+        while let Some(joined) = joinset.join_next().await {
+            if let Ok(pair) = joined {
+                fetched.push(pair);
+            }
+        }
+        let mut processed = 0usize;
+        for (node_addr, poll_result) in fetched {
+            let messages = match poll_result {
                 Ok(RelayResp::OkPoll { messages }) => {
-                    self.set_node_ok(&node.addr);
+                    self.set_node_ok(&node_addr);
                     messages
                 }
                 Ok(RelayResp::Err { error }) => {
-                    self.set_node_err(&node.addr, error.clone());
+                    if error.contains("not registered") {
+                        self.registered_nodes.remove(&node_addr);
+                    }
+                    self.set_node_err(&node_addr, error.clone());
                     if first_err.is_none() {
                         first_err = Some(error);
                     }
@@ -562,14 +623,14 @@ impl Core {
                 }
                 Ok(_) => {
                     let e = "unexpected relay response".to_string();
-                    self.set_node_err(&node.addr, e.clone());
+                    self.set_node_err(&node_addr, e.clone());
                     if first_err.is_none() {
                         first_err = Some(e);
                     }
                     continue;
                 }
                 Err(e) => {
-                    self.set_node_err(&node.addr, e.clone());
+                    self.set_node_err(&node_addr, e.clone());
                     if first_err.is_none() {
                         first_err = Some(e);
                     }
@@ -612,7 +673,7 @@ impl Core {
                     ts: ts2,
                     sig_b64: xsro_rs::b64u_encode(&sig2),
                 };
-                let _ = send_req(&node.addr, &req).await;
+                let _ = send_req(&node_addr, &req).await;
             }
         }
         let _ = self.retry_outbox().await;
@@ -670,6 +731,9 @@ impl Core {
                             if &m.id == ack_for {
                                 m.read = true;
                                 m.delivered = true;
+                                if !m.read_by.contains(&from) {
+                                    m.read_by.push(from.clone());
+                                }
                             }
                         }
                     }
@@ -716,7 +780,18 @@ impl Core {
                 }
             }
             "typing" => {
-                self.typing.insert(from.clone(), now_ms() + 8000);
+                let key = match &inner.group_id {
+                    Some(gid) => format!("group:{gid}:{from}"),
+                    None => from.clone(),
+                };
+                self.typing.insert(key, now_ms() + 4000);
+            }
+            "typing_stop" => {
+                let key = match &inner.group_id {
+                    Some(gid) => format!("group:{gid}:{from}"),
+                    None => from.clone(),
+                };
+                self.typing.remove(&key);
             }
             "friend_request" => {
                 if let Some(card) = &inner.card {
@@ -736,7 +811,10 @@ impl Core {
             }
             "friend_accepted" => {
                 if let Some(c) = self.state.contacts.get_mut(&from) {
-                    c.pending = false;
+                c.pending = false;
+                if !req.card.pic_b64.is_empty() {
+                    c.pic_b64 = req.card.pic_b64.clone();
+                }
                 }
             }
             "group_leave" => {
@@ -855,6 +933,7 @@ impl Core {
                 userid: userid.to_string(),
                 recipient_public: self.identity.recipient.public.clone(),
                 signer_public: self.identity.signer.public.clone(),
+                pic_b64: self.state.profile_pic_b64.clone(),
             });
         }
         let c = self.state.contacts.get(userid).ok_or("unknown member")?;
@@ -862,6 +941,7 @@ impl Core {
             userid: userid.to_string(),
             recipient_public: c.recipient_public.clone(),
             signer_public: c.signer_public.clone(),
+            pic_b64: c.pic_b64.clone(),
         })
     }
 
@@ -1090,11 +1170,14 @@ impl Core {
                     recipient_public: m.recipient_public,
                     signer_public: m.signer_public,
                     pending: true,
+                    pic_b64: m.pic_b64.clone(),
                 },
             );
         }
         let mut inner = Inner::new("friend_request");
-        inner.card = Some(self.identity.card(Some(self.state.display_name.clone())));
+        let mut card = self.identity.card(Some(self.state.display_name.clone()));
+        card.pic_b64 = self.state.profile_pic_b64.clone();
+        inner.card = Some(card);
         self.send_inner_to(userid, inner).await?;
         Ok(())
     }

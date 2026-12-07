@@ -121,22 +121,33 @@ pub enum RelayResp {
     Err { error: String },
 }
 
+pub async fn write_frame_bytes<W: tokio::io::AsyncWrite + Unpin>(
+    w: &mut W,
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    if bytes.len() > MAX_FRAME {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "frame too large"));
+    }
+    // One write for length+payload instead of two (avoids extra syscalls and
+    // Nagle-delayed second segments on the small poll/register frames).
+    let mut buf = Vec::with_capacity(4 + bytes.len());
+    buf.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+    buf.extend_from_slice(bytes);
+    w.write_all(&buf).await?;
+    w.flush().await
+}
+
 pub async fn write_frame<W: tokio::io::AsyncWrite + Unpin>(
     w: &mut W,
     value: &serde_json::Value,
 ) -> std::io::Result<()> {
     let bytes = serde_json::to_vec(value).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    if bytes.len() > MAX_FRAME {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "frame too large"));
-    }
-    w.write_all(&(bytes.len() as u32).to_be_bytes()).await?;
-    w.write_all(&bytes).await?;
-    w.flush().await
+    write_frame_bytes(w, &bytes).await
 }
 
-pub async fn read_frame<R: tokio::io::AsyncRead + Unpin>(
+pub async fn read_frame_bytes<R: tokio::io::AsyncRead + Unpin>(
     r: &mut R,
-) -> std::io::Result<Option<serde_json::Value>> {
+) -> std::io::Result<Option<Vec<u8>>> {
     let mut len_buf = [0u8; 4];
     match r.read_exact(&mut len_buf).await {
         Ok(_) => {}
@@ -149,7 +160,16 @@ pub async fn read_frame<R: tokio::io::AsyncRead + Unpin>(
     }
     let mut buf = vec![0u8; len];
     r.read_exact(&mut buf).await?;
-    Ok(Some(serde_json::from_slice(&buf).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?))
+    Ok(Some(buf))
+}
+
+pub async fn read_frame<R: tokio::io::AsyncRead + Unpin>(
+    r: &mut R,
+) -> std::io::Result<Option<serde_json::Value>> {
+    match read_frame_bytes(r).await? {
+        Some(buf) => Ok(Some(serde_json::from_slice(&buf).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?)),
+        None => Ok(None),
+    }
 }
 
 pub type BoxResult<T> = Result<T, String>;
@@ -252,13 +272,16 @@ pub async fn send_req(node_addr: &str, req: &ClientReq) -> BoxResult<RelayResp> 
     let mut stream = TcpStream::connect(node_addr)
         .await
         .map_err(|e| format!("connect {node_addr}: {e}"))?;
-    let v = serde_json::to_value(req).map_err(|e| e.to_string())?;
-    write_frame(&mut stream, &v).await.map_err(|e| e.to_string())?;
-    let resp_v = read_frame(&mut stream)
+    let _ = stream.set_nodelay(true);
+    // Serialize the request once and parse the response directly (no
+    // intermediate serde_json::Value round-trips on either side).
+    let bytes = serde_json::to_vec(req).map_err(|e| e.to_string())?;
+    write_frame_bytes(&mut stream, &bytes).await.map_err(|e| e.to_string())?;
+    let resp_bytes = read_frame_bytes(&mut stream)
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "relay closed connection".to_string())?;
-    serde_json::from_value(resp_v).map_err(|e| e.to_string())
+    serde_json::from_slice(&resp_bytes).map_err(|e| e.to_string())
 }
 
 pub fn register_sig_msg(token: &str, ts: u64) -> String {

@@ -1,10 +1,12 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::Write as _;
 use std::path::PathBuf;
+use std::sync::Arc;
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::identity::{ed_verify, now_ms};
 use crate::proto::{
-    read_frame, write_frame, ClientReq, RelayResp, StoredMsg, MAX_ENVELOPE_JSON,
+    read_frame_bytes, write_frame_bytes, ClientReq, RelayResp, StoredMsg, MAX_ENVELOPE_JSON,
 };
 
 pub struct RelayConfig {
@@ -14,6 +16,10 @@ pub struct RelayConfig {
 struct RelayState {
     dir: PathBuf,
     registry: BTreeMap<String, String>, // token -> signer_ed_b64
+    /// token -> mailbox contents, loaded from disk once and kept in sync
+    /// (deposits append one line; deletes rewrite). Avoids re-reading and
+    /// re-parsing the whole mailbox file on every request.
+    mailboxes: HashMap<String, Vec<Arc<StoredMsg>>>,
 }
 
 impl RelayState {
@@ -36,26 +42,45 @@ impl RelayState {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default()
     }
-    fn load_mailbox(&self, token: &str) -> Vec<StoredMsg> {
+    fn load_mailbox(&self, token: &str) -> Vec<Arc<StoredMsg>> {
         let p = self.mailbox_path(token);
         let Ok(raw) = std::fs::read_to_string(p) else { return Vec::new() };
         raw.lines()
             .filter_map(|l| serde_json::from_str::<StoredMsg>(l).ok())
+            .map(Arc::new)
             .collect()
     }
-    fn save_mailbox(&self, token: &str, msgs: &[StoredMsg]) {
+    fn mailbox_arc(&mut self, token: &str) -> &Vec<Arc<StoredMsg>> {
+        if !self.mailboxes.contains_key(token) {
+            let loaded = self.load_mailbox(token);
+            self.mailboxes.insert(token.to_string(), loaded);
+        }
+        self.mailboxes.get(token).expect("just inserted")
+    }
+    fn save_mailbox(&self, token: &str, msgs: &[Arc<StoredMsg>]) {
         let p = self.mailbox_path(token);
         if let Some(parent) = p.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         let mut s = String::new();
         for m in msgs {
-            if let Ok(l) = serde_json::to_string(m) {
+            if let Ok(l) = serde_json::to_string(&**m) {
                 s.push_str(&l);
                 s.push('\n');
             }
         }
         let _ = std::fs::write(&p, s);
+    }
+    fn append_mailbox(&self, token: &str, msg: &StoredMsg) -> std::io::Result<()> {
+        let p = self.mailbox_path(token);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let line = serde_json::to_string(msg)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(p)?;
+        f.write_all(line.as_bytes())?;
+        f.write_all(b"\n")
     }
 }
 
@@ -65,22 +90,24 @@ fn ts_fresh(ts: u64) -> bool {
 }
 
 async fn handle_conn(stream: TcpStream, state: std::sync::Arc<std::sync::Mutex<RelayState>>) {
+    let _ = stream.set_nodelay(true);
     let (mut rd, mut wr) = stream.into_split();
     loop {
-        let frame = match read_frame(&mut rd).await {
-            Ok(Some(v)) => v,
+        let bytes = match read_frame_bytes(&mut rd).await {
+            Ok(Some(b)) => b,
             _ => return,
         };
-        let req: ClientReq = match serde_json::from_value(frame) {
+        let req: ClientReq = match serde_json::from_slice(&bytes) {
             Ok(r) => r,
             Err(e) => {
-                let _ = write_frame(&mut wr, &serde_json::to_value(RelayResp::Err { error: format!("bad frame: {e}") }).unwrap()).await;
+                let err_bytes = serde_json::to_vec(&RelayResp::Err { error: format!("bad frame: {e}") }).unwrap_or_default();
+                let _ = write_frame_bytes(&mut wr, &err_bytes).await;
                 continue;
             }
         };
         let resp = handle_req(req, &state);
-        let v = serde_json::to_value(&resp).unwrap();
-        if write_frame(&mut wr, &v).await.is_err() {
+        let resp_bytes = serde_json::to_vec(&resp).unwrap_or_default();
+        if write_frame_bytes(&mut wr, &resp_bytes).await.is_err() {
             return;
         }
     }
@@ -115,20 +142,37 @@ fn handle_req(req: ClientReq, state_arc: &std::sync::Arc<std::sync::Mutex<RelayS
                 }
                 _ => {}
             }
-            let size = serde_json::to_vec(&envelope).map(|v| v.len()).unwrap_or(usize::MAX);
+            // Envelope JSON size from field lengths (+ fixed key/punct
+            // overhead) instead of re-serializing just to measure it.
+            let size = envelope.version.to_string().len()
+                + envelope.suite.len()
+                + envelope.recipient_key_id.len()
+                + envelope.sender_key_id.len()
+                + envelope.message_id.len()
+                + envelope.encapsulation.len()
+                + envelope.ciphertext.len()
+                + envelope.signature.len()
+                + envelope.signature_pq.len()
+                + 160;
             if size > MAX_ENVELOPE_JSON {
                 return RelayResp::Err { error: "envelope too large".into() };
             }
-            let mut msgs = st.load_mailbox(&token);
-            if msgs.len() >= 1000 {
-                return RelayResp::Err { error: "mailbox full".into() };
-            }
             let id = envelope.message_id.clone();
-            if msgs.iter().any(|m| m.id == id) {
+            let duplicate = {
+                let msgs = st.mailbox_arc(&token);
+                if msgs.len() >= 1000 {
+                    return RelayResp::Err { error: "mailbox full".into() };
+                }
+                msgs.iter().any(|m| m.id == id)
+            };
+            if duplicate {
                 return RelayResp::OkDeposit { id };
             }
-            msgs.push(StoredMsg { id: id.clone(), envelope });
-            st.save_mailbox(&token, &msgs);
+            let stored = StoredMsg { id: id.clone(), envelope };
+            if let Err(e) = st.append_mailbox(&token, &stored) {
+                return RelayResp::Err { error: format!("storage error: {e}") };
+            }
+            st.mailboxes.entry(token.clone()).or_default().push(Arc::new(stored));
             RelayResp::OkDeposit { id }
         }
         ClientReq::Poll { token, ts, sig_b64 } => {
@@ -143,7 +187,8 @@ fn handle_req(req: ClientReq, state_arc: &std::sync::Arc<std::sync::Mutex<RelayS
             if let Err(e) = ed_verify(&signer, msg.as_bytes(), &sig_b64) {
                 return RelayResp::Err { error: e };
             }
-            RelayResp::OkPoll { messages: st.load_mailbox(&token) }
+            let msgs = st.mailbox_arc(&token);
+            RelayResp::OkPoll { messages: msgs.iter().map(|m| (**m).clone()).collect() }
         }
         ClientReq::Delete { token, ids, ts, sig_b64 } => {
             if !ts_fresh(ts) {
@@ -157,11 +202,16 @@ fn handle_req(req: ClientReq, state_arc: &std::sync::Arc<std::sync::Mutex<RelayS
             if let Err(e) = ed_verify(&signer, msg.as_bytes(), &sig_b64) {
                 return RelayResp::Err { error: e };
             }
-            let msgs = st.load_mailbox(&token);
-            let kept: Vec<StoredMsg> = msgs.into_iter().filter(|m| !ids.contains(&m.id)).collect();
-            let deleted = ids.len().saturating_sub(0);
+            let drop_ids: HashSet<&str> = ids.iter().map(|s| s.as_str()).collect();
+            let kept: Vec<Arc<StoredMsg>> = st
+                .mailbox_arc(&token)
+                .iter()
+                .filter(|m| !drop_ids.contains(m.id.as_str()))
+                .cloned()
+                .collect();
             st.save_mailbox(&token, &kept);
-            RelayResp::OkDelete { deleted }
+            st.mailboxes.insert(token.clone(), kept);
+            RelayResp::OkDelete { deleted: ids.len() }
         }
     }
 }
@@ -173,6 +223,7 @@ pub async fn serve_listener(listener: TcpListener, config: RelayConfig) -> std::
     let state = std::sync::Arc::new(std::sync::Mutex::new(RelayState {
         dir: config.data_dir,
         registry,
+        mailboxes: HashMap::new(),
     }));
     loop {
         let (stream, _peer) = listener.accept().await?;

@@ -14,6 +14,9 @@ pub struct Contact {
     /// request we sent and the other side has not accepted yet.
     #[serde(default)]
     pub pending: bool,
+    /// Their profile picture (JPEG, base64url) from their contact card, if shared.
+    #[serde(default)]
+    pub pic_b64: String,
 }
 
 impl Contact {
@@ -28,6 +31,7 @@ impl Contact {
             recipient_public: card.recipient_public,
             signer_public: card.signer_public,
             pending: false,
+            pic_b64: card.pic_b64.clone(),
         }
     }
     pub fn recipient_key_id(&self) -> String {
@@ -43,6 +47,8 @@ pub struct GroupMember {
     pub userid: String,
     pub recipient_public: RecipientPublic,
     pub signer_public: SignerPublic,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pic_b64: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -65,6 +71,11 @@ impl GroupDescriptor {
         let mut clone = self.clone();
         clone.sig_ed_b64 = String::new();
         clone.sig_pq_b64 = String::new();
+        // Profile pics are excluded from the signed bytes so older clients
+        // (whose member struct has no pic field) still verify descriptors.
+        for m in clone.members.iter_mut() {
+            m.pic_b64.clear();
+        }
         serde_json::to_vec(&clone).expect("descriptor json")
     }
     pub fn member(&self, userid: &str) -> Option<&GroupMember> {
@@ -119,6 +130,9 @@ pub struct HistoryMsg {
     /// User IDs mentioned with @ in this message (for highlight/notify).
     #[serde(default)]
     pub mentions: Vec<String>,
+    /// User IDs who have read this (outgoing) message, from sealed receipts.
+    #[serde(default)]
+    pub read_by: Vec<String>,
 }
 
 /// An inbound friend request: the sender's full contact card, received in a
@@ -177,6 +191,9 @@ pub struct AppState {
     /// Inbound friend requests awaiting a decision.
     #[serde(default)]
     pub friend_requests: Vec<FriendRequest>,
+    /// My own profile picture (JPEG, base64url), shared on my contact card.
+    #[serde(default)]
+    pub profile_pic_b64: String,
 }
 
 impl Default for AppState {
@@ -196,6 +213,7 @@ impl Default for AppState {
             lock_pin_hash: None,
             lock_timeout_sec: 0,
             friend_requests: Vec::new(),
+            profile_pic_b64: String::new(),
         }
     }
 }

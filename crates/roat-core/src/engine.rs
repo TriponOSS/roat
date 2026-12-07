@@ -799,6 +799,15 @@ impl Core {
                 };
                 self.typing.remove(&key);
             }
+            "profile_update" => {
+                if let Some(card) = &inner.card {
+                    if card.userid == from && derive_userid(&card.signer_public, &card.recipient_public) == card.userid {
+                        if let Some(c) = self.state.contacts.get_mut(&from) {
+                            c.pic_b64 = card.pic_b64.clone();
+                        }
+                    }
+                }
+            }
             "friend_request" => {
                 if let Some(card) = &inner.card {
                     let valid = card.userid != self.identity.userid
@@ -1378,6 +1387,19 @@ impl Core {
     /// Send a sealed friend request (carrying my contact card) to `userid`.
     /// Works when we already know their keys (contact, or a group member
     /// from a signed descriptor); the latter creates a pending contact.
+    /// Push my current card (with profile pic) to every contact so picture
+    /// changes/removals propagate without re-exchanging cards.
+    pub async fn broadcast_profile_update(&mut self) {
+        let mut card = self.identity.card(Some(self.state.display_name.clone()));
+        card.pic_b64 = self.state.profile_pic_b64.clone();
+        let targets: Vec<String> = self.state.contacts.keys().cloned().collect();
+        for uid in targets {
+            let mut inner = Inner::new("profile_update");
+            inner.card = Some(card.clone());
+            let _ = self.send_inner_to(&uid, inner).await;
+        }
+    }
+
     pub async fn send_friend_request(&mut self, userid: &str) -> Result<()> {
         if userid == self.identity.userid {
             return Err("cannot send a friend request to yourself".into());

@@ -511,6 +511,8 @@ export default function App() {
   const [accentPresetId, setAccentPresetId] = useState(() => { try { return localStorage.getItem("roat_accent_preset") || "mono"; } catch { return "mono"; } });
   const [accentCustom, setAccentCustom] = useState(() => { try { return localStorage.getItem("roat_accent_custom") || ""; } catch { return ""; } });
   const [setupStage, setSetupStage] = useState(0);
+  const [showSetupReplay, setShowSetupReplay] = useState(false);
+  const [setupReplayStage, setSetupReplayStage] = useState(0);
   const [wizardNode, setWizardNode] = useState(() => { try { return localStorage.getItem("roat_setup_node") || ""; } catch { return ""; } });
   const [wizardHubAddr, setWizardHubAddr] = useState("");
   const [wizardHubFp, setWizardHubFp] = useState("");
@@ -575,7 +577,7 @@ export default function App() {
     });
   }
   const [gifEnabled, setGifEnabled] = useState(() => { try { return localStorage.getItem("roat_gif_enabled") !== "0"; } catch { return true; } });
-  const [gifProvider, setGifProvider] = useState<"giphy" | "tenor">(() => { try { return localStorage.getItem("roat_gif_provider") === "tenor" ? "tenor" : "giphy"; } catch { return "giphy"; } });
+  const [gifProvider, setGifProvider] = useState<"giphy" | "klippy">(() => { try { const v = localStorage.getItem("roat_gif_provider"); return v === "klippy" || v === "tenor" ? "klippy" : "giphy"; } catch { return "giphy"; } });
   const [gifApiKey, setGifApiKey] = useState(() => { try { return localStorage.getItem("roat_gif_api_key") || ""; } catch { return ""; } });
   const [showGif, setShowGif] = useState(false);
   const [gifQuery, setGifQuery] = useState("");
@@ -584,6 +586,8 @@ export default function App() {
   const [gifError, setGifError] = useState("");
   const [gifTesting, setGifTesting] = useState(false);
   const [gifTestMsg, setGifTestMsg] = useState("");
+  const [favGifs, setFavGifs] = useState<GifItem[]>(() => { try { const v = JSON.parse(localStorage.getItem("roat_fav_gifs") || "[]"); return Array.isArray(v) ? (v as unknown[]).filter((x): x is GifItem => !!x && typeof x === "object" && typeof (x as GifItem).full === "string" && !!(x as GifItem).full) : []; } catch { return []; } });
+  const [favGifUrl, setFavGifUrl] = useState("");
   const gifReqRef = useRef(0);
   const [unreadAnchor, setUnreadAnchor] = useState<string | null>(null);
   const [chatSearchIdx, setChatSearchIdx] = useState(0);
@@ -690,6 +694,7 @@ export default function App() {
   const seenMsgIdsRef = useRef<Map<string, Set<string>>>(new Map());
   const seededRef = useRef(false);
   const prevReqCountRef = useRef(0);
+  const prevUnacceptedRacksRef = useRef(0);
   const autoCheckedRef = useRef(false);
   const mentionCandidatesRef = useRef<{ userid: string; name: string }[]>([]);
 
@@ -1103,6 +1108,7 @@ export default function App() {
       }
       seenMsgIdsRef.current = map;
       prevReqCountRef.current = (snap?.friend_requests ?? []).length;
+      prevUnacceptedRacksRef.current = (snap?.racks ?? []).filter((r) => !r.accepted).length;
     };
     if (!snap || !snap.unlocked) return;
     if (!seededRef.current) {
@@ -1124,9 +1130,13 @@ export default function App() {
     const reqCount = (snap.friend_requests ?? []).length;
     const newRequest = reqCount > prevReqCountRef.current;
     prevReqCountRef.current = reqCount;
+    const unacceptedRacks = (snap.racks ?? []).filter((r) => !r.accepted).length;
+    const newRackInvite = unacceptedRacks > prevUnacceptedRacksRef.current;
+    prevUnacceptedRacksRef.current = unacceptedRacks;
     if (!notifEnabledRef.current) return;
-    if (notifSoundRef.current && (newRequest || fresh.some(({ conv }) => !(conv === selectedRef.current && focusedRef.current)))) playPop();
+    if (notifSoundRef.current && (newRequest || newRackInvite || fresh.some(({ conv }) => !(conv === selectedRef.current && focusedRef.current)))) playPop();
     if (newRequest) void fireNotify("Friend request", "Someone sent you a friend request");
+    if (newRackInvite) void fireNotify("Rack invitation", "You've been invited to a rack");
     const notifyNow = fresh.filter(({ conv }) => !(conv === selectedRef.current && focusedRef.current));
     if (notifyNow.length === 1) {
       const { conv, m } = notifyNow[0];
@@ -1493,16 +1503,16 @@ export default function App() {
   }
 
   async function fetchGifs(q: string, provider: string, key: string, limit = 24): Promise<GifItem[]> {
-    if (provider === "tenor") {
-      const endpoint = q.trim() ? "https://tenor.googleapis.com/v2/search" : "https://tenor.googleapis.com/v2/featured";
-      const url = `${endpoint}?key=${encodeURIComponent(key)}&limit=${limit}${q.trim() ? `&q=${encodeURIComponent(q.trim())}` : ""}`;
+    if (provider === "klippy") {
+      const endpoint = q.trim() ? "https://api.klippy.com/v1/gifs/search" : "https://api.klippy.com/v1/gifs/trending";
+      const url = `${endpoint}?api_key=${encodeURIComponent(key)}&per_page=${limit}${q.trim() ? `&q=${encodeURIComponent(q.trim())}` : ""}`;
       const r = await fetch(url);
-      if (!r.ok) throw new Error(`Tenor returned ${r.status}`);
-      const j = (await r.json()) as { results?: { content_description?: string; media_formats?: Record<string, { url?: string } | undefined> }[] };
-      return (j.results ?? []).map((it) => {
-        const mf = it.media_formats ?? {};
-        const full = mf.gif?.url ?? mf.tinygif?.url ?? "";
-        return { full, preview: mf.tinygif?.url ?? mf.nanogif?.url ?? full, title: it.content_description ?? "GIF" };
+      if (!r.ok) throw new Error(`Klippy returned ${r.status}`);
+      const j = (await r.json()) as { data?: { title?: string; images?: Record<string, { url?: string } | undefined> }[] };
+      return (j.data ?? []).map((it) => {
+        const imgs = it.images ?? {};
+        const full = imgs.downsized?.url ?? imgs.fixed_height?.url ?? imgs.original?.url ?? "";
+        return { full, preview: imgs.fixed_height_small?.url ?? imgs.downsized?.url ?? full, title: it.title ?? "GIF" };
       }).filter((g) => g.full);
     }
     const endpoint = q.trim() ? "https://api.giphy.com/v1/gifs/search" : "https://api.giphy.com/v1/gifs/trending";
@@ -1533,30 +1543,20 @@ export default function App() {
     }
   }
 
-  async function sendGif(g: GifItem) {
-    try {
-      const resp = await fetch(g.full);
-      if (!resp.ok) throw new Error(`GIF download failed (${resp.status})`);
-      let blob = await resp.blob();
-      if (blob.size > MAX_FILE && g.preview && g.preview !== g.full) {
-        const r2 = await fetch(g.preview);
-        if (r2.ok) {
-          const b2 = await r2.blob();
-          if (b2.size < blob.size) blob = b2;
-        }
-      }
-      if (blob.size > MAX_FILE) {
-        showToast(`That GIF is too large to send (max ${fmtBytes(MAX_FILE)})`);
-        return;
-      }
-      const b64 = await blobToB64(blob);
-      setPendingFiles((v) => [...v, { name: `gif-${Date.now()}.gif`, mime: "image/gif", size: blob.size, data_b64: b64 }].slice(0, 10));
-      setShowGif(false);
-      showToast("GIF attached — press send");
-      composerRef.current?.focus();
-    } catch {
-      showToast("Could not load that GIF");
-    }
+  function toggleFavGif(g: GifItem) {
+    setFavGifs((prev) => {
+      const exists = prev.some((x) => x.full === g.full);
+      const next = exists ? prev.filter((x) => x.full !== g.full) : [{ full: g.full, preview: g.preview || g.full, title: g.title || "Favorite" }, ...prev].slice(0, 48);
+      try { localStorage.setItem("roat_fav_gifs", JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }
+
+  function insertGifLink(g: GifItem) {
+    const pre = composer && !/\s$/.test(composer) ? " " : "";
+    insertEmoji(`${pre}${g.full} `);
+    setShowGif(false);
+    showToast("GIF link added — press send");
   }
 
   async function testGifKey() {
@@ -2020,6 +2020,28 @@ export default function App() {
     setGroupMembers((r?.members ?? []).filter((u) => u !== snap?.userid && contacts.some((c) => c.userid === u)));
     setGroupName("");
     setModal("group");
+  }
+
+  function openSetupReplay() {
+    setWizardNode((snap?.nodes ?? []).join(","));
+    const hub = (snap?.hubs ?? [])[0] ?? "";
+    const [addr, fp] = hub.split("@");
+    setWizardHubAddr(addr ?? "");
+    setWizardHubFp(fp ?? "");
+    setSetupReplayStage(0);
+    setShowSetupReplay(true);
+    setModal(null);
+  }
+
+  async function applyReplayNetwork() {
+    try {
+      if (wizardNode.trim()) await call("set_relays", { addrsCsv: wizardNode.trim() });
+      const h = wizardHubAddr.trim();
+      if (h) await call("set_hubs", { csv: wizardHubFp.trim() ? `${h}@${wizardHubFp.trim()}` : h });
+      showToast("Network settings saved");
+    } catch (e) { setError(String(e)); }
+    await refresh();
+    setSetupReplayStage(2);
   }
 
   async function markAllRead() {
@@ -2498,6 +2520,9 @@ export default function App() {
                         {rUnread > 0 && <span className="badge-pop badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-bold flex items-center justify-center shrink-0">{rUnread}</span>}
                         <span className="text-[#737373] text-xs shrink-0">{expanded ? "▾" : "▸"}</span>
                       </button>
+                      {!rack.accepted && rack.members.includes(snap.userid ?? "") && (
+                        <button className="btn-primary !py-0.5 !px-2.5 !text-[11px] shrink-0" disabled={busy} onClick={() => void act(async () => { await call("accept_rack", { rackId: rack.rack_id }); }, "Joined rack")}>Join</button>
+                      )}
                       <button className="icon-btn !w-7 !h-7 shrink-0" title="Rack info" onClick={() => openRackInfo(rack.rack_id)}><FiInfo size={15} /></button>
                     </div>
                     {expanded && rack.groups.map((rg) => {
@@ -2742,9 +2767,22 @@ export default function App() {
                     </div>
                   </div>
                   <div className="overflow-y-auto max-h-[300px] px-2.5 pb-2.5 min-h-[140px]">
+                    {favGifs.length > 0 && (
+                      <>
+                        <p className="text-[10px] font-bold tracking-[0.12em] text-[#8a8a8a] uppercase pt-1 pb-1.5 m-0">Favorites — no API key needed</p>
+                        <div className="grid grid-cols-2 gap-2 pb-2.5">
+                          {favGifs.map((g) => (
+                            <button key={g.full} title={g.title} onClick={() => insertGifLink(g)} className="rounded-md overflow-hidden hover:scale-[1.02] transition-transform block w-full">
+                              <img src={g.preview} alt={g.title} loading="lazy" className="w-full aspect-video object-cover block" />
+                            </button>
+                          ))}
+                        </div>
+                        <div className="h-px bg-white/[0.06] my-1" />
+                      </>
+                    )}
                     {!gifApiKey ? (
                       <div className="flex flex-col items-center gap-3 py-6 text-center">
-                        <p className="text-sm text-[#8a8a8a] m-0 leading-relaxed max-w-[280px]">Add your {gifProvider === "tenor" ? "Tenor" : "GIPHY"} API key in Settings to search GIFs. Free keys take a minute to get.</p>
+                        <p className="text-sm text-[#8a8a8a] m-0 leading-relaxed max-w-[280px]">Add your {gifProvider === "klippy" ? "Klippy" : "GIPHY"} API key in Settings to search GIFs. Free keys take a minute to get.</p>
                         <button className="btn-primary" style={{ padding: "8px 14px" }} onClick={() => { setShowGif(false); setModal("settings"); setSettingsTab("gifs"); }}>Open GIF settings</button>
                       </div>
                     ) : gifLoading ? (
@@ -2761,15 +2799,18 @@ export default function App() {
                     ) : (
                       <div className="grid grid-cols-2 gap-2">
                         {gifResults.map((g) => (
-                          <button key={g.full} title={g.title} onClick={() => void sendGif(g)} className="rounded-md overflow-hidden hover:scale-[1.02] transition-transform">
-                            <img src={g.preview} alt={g.title} loading="lazy" className="w-full aspect-video object-cover block" />
-                          </button>
+                          <div key={g.full} className="relative group/gif">
+                            <button title={g.title} onClick={() => insertGifLink(g)} className="rounded-md overflow-hidden hover:scale-[1.02] transition-transform block w-full">
+                              <img src={g.preview} alt={g.title} loading="lazy" className="w-full aspect-video object-cover block" />
+                            </button>
+                            <button title={favGifs.some((x) => x.full === g.full) ? "Remove from favorites" : "Save to favorites"} onClick={() => { const isFav = favGifs.some((x) => x.full === g.full); toggleFavGif(g); showToast(isFav ? "Removed from favorites" : "Saved to favorites"); }} className={`absolute top-1 right-1 w-6 h-6 rounded-full text-[13px] flex items-center justify-center transition-all ${favGifs.some((x) => x.full === g.full) ? "bg-[#e5e5e5] text-black opacity-100" : "bg-black/60 text-white opacity-0 group-hover/gif:opacity-100"}`}>★</button>
+                          </div>
                         ))}
                       </div>
                     )}
                   </div>
                   <div className="h-9 shrink-0 border-t border-white/[0.06] flex items-center px-2.5 text-[11px] text-[#737373]">
-                    Powered by {gifProvider === "tenor" ? "Tenor" : "GIPHY"} · attaches as GIF ≤512 KB
+                    Powered by {gifProvider === "klippy" ? "Klippy" : "GIPHY"} · sends as link, previews inline
                   </div>
                 </div>
               )}
@@ -3071,6 +3112,91 @@ export default function App() {
         </div>
       )}
 
+      {showSetupReplay && (
+        <div className={`fixed inset-0 z-[70] bg-[#111111] flex items-center justify-center overflow-hidden p-4 ${theme === "light" ? "theme-light" : ""}`}>
+          <div className="absolute inset-0 flex items-center justify-center opacity-70 pointer-events-none"><Rings /></div>
+          <div className="relative w-[480px] max-w-[94vw] rounded-md bg-[#1a1a1a] p-8 shadow-[0_24px_70px_rgba(0,0,0,0.55)] ring-1 ring-white/[0.06] flex flex-col gap-4 fade-up max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center gap-4">
+              <img src="/logo.png" alt="roat logo" className="w-12 h-12 rounded-md shadow-lg select-none" />
+              <div>
+                <h1 className="font-display font-bold text-[28px] leading-none m-0">roat</h1>
+                <p className="text-[#8a8a8a] text-[13px] m-0 mt-1">First-time setup</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 justify-center" aria-hidden="true">
+              {[0, 1, 2].map((i) => (<span key={i} className={`h-1.5 rounded-full transition-all duration-300 ${i <= setupReplayStage ? "w-6 badge-accent" : "w-1.5 bg-white/20"}`} />))}
+            </div>
+            {setupReplayStage === 0 && (
+              <>
+                <h2 className="font-display font-bold text-[22px] m-0">Make it yours</h2>
+                <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Theme, accent, wallpaper and font — same choices as the welcome flow, applied instantly.</p>
+                <label className="text-[13px] font-bold text-[#d4d4d4]">Theme</label>
+                <div className="flex bg-[#111111] rounded-md p-0.5 self-start">
+                  {([["dark", "Dark"], ["light", "Light"]] as const).map(([v, l]) => (
+                    <button key={v} onClick={() => setTheme(v)} className={`px-4 py-1.5 rounded text-sm font-semibold transition-colors ${theme === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
+                  ))}
+                </div>
+                <label className="text-[13px] font-bold text-[#d4d4d4]">Accent color</label>
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  {ACCENT_PRESETS.map((p) => (
+                    <button key={p.id} title={p.name} onClick={() => { setAccentPresetId(p.id); setAccentCustom(""); }} className={`w-9 h-9 rounded-full transition-transform hover:scale-110 ${!accentCustom && accentPresetId === p.id ? "ring-2 ring-white/80 ring-offset-2 ring-offset-[#1a1a1a]" : ""}`} style={{ background: p.accent }} />
+                  ))}
+                  <label className="flex items-center gap-2 text-sm cursor-pointer ml-1"><input type="color" title="Custom accent" value={accentCustom || "#38bdf8"} onChange={(e) => setAccentCustom(e.target.value)} className="w-9 h-9 rounded-full cursor-pointer bg-transparent border border-white/20 p-0.5" /> Custom</label>
+                </div>
+                <label className="text-[13px] font-bold text-[#d4d4d4]">Chat wallpaper</label>
+                <div className="flex bg-[#111111] rounded-md p-0.5 self-start flex-wrap">
+                  {([["dots", "Dots"], ["grid", "Grid"], ["matrix", "Matrix"], ["gradient", "Gradient"], ["none", "None"]] as const).map(([v, l]) => (
+                    <button key={v} onClick={() => setWallpaperPattern(v)} className={`px-3 py-1.5 rounded text-sm font-semibold transition-colors ${wallpaperPattern === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
+                  ))}
+                </div>
+                <label className="text-[13px] font-bold text-[#d4d4d4]">Font</label>
+                <div className="flex bg-[#111111] rounded-md p-0.5 self-start flex-wrap">
+                  {FONT_OPTIONS.map((f) => (
+                    <button key={f.id} onClick={() => setFontId(f.id)} style={{ fontFamily: f.stack }} className={`px-3 py-1.5 rounded text-sm font-semibold transition-colors ${fontId === f.id ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{f.name}</button>
+                  ))}
+                </div>
+                <button className="btn-primary w-full" style={{ padding: "12px 18px" }} onClick={() => setSetupReplayStage(1)}>Continue</button>
+              </>
+            )}
+            {setupReplayStage === 1 && (
+              <>
+                <h2 className="font-display font-bold text-[22px] m-0">Connect to the network</h2>
+                <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Relay nodes store your sealed mailboxes; hubs list live nodes. Comma-separate multiple nodes.</p>
+                <label className="text-[13px] font-bold text-[#d4d4d4]">Relay node(s)</label>
+                <input className="field font-mono !text-[13px]" placeholder="host:port or https://relay.example.workers.dev" value={wizardNode} onChange={(e) => setWizardNode(e.target.value)} />
+                <label className="text-[13px] font-bold text-[#d4d4d4]">Hub directory</label>
+                <input className="field font-mono !text-[13px]" placeholder="hub.example:4002" value={wizardHubAddr} onChange={(e) => setWizardHubAddr(e.target.value)} />
+                <input className="field font-mono !text-[13px]" placeholder="Hub fingerprint (recommended)" value={wizardHubFp} onChange={(e) => setWizardHubFp(e.target.value)} />
+                <div className="flex gap-2 items-center">
+                  <button className="btn-ghost" onClick={() => setSetupReplayStage(0)}>Back</button>
+                  <span className="flex-1" />
+                  <button className="btn" onClick={() => setSetupReplayStage(2)}>Skip</button>
+                  <button className="btn-primary" disabled={busy} onClick={() => void applyReplayNetwork()}>Apply & continue</button>
+                </div>
+              </>
+            )}
+            {setupReplayStage === 2 && (
+              <>
+                <h2 className="font-display font-bold text-[22px] m-0 text-center">Your identity card</h2>
+                <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed text-center">Share it so others can add you and see your profile picture.</p>
+                <div className="flex justify-center py-1">
+                  <IdentityCard name={snap.display_name || "roat user"} userid={snap.userid ?? ""} senderKeyId={snap.sender_key_id} picB64={snap.profile_pic_b64} />
+                </div>
+                <div className="flex gap-2">
+                  <button className="btn flex-1 justify-center" onClick={() => void (async () => { try { const c = await call<string>("export_card"); void navigator.clipboard.writeText(c); showToast("Contact card copied"); } catch (e) { setError(String(e)); } })()}><FiCopy size={15} /> Copy card</button>
+                  <button className="btn flex-1 justify-center" onClick={() => { void navigator.clipboard.writeText(snap.userid ?? ""); showToast("User ID copied"); }}>Copy user ID</button>
+                </div>
+                <button className="btn-primary w-full" style={{ padding: "12px 18px", fontSize: 16 }} onClick={() => setShowSetupReplay(false)}>Done</button>
+              </>
+            )}
+            {setupReplayStage < 2 && (
+              <button className="btn-ghost justify-center" onClick={() => setShowSetupReplay(false)}>Skip setup</button>
+            )}
+          </div>
+          {errEl}{toastEl}
+        </div>
+      )}
+
       {showRackInfo && infoRackState && (
         <aside className="pane-in w-[320px] shrink-0 bg-[#1a1a1a] border-l border-white/[0.06] flex flex-col min-h-0">
           <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06] shrink-0">
@@ -3190,7 +3316,7 @@ export default function App() {
 
       {modal && (
         <div className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => { setModal(null); setGroupForRack(null); }}>
-          <div className={`${modal === "settings" ? "w-[900px] h-[660px] overflow-hidden" : "w-[480px] overflow-y-auto"} max-w-[96vw] max-h-[94vh] rounded-xl bg-[#1a1a1a] panel-grad p-6 shadow-2xl ring-1 ring-white/[0.06] flex flex-col gap-3 fade-in`} onClick={(e) => e.stopPropagation()}>
+          <div className={`${modal === "settings" ? "w-[1080px] h-[760px] overflow-hidden" : "w-[480px] overflow-y-auto"} max-w-[96vw] max-h-[94vh] rounded-xl bg-[#1a1a1a] panel-grad p-6 shadow-2xl ring-1 ring-white/[0.06] flex flex-col gap-3 fade-in`} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-[19px] m-0">
                 {modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "forward" ? "Forward message" : modal === "info" ? "Info" : modal === "group" ? "Create group" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : modal === "profile" ? "Profile" : modal === "rack" ? "New rack" : "Settings"}
@@ -3387,7 +3513,7 @@ export default function App() {
             )}
             {modal === "settings" && (
                 <div className="flex gap-5 flex-1 min-h-0">
-                <div className="w-52 shrink-0 flex flex-col gap-1 overflow-y-auto min-h-0 pr-1 pb-2">
+                <div className="w-56 shrink-0 flex flex-col gap-1 overflow-y-auto min-h-0 pr-1 pb-2">
                 <div className="relative mb-3 sticky top-0 z-10 sidebar-search pb-2">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#737373] pointer-events-none"><FiSearch size={14} /></span>
                   <input className="field !bg-[#262626]" style={{ paddingLeft: 34 }} placeholder="Search settings..." value={settingsSearch} onChange={(e) => setSettingsSearch(e.target.value)} />
@@ -3602,25 +3728,42 @@ export default function App() {
                 <div className="flex items-center justify-between gap-4 py-1">
                   <div><p className="text-sm font-semibold m-0">Provider</p><p className="text-[#737373] text-xs m-0 mt-0.5">Where GIF searches go</p></div>
                   <div className="flex bg-[#1a1a1a] rounded-md p-0.5 shrink-0">
-                    {([["giphy", "GIPHY"], ["tenor", "Tenor"]] as const).map(([v, l]) => (
+                    {([["giphy", "GIPHY"], ["klippy", "Klippy"]] as const).map(([v, l]) => (
                       <button key={v} onClick={() => setGifProvider(v)} className={`px-3.5 py-1.5 rounded text-sm font-semibold transition-colors ${gifProvider === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
                     ))}
                   </div>
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <label className="text-[13px] font-bold text-[#d4d4d4]">API key</label>
-                <input className="field font-mono !text-[13px]" type="password" autoComplete="off" placeholder={gifProvider === "tenor" ? "Tenor API key" : "GIPHY API key"} value={gifApiKey} onChange={(e) => setGifApiKey(e.target.value)} />
+                <input className="field font-mono !text-[13px]" type="password" autoComplete="off" placeholder={gifProvider === "klippy" ? "Klippy API key" : "GIPHY API key"} value={gifApiKey} onChange={(e) => setGifApiKey(e.target.value)} />
                 <p className="text-[#737373] text-xs m-0 leading-relaxed">
-                  Stored only on this device and sent only to {gifProvider === "tenor" ? "Tenor" : "GIPHY"} when you search. Get a free key:{" "}
+                  Stored only on this device and sent only to {gifProvider === "klippy" ? "Klippy" : "GIPHY"} when you search. Get a free key:{" "}
                   <a href="https://developers.giphy.com" target="_blank" rel="noreferrer" className="md-link">GIPHY</a>
                   {" · "}
-                  <a href="https://developers.tenor.com" target="_blank" rel="noreferrer" className="md-link">Tenor</a>
+                  <a href="https://www.klippy.com/api" target="_blank" rel="noreferrer" className="md-link">Klippy</a>
                 </p>
                 <div className="flex gap-2 items-center">
                   <button className="btn" disabled={!gifApiKey || gifTesting} onClick={() => void testGifKey()}>{gifTesting ? "Testing..." : "Test connection"}</button>
                   {gifTestMsg && <span className="text-xs text-[#8a8a8a]">{gifTestMsg}</span>}
                 </div>
-                <p className="text-[#737373] text-xs m-0 leading-relaxed">Sent GIFs must be ≤512 KB (relay limit); the picker falls back to a smaller rendition when possible. Without a key, the picker stays off.</p>
+                <p className="text-[#737373] text-xs m-0 leading-relaxed">GIFs are sent as links and preview inline in the chat — no download, no size limit. Favorites below work without any API key.</p>
+                <div className="h-px bg-white/[0.06]" />
+                <label className="text-[13px] font-bold text-[#d4d4d4]">Favorite GIFs</label>
+                <p className="text-[#737373] text-xs m-0 leading-relaxed">Saved on this device — usable in the picker anytime, no API key needed. Star a search result to save it here, or add a direct GIF/image URL:</p>
+                <div className="flex gap-2">
+                  <input className="field font-mono !text-xs flex-1 min-w-0" placeholder="https://…/fun.gif" value={favGifUrl} onChange={(e) => setFavGifUrl(e.target.value)} />
+                  <button className="btn !py-1.5 !text-sm shrink-0" disabled={!favGifUrl.trim()} onClick={() => { const u = favGifUrl.trim(); if (mediaKind(u) !== "image") { showToast("Paste a direct GIF/image URL"); return; } toggleFavGif({ full: u, preview: u, title: "Favorite" }); setFavGifUrl(""); showToast("Saved to favorites"); }}>Add</button>
+                </div>
+                {favGifs.length > 0 && (
+                  <div className="grid grid-cols-4 gap-2">
+                    {favGifs.map((g) => (
+                      <div key={g.full} className="relative group/fav">
+                        <img src={g.preview} alt={g.title} className="w-full aspect-video object-cover rounded-md block" loading="lazy" />
+                        <button className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/60 text-white text-xs flex items-center justify-center opacity-0 group-hover/fav:opacity-100 transition-opacity" title="Remove favorite" onClick={() => toggleFavGif(g)}>✕</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 </>)}
                 {settingsTab === "chats" && (<>
                 <div className="flex items-center justify-between gap-4 py-1">
@@ -3692,6 +3835,10 @@ export default function App() {
                 {settingsTab === "advanced" && (<>
                 <label className="text-[13px] font-bold text-[#d4d4d4] mt-2">Advanced</label>
                 <div className="bg-[#111111] rounded-md p-4 flex flex-col gap-3">
+                  <p className="font-bold text-sm m-0">First-time setup</p>
+                  <p className="text-[#737373] text-xs m-0 leading-relaxed">Replay the welcome flow: theme, accent, wallpaper, font, network nodes/hubs, and your identity card.</p>
+                  <button className="btn self-start" onClick={openSetupReplay}>Open first-time setup</button>
+                  <div className="h-px bg-white/10 my-1" />
                   <p className="font-bold text-sm m-0">Backup</p>
                   <p className="text-[#737373] text-xs m-0 leading-relaxed">Export your encrypted state file to Downloads. Keep it with your recovery phrase: the backup alone cannot unlock without it.</p>
                   <button className="btn self-start" disabled={busy} onClick={() => void act(async () => { const r = await call<{ path: string }>("export_state_backup"); showToast(`Backup saved: ${r.path}`); })}>Export backup</button>

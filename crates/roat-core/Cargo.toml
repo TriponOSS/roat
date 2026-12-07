@@ -13,7 +13,7 @@ getrandom = "0.3"
 hkdf = "0.12"
 # HTTPS relay transport for Worker nodes (https://… addrs in send_req).
 # rustls+ring: no aws-lc/openssl native build surprises.
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "json", "gzip", "brotli"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

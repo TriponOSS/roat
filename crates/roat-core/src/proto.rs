@@ -264,28 +264,53 @@ pub async fn fetch_latest_release() -> BoxResult<LatestRelease> {
     })
 }
 
-/// Stream a release asset to `dest` (used by the in-app updater). Returns
-/// the number of bytes written.
+/// Separate client for release-asset downloads: the shared 30s total
+/// timeout would abort an ~90 MB download on a slow link mid-body
+/// ("error decoding response body"). Downloads get 10 minutes instead.
+fn download_client() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(15))
+            .timeout(std::time::Duration::from_secs(600))
+            .user_agent(concat!("roat/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .expect("reqwest download client")
+    })
+}
+
+/// Stream a release asset to `dest` (used by the in-app updater), retrying
+/// a few times on transient mid-body failures. Returns bytes written.
 pub async fn download_to_file(url: &str, dest: &std::path::Path) -> BoxResult<u64> {
     use tokio::io::AsyncWriteExt;
-    let mut resp = http_client()
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("connect {url}: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("download failed: HTTP {}", resp.status()));
+    let mut last_err = String::new();
+    for _attempt in 0..3 {
+        let attempt = async {
+            let mut resp = download_client()
+                .get(url)
+                .send()
+                .await
+                .map_err(|e| format!("connect {url}: {e}"))?;
+            if !resp.status().is_success() {
+                return Err(format!("download failed: HTTP {}", resp.status()));
+            }
+            let mut file = tokio::fs::File::create(dest)
+                .await
+                .map_err(|e| format!("create {}: {e}", dest.display()))?;
+            let mut total: u64 = 0;
+            while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+                total += chunk.len() as u64;
+                file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+            }
+            file.flush().await.map_err(|e| e.to_string())?;
+            Ok::<u64, String>(total)
+        };
+        match attempt.await {
+            Ok(n) => return Ok(n),
+            Err(e) => last_err = e,
+        }
     }
-    let mut file = tokio::fs::File::create(dest)
-        .await
-        .map_err(|e| format!("create {}: {e}", dest.display()))?;
-    let mut total: u64 = 0;
-    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
-        total += chunk.len() as u64;
-        file.write_all(&chunk).await.map_err(|e| e.to_string())?;
-    }
-    file.flush().await.map_err(|e| e.to_string())?;
-    Ok(total)
+    Err(last_err)
 }
 
 /// Same ClientReq/RelayResp JSON as the TCP path, over HTTP(S). The Worker

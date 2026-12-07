@@ -1218,7 +1218,7 @@ async fn check_updates() -> Result<Value, String> {
 
 #[tauri::command]
 fn open_external(url: String) -> Result<(), String> {
-    if !["https://github.com/TriponOSS/roat/", "https://developers.giphy.com/", "https://developers.tenor.com/"].iter().any(|p| url.starts_with(p)) {
+    if !["https://github.com/TriponOSS/roat/", "https://developers.giphy.com/", "https://www.klippy.com/"].iter().any(|p| url.starts_with(p)) {
         return Err("only allowlisted https links are allowed".into());
     }
     let mut cmd = if cfg!(target_os = "windows") {
@@ -1374,7 +1374,6 @@ async fn update_now(app: tauri::AppHandle) -> Result<String, String> {
 }
 
 #[tauri::command]
-#[tauri::command]
 async fn create_rack(
     state: tauri::State<'_, SharedState>,
     name: String,
@@ -1526,6 +1525,7 @@ async fn set_profile_pic(    state: tauri::State<'_, SharedState>,
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
     core.state.profile_pic_b64 = pic_b64;
+    core.broadcast_profile_update().await;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }

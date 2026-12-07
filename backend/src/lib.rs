@@ -1234,6 +1234,11 @@ fn open_external(url: String) -> Result<(), String> {
         c.arg(&url);
         c
     };
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: never flash a terminal
+    }
     cmd.spawn().map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -1314,6 +1319,8 @@ fn install_update(app: &tauri::AppHandle, dest: &std::path::Path, asset_name: &s
             c.arg("/S");
             c
         };
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: never flash a terminal
         cmd.spawn().map_err(|e| format!("launch installer failed: {e}"))?;
         app.exit(0);
     }

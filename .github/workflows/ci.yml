@@ -26,7 +26,7 @@ jobs:
 
       - name: Version sync (Cargo workspace vs tauri.conf.json)
         run: |
-          CARGO_V=$(python3 -c "import re; t=open('Cargo.toml').read(); m=re.search(r'\[workspace\.package\][^\[]*?version = \"([^\"]+)\"', t, re.S); print(m.group(1))")
+          CARGO_V=$(python3 -c "import re; t=open('Cargo.toml').read(); m=re.search(r'\[workspace\.package\][^\[]*?\nversion = \"([^\"]+)\"', t, re.S); print(m.group(1))")
           TAURI_V=$(python3 -c "import json; print(json.load(open('backend/tauri.conf.json'))['version'])")
           echo "cargo=$CARGO_V tauri=$TAURI_V"
           test "$CARGO_V" = "$TAURI_V"

@@ -57,7 +57,10 @@ async fn rack_sync_and_hostile_paths() {
     );
 
     // --- rack invite / accept preserves pending until Join ---
-    let rid = alice.create_rack("crew", &[bu.clone()]).await.unwrap();
+    let rid = alice
+        .create_rack("crew", std::slice::from_ref(&bu))
+        .await
+        .unwrap();
     bob.poll_all().await.unwrap();
     assert!(
         bob.state
@@ -71,7 +74,10 @@ async fn rack_sync_and_hostile_paths() {
     alice.poll_all().await.unwrap(); // rack_accepted processed
 
     // --- channel added to rack; adding a rack member syncs them into it ---
-    let gid = alice.create_group("announce", &[bu.clone()]).await.unwrap();
+    let gid = alice
+        .create_group("announce", std::slice::from_ref(&bu))
+        .await
+        .unwrap();
     bob.poll_all().await.unwrap();
     bob.accept_group(&gid).unwrap();
     alice.add_group_to_rack(&rid, &gid).await.unwrap();
@@ -163,7 +169,7 @@ async fn rack_sync_and_hostile_paths() {
 
     // --- forged descriptor: member tries to seize ownership of a group ---
     let gid2 = alice
-        .create_group("real group", &[bu.clone()])
+        .create_group("real group", std::slice::from_ref(&bu))
         .await
         .unwrap();
     bob.poll_all().await.unwrap();

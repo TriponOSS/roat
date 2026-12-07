@@ -99,6 +99,7 @@ const SETTINGS_META: Record<SettingsTab, { title: string; desc: string }> = {
 interface Contact { userid: string; name: string; pending?: boolean; pic_b64?: string; recipient_key_id?: string; sender_key_id?: string; relay_addr?: string | null; relay_state?: string }
 interface GroupMemberDetail { userid: string; recipient_key_id: string; sender_key_id: string; pic_b64?: string }
 interface Group { group_id: string; name: string; accepted: boolean; members: string[]; members_detail?: GroupMemberDetail[]; owner_userid: string; revision: number; relay_state?: string }
+interface Rack { rack_id: string; name: string; owner_userid: string; revision: number; accepted: boolean; members: string[]; members_detail?: { userid: string; pic_b64?: string }[]; groups: { group_id: string; name: string }[] }
 interface FriendRequest { userid: string; name: string; ts: number; pic_b64?: string; recipient_key_id?: string; sender_key_id?: string }
 interface GifItem { preview: string; full: string; title: string }
 interface FileData { name: string; mime: string; size: number; data_b64: string }
@@ -120,6 +121,7 @@ interface Snapshot {
   pinned?: string[]; archived?: string[]; typing?: string[]; auto_available?: boolean;
   friend_requests?: FriendRequest[];
   profile_pic_b64?: string;
+  racks?: Rack[];
   ui_locked?: boolean; lock_enabled?: boolean; lock_timeout_sec?: number;
 }
 interface PendingFile { name: string; mime: string; size: number; data_b64: string }
@@ -229,6 +231,15 @@ function isNewerVersion(latest: string, current: string): boolean {
 // Attachment payloads are stored base64url, but <img> data URLs need the
 // standard alphabet — WebKitGTK (Linux) rejects `-`/`_` in data URLs while
 // Chromium (Windows) accepts them. Normalize here at render time.
+function mediaKind(url: string): "image" | "video" | null {
+  try {
+    const u = new URL(url.startsWith("www.") ? `https://${url}` : url);
+    const p = u.pathname.toLowerCase();
+    if (/\.(gif|png|jpe?g|webp|avif)$/.test(p)) return "image";
+    if (/\.(mp4|webm|mov)$/.test(p)) return "video";
+  } catch { /* not a URL */ }
+  return null;
+}
 function dataUrl(mime: string, b64: string): string {
   let s = b64.replace(/-/g, "+").replace(/_/g, "/");
   while (s.length % 4) s += "=";
@@ -262,6 +273,13 @@ function inkFor(hex: string): string {
   return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.62 ? "#111111" : "#ffffff";
 }
 interface AccentPreset { id: string; name: string; accent: string; ink: string; own: string; ownLight: string }
+const FONT_OPTIONS: { id: string; name: string; stack: string }[] = [
+  { id: "manrope", name: "Manrope", stack: '"Manrope", ui-sans-system, system-ui, sans-serif' },
+  { id: "system", name: "System", stack: 'ui-sans-system, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif' },
+  { id: "serif", name: "Serif", stack: 'Georgia, "Times New Roman", serif' },
+  { id: "mono", name: "Mono", stack: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' },
+  { id: "rounded", name: "Rounded", stack: 'ui-rounded, "SF Pro Rounded", "Segoe UI Rounded", system-ui, sans-serif' },
+];
 const ACCENT_PRESETS: AccentPreset[] = [
   { id: "mono", name: "Mono", accent: "#e5e5e5", ink: "#111111", own: "#3d3d3d", ownLight: "#dcdce2" },
   { id: "matrix", name: "Matrix", accent: "#2fe673", ink: "#04150a", own: "#14532d", ownLight: "#b9f5cd" },
@@ -449,7 +467,7 @@ function Rings({ small = false }: { small?: boolean }) {
 }
 
 
-type Modal = "card" | "add" | "settings" | "info" | "forward" | "group" | "addnode" | "addhub" | "profile" | null;
+type Modal = "card" | "add" | "settings" | "info" | "forward" | "group" | "addnode" | "addhub" | "profile" | "rack" | null;
 type SettingsTab = "general" | "appearance" | "chats" | "notifications" | "gifs" | "lock" | "network" | "security" | "advanced" | "updates" | "about";
 type CtxMenu = { x: number; y: number; kind: "msg" | "chat"; conv: string; msg?: Msg } | null;
 const REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "😡", "🔥", "👏", "💀", "💯"];
@@ -572,6 +590,22 @@ export default function App() {
   const [shortcodeToken, setShortcodeToken] = useState<string | null>(null);
   const [shortcodeIdx, setShortcodeIdx] = useState(0);
   const [hidePreviews, setHidePreviews] = useState(() => { try { return localStorage.getItem("roat_hide_previews") === "1"; } catch { return false; } });
+  const [infoRack, setInfoRack] = useState("");
+  const [showRackInfo, setShowRackInfo] = useState(false);
+  const [expandedRacks, setExpandedRacks] = useState<Record<string, boolean>>({});
+  const [rackNameDraft, setRackNameDraft] = useState("");
+  const [rackGroupSel, setRackGroupSel] = useState<string[]>([]);
+  const [rackMemberSel, setRackMemberSel] = useState<string[]>([]);
+  const [rackRemoveArm, setRackRemoveArm] = useState<string | null>(null);
+  const [rackMemberRemoveArm, setRackMemberRemoveArm] = useState<string | null>(null);
+  const [rackLeaveArmed, setRackLeaveArmed] = useState(false);
+  const [rackName, setRackName] = useState("");
+  const [rackMembers, setRackMembers] = useState<string[]>([]);
+  const [rackGroupsSel, setRackGroupsSel] = useState<string[]>([]);
+  const [groupForRack, setGroupForRack] = useState<string | null>(null);
+  const [convertArmed, setConvertArmed] = useState(false);
+  const [fontId, setFontId] = useState(() => { try { return localStorage.getItem("roat_font") || "manrope"; } catch { return "manrope"; } });
+  const [bgImage, setBgImage] = useState(() => { try { return localStorage.getItem("roat_bg_image") || ""; } catch { return ""; } });
   const [seenByFor, setSeenByFor] = useState<string | null>(null);
   const [reactTarget, setReactTarget] = useState<{ conv: string; id: string } | null>(null);
   const [showSwitcher, setShowSwitcher] = useState(false);
@@ -633,6 +667,7 @@ export default function App() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const profilePicInputRef = useRef<HTMLInputElement>(null);
+  const bgInputRef = useRef<HTMLInputElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const dragCounter = useRef(0);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -779,6 +814,7 @@ export default function App() {
       const g = snap?.groups?.find((x) => `group:${x.group_id}` === infoConv);
       setRenameDraft(g?.name ?? "");
       setLeaveArmed(false);
+      setConvertArmed(false);
       setAddMembersSel([]);
       setRemoveFor(null);
       setGroupCardText("");
@@ -862,6 +898,13 @@ export default function App() {
     } catch { /* ignore */ }
   }, [accentPresetId, accentCustom]);
 
+  // Font family (Appearance): publish --font-sans + persist.
+  useEffect(() => {
+    const opt = FONT_OPTIONS.find((f) => f.id === fontId) ?? FONT_OPTIONS[0];
+    document.documentElement.style.setProperty("--font-sans", opt.stack);
+    try { localStorage.setItem("roat_font", fontId); } catch { /* ignore */ }
+  }, [fontId]);
+
   // Low-end mode flag for MatrixRain (checked via window) + persistence.
   useEffect(() => {
     (window as unknown as { __roatLowEnd?: boolean }).__roatLowEnd = lowEnd;
@@ -883,6 +926,7 @@ export default function App() {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
       setModal(null);
+      setGroupForRack(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -1568,6 +1612,30 @@ export default function App() {
     try { rec.recorder.stop(); } catch { /* already stopped */ }
   }
 
+  async function uploadBgImage(file: File) {
+    try {
+      const bitmap = await createImageBitmap(file);
+      const maxDim = 1600;
+      const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const url = canvas.toDataURL("image/jpeg", 0.78);
+      setBgImage(url);
+      try {
+        localStorage.setItem("roat_bg_image", url);
+        showToast("Background image set");
+      } catch {
+        showToast("Background applied for this session only (too large to save)");
+      }
+    } catch {
+      showToast("Could not read that image");
+    }
+  }
+
   async function toggleReaction(conv: string, m: Msg, emoji: string) {
     const own = snap?.userid ? m.reactions?.[snap.userid] : undefined;
     const next = own === emoji ? "" : emoji;
@@ -1826,6 +1894,10 @@ export default function App() {
   // ---------- main ----------
   const contacts = snap.contacts ?? [];
   const groups = snap.groups ?? [];
+  const racks = snap.racks ?? [];
+  const racksSorted = [...racks].sort((a, b) => a.name.localeCompare(b.name));
+  const rackedGroupIds = new Set(racks.filter((r) => r.accepted).flatMap((r) => r.groups.map((g) => g.group_id)));
+  const infoRackState = racks.find((r) => r.rack_id === infoRack);
   const pinnedSet = new Set(snap.pinned ?? []);
   const archivedSet = new Set(snap.archived ?? []);
   const nameOf = (userid?: string) => {
@@ -1839,6 +1911,7 @@ export default function App() {
     const c = contacts.find((x) => x.userid === userid);
     if (c?.pic_b64) return c.pic_b64;
     for (const g of groups) { const d = g.members_detail?.find((x) => x.userid === userid); if (d?.pic_b64) return d.pic_b64; }
+    for (const r of racks) { const d = r.members_detail?.find((x) => x.userid === userid); if (d?.pic_b64) return d.pic_b64; }
     return undefined;
   };
   const unreadOf = (conv: string) => (snap.history?.[conv] ?? []).filter((m) => m.dir === "in" && !m.read).length;
@@ -1861,7 +1934,7 @@ export default function App() {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
     return (b.last?.ts ?? 0) - (a.last?.ts ?? 0);
   });
-  const mainEntries = sortEntries(entries.filter((e) => !e.archived && matchesQ(e) && (chatFilter === "all" || (chatFilter === "unread" ? e.unread > 0 : e.isGroup))));
+  const mainEntries = sortEntries(entries.filter((e) => !e.archived && matchesQ(e) && (chatFilter === "all" || (chatFilter === "unread" ? e.unread > 0 : e.isGroup)) && !(e.isGroup && sidebarWidth >= 120 && rackedGroupIds.has(e.group!.group_id))));
   quickJumpRef.current = (n: number) => { const c = mainEntries[n]; if (c) void openConv(c.conv); };
   const archivedEntries = sortEntries(entries.filter((e) => e.archived && matchesQ(e)));
   const sidebarCollapsed = sidebarWidth < 120;
@@ -1928,6 +2001,27 @@ export default function App() {
       window.setTimeout(() => setHighlightId((cur) => (cur === target.id ? null : cur)), 1800);
     }, 30);
   };
+  function openRackInfo(rackId: string) {
+    const r = racks.find((x) => x.rack_id === rackId);
+    setInfoRack(rackId);
+    setShowRackInfo(true);
+    setShowInfoPane(false);
+    setRackNameDraft(r?.name ?? "");
+    setRackGroupSel([]);
+    setRackMemberSel([]);
+    setRackRemoveArm(null);
+    setRackMemberRemoveArm(null);
+    setRackLeaveArmed(false);
+  }
+
+  function openGroupModalForRack(rackId: string) {
+    const r = racks.find((x) => x.rack_id === rackId);
+    setGroupForRack(rackId);
+    setGroupMembers((r?.members ?? []).filter((u) => u !== snap?.userid && contacts.some((c) => c.userid === u)));
+    setGroupName("");
+    setModal("group");
+  }
+
   async function markAllRead() {
     const targets = entries.filter((e) => e.unread > 0).map((e) => e.conv);
     for (const conv of targets) {
@@ -2046,13 +2140,20 @@ export default function App() {
       else if (mm[3]) out.push(<Spoiler key={key}>{renderInline(full.slice(2, -2), mentionNames, key)}</Spoiler>);
       else if (mm[4]) {
         const lm = full.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
-        out.push(lm ? (<a key={key} href={lm[2]} target="_blank" rel="noreferrer noopener" className="md-link" onClick={(e) => e.stopPropagation()}>{renderInline(lm[1], mentionNames, key)}</a>) : full);
+        const kind = lm ? mediaKind(lm[2]) : null;
+        if (!lm) out.push(full);
+        else if (kind === "image") out.push(<span key={key} className="block my-1"><LazyImage src={lm[2]} alt={lm[1]} onClick={() => { window.open(lm[2], "_blank"); }} /></span>);
+        else if (kind === "video") out.push(<video key={key} controls preload="metadata" src={lm[2]} className="w-full max-w-[420px] max-h-64 rounded-md my-1 block" onDoubleClick={(e) => e.stopPropagation()} />);
+        else out.push(<a key={key} href={lm[2]} target="_blank" rel="noreferrer noopener" className="md-link" onClick={(e) => e.stopPropagation()}>{renderInline(lm[1], mentionNames, key)}</a>);
       } else if (mm[5]) {
         let url = full;
         while (url.length > 0 && /[.,!?;:]/.test(url.slice(-1))) url = url.slice(0, -1);
         while (url.endsWith(")") && (url.match(/\)/g)?.length ?? 0) > (url.match(/\(/g)?.length ?? 0)) url = url.slice(0, -1);
         const href = url.startsWith("www.") ? `https://${url}` : url;
-        out.push(<a key={key} href={href} target="_blank" rel="noreferrer noopener" className="md-link" onClick={(e) => e.stopPropagation()}>{url}</a>);
+        const kind = mediaKind(href);
+        if (kind === "image") out.push(<span key={key} className="block my-1"><LazyImage src={href} alt={url} onClick={() => { window.open(href, "_blank"); }} /></span>);
+        else if (kind === "video") out.push(<video key={key} controls preload="metadata" src={href} className="w-full max-w-[420px] max-h-64 rounded-md my-1 block" onDoubleClick={(e) => e.stopPropagation()} />);
+        else out.push(<a key={key} href={href} target="_blank" rel="noreferrer noopener" className="md-link" onClick={(e) => e.stopPropagation()}>{url}</a>);
         last = mm.index + url.length;
         continue;
       }
@@ -2313,6 +2414,7 @@ export default function App() {
 
   return (
     <div className={`h-screen w-screen bg-[#1a1a1a] flex flex-col overflow-hidden ${densityCompact ? "compact-ui" : ""} ${theme === "light" ? "theme-light" : ""} theme-trans ${lowEnd ? "low-end" : ""}`}
+      style={{ backgroundImage: bgImage ? `linear-gradient(rgba(0,0,0,0.45), rgba(0,0,0,0.45)), url(${bgImage})` : undefined, backgroundSize: "cover", backgroundPosition: "center" }}
       onDragEnter={(e) => { e.preventDefault(); dragCounter.current++; setDragOver(true); }}
       onDragLeave={() => { dragCounter.current = Math.max(0, dragCounter.current - 1); if (dragCounter.current === 0) setDragOver(false); }}
       onDragOver={(e) => e.preventDefault()}
@@ -2378,6 +2480,44 @@ export default function App() {
           </div>
         )}
         <div className="flex-1 overflow-y-auto px-2 pb-2 flex flex-col gap-0.5 min-h-0">
+          {!sidebarCollapsed && racks.length > 0 && (
+            <>
+              <div className="flex items-center gap-2 px-3 pt-2 pb-1">
+                <span className="text-[11px] font-bold tracking-wider text-[#737373] uppercase flex-1">Racks</span>
+                <button className="icon-btn !w-7 !h-7" title="New rack" onClick={() => { setRackName(""); setRackMembers([]); setRackGroupsSel([]); setModal("rack"); }}><FiPlus size={15} /></button>
+              </div>
+              {racksSorted.map((rack) => {
+                const expanded = expandedRacks[rack.rack_id] !== false;
+                const rUnread = rack.groups.reduce((n, rg) => n + unreadOf(`group:${rg.group_id}`), 0);
+                return (
+                  <div key={rack.rack_id} className="flex flex-col">
+                    <div className="flex items-center gap-1 px-3 py-1.5 rounded-md hover:bg-white/[0.04]">
+                      <button className="flex items-center gap-2.5 flex-1 min-w-0 text-left" onClick={() => setExpandedRacks((p) => ({ ...p, [rack.rack_id]: !(p[rack.rack_id] !== false) }))}>
+                        <Avatar userid={rack.rack_id} size={32} />
+                        <span className="text-sm font-semibold truncate flex-1">{rack.name}{!rack.accepted ? <span className="text-[11px] text-[#8a8a8a] font-medium"> · invite</span> : ""}</span>
+                        {rUnread > 0 && <span className="badge-pop badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-bold flex items-center justify-center shrink-0">{rUnread}</span>}
+                        <span className="text-[#737373] text-xs shrink-0">{expanded ? "▾" : "▸"}</span>
+                      </button>
+                      <button className="icon-btn !w-7 !h-7 shrink-0" title="Rack info" onClick={() => openRackInfo(rack.rack_id)}><FiInfo size={15} /></button>
+                    </div>
+                    {expanded && rack.groups.map((rg) => {
+                      const known = groups.find((g) => g.group_id === rg.group_id);
+                      const isMember = !!known && known.members.includes(snap.userid ?? "");
+                      const gu = unreadOf(`group:${rg.group_id}`);
+                      return (
+                        <button key={rg.group_id} onClick={() => { if (isMember) void openConv(`group:${rg.group_id}`); else showToast("You're not a member of this group"); }} className={`flex items-center gap-2.5 pl-[52px] pr-3 py-1.5 rounded-md text-left w-full transition-colors ${selected === `group:${rg.group_id}` ? "bg-[#3d3d3d]" : "hover:bg-white/[0.04]"} ${isMember ? "" : "opacity-50"}`}>
+                          <Avatar userid={rg.group_id} size={28} />
+                          <span className="text-sm font-medium truncate flex-1">{known?.name ?? rg.name}</span>
+                          {!isMember && <FiLock size={13} className="text-[#737373] shrink-0" />}
+                          {gu > 0 && <span className="badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-bold flex items-center justify-center shrink-0">{gu}</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </>
+          )}
           {(snap.friend_requests?.length ?? 0) > 0 && (
             <>
               <button className={`flex items-center gap-3 px-3 py-2.5 rounded-md hover:bg-[#222222] text-left w-full ${sidebarCollapsed ? "justify-center px-2" : ""}`} onClick={() => { if (sidebarCollapsed) { setSidebarWidth(340); sidebarWidthRef.current = 340; try { localStorage.setItem("roat_sidebar_width", "340"); } catch {} setShowRequests(true); } else setShowRequests((v) => !v); }}>
@@ -2442,11 +2582,11 @@ export default function App() {
 
       </aside>
 
-      <main className="flex-1 min-w-0 flex flex-col bg-[#111111] relative">
+      <main className={`flex-1 min-w-0 flex flex-col relative ${bgImage ? "" : "bg-[#111111]"}`}>
         {selected ? (
           <>
             <header className="flex items-center gap-3 px-4 py-2.5 bg-[#1a1a1a] relative z-20">
-              <button className="flex items-center gap-3 text-left min-w-0 flex-1" onClick={() => { setInfoConv(selected); setShowInfoPane((v) => !v); }}>
+              <button className="flex items-center gap-3 text-left min-w-0 flex-1" onClick={() => { setInfoConv(selected); setShowInfoPane((v) => !v); setShowRackInfo(false); }}>
                 <Avatar name={selTitle} userid={selGroup ? selGroup.group_id : selected} size={40} picB64={selContact?.pic_b64} />
                 <span className="flex flex-col min-w-0">
                   <strong className="text-[15px] font-semibold leading-tight truncate">{selTitle}{selGroup && !selGroup.accepted ? " (invite)" : ""}</strong>
@@ -2462,7 +2602,7 @@ export default function App() {
                 </span>
               </button>
               <span className="flex-1" />
-              <button className={`icon-btn ${showInfoPane ? "!bg-[#262626] !text-white" : ""}`} title="Toggle profile pane" onClick={() => { setInfoConv(selected); setShowInfoPane((v) => !v); }}><FiUser size={18} /></button>
+              <button className={`icon-btn ${showInfoPane ? "!bg-[#262626] !text-white" : ""}`} title="Toggle profile pane" onClick={() => { setInfoConv(selected); setShowInfoPane((v) => !v); setShowRackInfo(false); }}><FiUser size={18} /></button>
               <button className="icon-btn" title="Search in conversation" onClick={() => setShowChatSearch((v) => !v)}><FiSearch size={18} /></button>
               {selGroup && !selGroup.accepted && (
                 <button className="btn-primary" style={{ padding: "7px 14px" }} disabled={busy} onClick={() => void act(async () => { await call("accept_group", { groupId: selGroup.group_id }); }, "Joined group")}>Join group</button>
@@ -2817,6 +2957,18 @@ export default function App() {
                     {(snap.archived ?? []).includes(infoConv) ? "Unarchive" : "Archive"} chat
                   </button>
                 </div>
+                {infoGroup.owner_userid === snap.userid && (
+                  <button
+                    className={`btn justify-center ${convertArmed ? "!bg-[#5c2323] !text-[#ffb4a8]" : ""}`}
+                    disabled={busy}
+                    onClick={() => {
+                      if (!convertArmed) { setConvertArmed(true); showToast("Tap again to create a rack from this group"); return; }
+                      void act(async () => { await call("convert_group_to_rack", { groupId: infoGroup.group_id }); setConvertArmed(false); }, "Rack created — find it in the Racks section");
+                    }}
+                  >
+                    {convertArmed ? "Tap again to convert to rack" : "Convert to rack"}
+                  </button>
+                )}
                 <button
                   className={`btn justify-center ${leaveArmed ? "!bg-[#5c2323] !text-[#ffb4a8]" : "!text-[#ff8a7a]"}`}
                   onClick={() => {
@@ -2919,14 +3071,131 @@ export default function App() {
         </div>
       )}
 
+      {showRackInfo && infoRackState && (
+        <aside className="pane-in w-[320px] shrink-0 bg-[#1a1a1a] border-l border-white/[0.06] flex flex-col min-h-0">
+          <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06] shrink-0">
+            <span className="font-semibold text-sm">Rack info</span>
+            <button className="icon-btn !w-8 !h-8" onClick={() => setShowRackInfo(false)} aria-label="Close rack info"><FiX size={16} /></button>
+          </div>
+          <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3 min-h-0">
+            <div className="flex flex-col items-center gap-2 py-2">
+              <Avatar userid={infoRackState.rack_id} size={84} />
+              <h4 className="font-display font-bold text-[20px] m-0 text-center">{infoRackState.name}</h4>
+              <span className="text-[#8a8a8a] text-[13px] text-center">owner {nameOf(infoRackState.owner_userid)}{infoRackState.owner_userid === snap.userid ? " (you)" : ""} · {infoRackState.groups.length} groups · {infoRackState.members.length} members</span>
+            </div>
+            {!infoRackState.accepted && infoRackState.members.includes(snap.userid ?? "") && (
+              <button className="btn-primary justify-center" disabled={busy} onClick={() => void act(async () => { await call("accept_rack", { rackId: infoRackState.rack_id }); }, "Joined rack")}>Join rack</button>
+            )}
+            {infoRackState.owner_userid === snap.userid && (
+              <>
+                <label className="text-[13px] font-bold text-[#d4d4d4]">Rack name</label>
+                <div className="flex gap-2">
+                  <input className="field flex-1" value={rackNameDraft} onChange={(e) => setRackNameDraft(e.target.value)} />
+                  <button className="btn" disabled={!rackNameDraft.trim() || rackNameDraft === infoRackState.name || busy} onClick={() => void act(async () => { await call("rename_rack", { rackId: infoRackState.rack_id, name: rackNameDraft }); }, "Rack renamed")}>Save</button>
+                </div>
+                <button className="btn self-start" disabled={busy} onClick={() => openGroupModalForRack(infoRackState.rack_id)}><FiPlus size={15} /> New group in rack</button>
+              </>
+            )}
+            <label className="text-[13px] font-bold text-[#d4d4d4] mt-1">Groups</label>
+            <div className="flex flex-col gap-0.5">
+              {infoRackState.groups.map((rg, gi) => {
+                const known = groups.find((g) => g.group_id === rg.group_id);
+                const isMember = !!known && known.members.includes(snap.userid ?? "");
+                const gu = unreadOf(`group:${rg.group_id}`);
+                return (
+                  <div key={rg.group_id} className="flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-white/[0.04]">
+                    <button className="flex items-center gap-2.5 flex-1 min-w-0 text-left" onClick={() => { if (isMember) void openConv(`group:${rg.group_id}`); else showToast("You're not a member of this group"); }}>
+                      <Avatar userid={rg.group_id} size={34} />
+                      <span className="flex flex-col min-w-0 flex-1">
+                        <span className="text-sm font-semibold truncate">{known?.name ?? rg.name}</span>
+                        <span className="text-[11px] text-[#737373]">{known ? `${known.members.length} members` : "Not a member"}</span>
+                      </span>
+                      {gu > 0 && <span className="badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-bold flex items-center justify-center shrink-0">{gu}</span>}
+                    </button>
+                    {infoRackState.owner_userid === snap.userid && (<>
+                      <button className="icon-btn !w-7 !h-7 shrink-0" title="Move up" disabled={gi === 0 || busy} onClick={() => void act(async () => { await call("move_group_in_rack", { rackId: infoRackState.rack_id, groupId: rg.group_id, up: true }); })}>↑</button>
+                      <button className="icon-btn !w-7 !h-7 shrink-0" title="Move down" disabled={gi === infoRackState.groups.length - 1 || busy} onClick={() => void act(async () => { await call("move_group_in_rack", { rackId: infoRackState.rack_id, groupId: rg.group_id, up: false }); })}>↓</button>
+                      {rackRemoveArm === rg.group_id ? (
+                        <button className="btn !py-1 !px-2.5 !text-xs !bg-[#5c2323] !text-[#ffb4a8] shrink-0" disabled={busy} onClick={() => void act(async () => { await call("remove_group_from_rack", { rackId: infoRackState.rack_id, groupId: rg.group_id }); setRackRemoveArm(null); }, "Group removed from rack")}>Remove?</button>
+                      ) : (
+                        <button className="icon-btn !w-7 !h-7 shrink-0 hover:!text-red-300" title="Remove from rack" onClick={() => setRackRemoveArm(rg.group_id)}><FiX size={14} /></button>
+                      )}
+                    </>)}
+                  </div>
+                );
+              })}
+              {infoRackState.groups.length === 0 && <p className="text-[#737373] text-xs px-1 py-1">No groups in this rack yet{infoRackState.owner_userid === snap.userid ? " — add one below or create a new group." : "."}</p>}
+            </div>
+            {infoRackState.owner_userid === snap.userid && (
+              <>
+                <label className="text-[13px] font-bold text-[#d4d4d4]">Add existing group</label>
+                <div className="flex flex-col gap-0.5 max-h-36 overflow-y-auto">
+                  {groups.filter((g) => g.members.includes(snap.userid ?? "") && !infoRackState.groups.some((rg) => rg.group_id === g.group_id)).map((g) => (
+                    <label key={g.group_id} className="flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-white/[0.04] cursor-pointer select-none">
+                      <input type="checkbox" checked={rackGroupSel.includes(g.group_id)} className="w-4 h-4 accent-neutral-300 shrink-0" onChange={(e) => setRackGroupSel((v) => e.target.checked ? [...v, g.group_id] : v.filter((x) => x !== g.group_id))} />
+                      <Avatar userid={g.group_id} size={30} />
+                      <span className="text-sm font-medium truncate">{g.name}</span>
+                    </label>
+                  ))}
+                </div>
+                <button className="btn self-start" disabled={!rackGroupSel.length || busy} onClick={() => void act(async () => { const ids = [...rackGroupSel]; for (const gid of ids) await call("add_group_to_rack", { rackId: infoRackState.rack_id, groupId: gid }); setRackGroupSel([]); }, "Group(s) added to rack")}>Add selected{rackGroupSel.length ? ` (${rackGroupSel.length})` : ""}</button>
+              </>
+            )}
+            <label className="text-[13px] font-bold text-[#d4d4d4] mt-1">Members</label>
+            <div className="flex flex-col gap-0.5">
+              {infoRackState.members.map((uid) => (
+                <div key={uid} className="flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-white/[0.04] cursor-pointer" onClick={() => { setProfileUser(uid); setModal("profile"); }}>
+                  <Avatar userid={uid} size={36} picB64={picFor(uid)} />
+                  <span className="flex flex-col min-w-0 flex-1">
+                    <strong className="text-sm font-semibold truncate">{nameOf(uid)}{uid === snap.userid ? " (you)" : ""}</strong>
+                    <span className="text-xs text-[#737373] font-mono truncate">{shortId(uid)}</span>
+                  </span>
+                  {uid === infoRackState.owner_userid && <span className="text-[11px] font-bold bg-white/10 rounded px-1.5 py-0.5 shrink-0">owner</span>}
+                  {infoRackState.owner_userid === snap.userid && uid !== snap.userid && (rackMemberRemoveArm === uid ? (
+                    <button className="btn !py-1 !px-2.5 !text-xs !bg-[#5c2323] !text-[#ffb4a8] shrink-0" disabled={busy} onClick={(e) => { e.stopPropagation(); void act(async () => { await call("remove_rack_member", { rackId: infoRackState.rack_id, userid: uid }); setRackMemberRemoveArm(null); }, "Member removed"); }}>Remove?</button>
+                  ) : (
+                    <button className="icon-btn !w-8 !h-8 shrink-0 hover:!text-red-300" title="Remove member" onClick={(e) => { e.stopPropagation(); setRackMemberRemoveArm(uid); }}><FiX size={15} /></button>
+                  ))}
+                </div>
+              ))}
+            </div>
+            {infoRackState.owner_userid === snap.userid && (
+              <>
+                <label className="text-[13px] font-bold text-[#d4d4d4]">Add members</label>
+                <div className="flex flex-col gap-0.5 max-h-36 overflow-y-auto">
+                  {contacts.filter((c) => !infoRackState.members.includes(c.userid)).map((c) => (
+                    <label key={c.userid} className="flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-white/[0.04] cursor-pointer select-none">
+                      <input type="checkbox" checked={rackMemberSel.includes(c.userid)} className="w-4 h-4 accent-neutral-300 shrink-0" onChange={(e) => setRackMemberSel((v) => e.target.checked ? [...v, c.userid] : v.filter((x) => x !== c.userid))} />
+                      <Avatar name={c.name} userid={c.userid} size={30} picB64={c.pic_b64} />
+                      <span className="text-sm font-medium truncate">{c.name || shortId(c.userid)}</span>
+                    </label>
+                  ))}
+                </div>
+                <button className="btn self-start" disabled={!rackMemberSel.length || busy} onClick={() => void act(async () => { const ids = [...rackMemberSel]; for (const uid of ids) await call("add_rack_member", { rackId: infoRackState.rack_id, userid: uid }); setRackMemberSel([]); }, "Member(s) added")}>Add selected{rackMemberSel.length ? ` (${rackMemberSel.length})` : ""}</button>
+              </>
+            )}
+            <button
+              className={`btn justify-center mt-1 ${rackLeaveArmed ? "!bg-[#5c2323] !text-[#ffb4a8]" : "!text-[#ff8a7a]"}`}
+              disabled={busy}
+              onClick={() => {
+                if (!rackLeaveArmed) { setRackLeaveArmed(true); return; }
+                void act(async () => { await call("leave_rack", { rackId: infoRackState.rack_id }); setShowRackInfo(false); }, "Left rack");
+              }}
+            >
+              {rackLeaveArmed ? "Tap again to confirm leave" : "Leave rack"}
+            </button>
+          </div>
+        </aside>
+      )}
+
       {modal && (
-        <div className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => setModal(null)}>
+        <div className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => { setModal(null); setGroupForRack(null); }}>
           <div className={`${modal === "settings" ? "w-[900px] h-[660px] overflow-hidden" : "w-[480px] overflow-y-auto"} max-w-[96vw] max-h-[94vh] rounded-xl bg-[#1a1a1a] panel-grad p-6 shadow-2xl ring-1 ring-white/[0.06] flex flex-col gap-3 fade-in`} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-[19px] m-0">
-                {modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "forward" ? "Forward message" : modal === "info" ? "Info" : modal === "group" ? "Create group" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : modal === "profile" ? "Profile" : "Settings"}
+                {modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "forward" ? "Forward message" : modal === "info" ? "Info" : modal === "group" ? "Create group" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : modal === "profile" ? "Profile" : modal === "rack" ? "New rack" : "Settings"}
               </h3>
-              <button className="icon-btn" onClick={() => setModal(null)} aria-label="Close"><FiX size={19} /></button>
+              <button className="icon-btn" onClick={() => { setModal(null); setGroupForRack(null); }} aria-label="Close"><FiX size={19} /></button>
             </div>
 
             {modal === "card" && (
@@ -2950,6 +3219,37 @@ export default function App() {
                     Copy user ID
                   </button>
                 </div>
+              </>
+            )}
+
+            {modal === "rack" && (
+              <>
+                <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">A rack organizes your groups like channels. You're the rack owner: only you edit the rack and its groups list.</p>
+                <input className="field" placeholder="Rack name" value={rackName} onChange={(e) => setRackName(e.target.value)} autoFocus />
+                <label className="text-[13px] font-bold text-[#d4d4d4]">Members (optional)</label>
+                <div className="flex flex-col gap-0.5 max-h-40 overflow-y-auto">
+                  {contacts.map((c) => (
+                    <label key={c.userid} className="flex items-center gap-3 px-2 py-2 rounded-md hover:bg-white/[0.04] cursor-pointer select-none">
+                      <input type="checkbox" checked={rackMembers.includes(c.userid)} className="w-4 h-4 accent-neutral-300 shrink-0" onChange={(e) => setRackMembers((v) => e.target.checked ? [...v, c.userid] : v.filter((x) => x !== c.userid))} />
+                      <Avatar name={c.name} userid={c.userid} size={34} picB64={c.pic_b64} />
+                      <span className="text-sm font-medium truncate">{c.name || shortId(c.userid)}</span>
+                    </label>
+                  ))}
+                  {contacts.length === 0 && <p className="text-[#737373] text-xs px-1 py-2">Add a person first, then create a rack with them.</p>}
+                </div>
+                <label className="text-[13px] font-bold text-[#d4d4d4]">Groups to include (optional)</label>
+                <div className="flex flex-col gap-0.5 max-h-36 overflow-y-auto">
+                  {groups.filter((g) => g.members.includes(snap.userid ?? "")).map((g) => (
+                    <label key={g.group_id} className="flex items-center gap-3 px-2 py-2 rounded-md hover:bg-white/[0.04] cursor-pointer select-none">
+                      <input type="checkbox" checked={rackGroupsSel.includes(g.group_id)} className="w-4 h-4 accent-neutral-300 shrink-0" onChange={(e) => setRackGroupsSel((v) => e.target.checked ? [...v, g.group_id] : v.filter((x) => x !== g.group_id))} />
+                      <Avatar name={g.name} userid={g.group_id} size={34} />
+                      <span className="text-sm font-medium truncate flex-1">{g.name}</span>
+                      {g.owner_userid === snap.userid && <span className="text-[11px] font-bold bg-white/10 rounded px-1.5 py-0.5">owner</span>}
+                    </label>
+                  ))}
+                  {groups.length === 0 && <p className="text-[#737373] text-xs px-1 py-2">No groups yet — you can add some later from rack info.</p>}
+                </div>
+                <button className="btn-primary" disabled={!rackName.trim() || busy} onClick={() => void act(async () => { const r = await call<{ rack_id: string }>("create_rack", { name: rackName.trim(), memberUserids: rackMembers }); for (const gid of rackGroupsSel) { try { await call("add_group_to_rack", { rackId: r.rack_id, groupId: gid }); } catch { /* ignore */ } } setRackName(""); setRackMembers([]); setRackGroupsSel([]); setModal(null); }, "Rack created")}>Create rack</button>
               </>
             )}
 
@@ -3048,6 +3348,7 @@ export default function App() {
             {modal === "group" && (
               <>
                 <p className="text-sm m-0 leading-relaxed text-[#8a8a8a]">Name your group and pick members. Invites are sent as sealed messages.</p>
+                {groupForRack && <p className="text-xs text-[#8a8a8a] m-0">This group will be added to <strong className="text-[#d4d4d4]">{racks.find((r) => r.rack_id === groupForRack)?.name ?? "the rack"}</strong>.</p>}
                 <input className="field" placeholder="Group name" value={groupName} onChange={(e) => setGroupName(e.target.value)} autoFocus />
                 <label className="text-[13px] font-bold text-[#d4d4d4]">Members</label>
                 <div className="flex flex-col gap-0.5 max-h-56 overflow-y-auto">
@@ -3060,7 +3361,7 @@ export default function App() {
                   ))}
                   {contacts.length === 0 && <p className="text-[#8a8a8a] text-xs px-1 py-2">Add a person first, then create a group with them.</p>}
                 </div>
-                <button className="btn-primary" disabled={!groupName.trim() || groupMembers.length === 0 || busy} onClick={() => void act(async () => { await call("create_group", { name: groupName, memberUserids: groupMembers }); setGroupName(""); setGroupMembers([]); setModal(null); }, "Group created")}>Create group</button>
+                <button className="btn-primary" disabled={!groupName.trim() || groupMembers.length === 0 || busy} onClick={() => void act(async () => { const r = await call<{ group_id: string }>("create_group", { name: groupName, memberUserids: groupMembers }); if (groupForRack) { try { await call("add_group_to_rack", { rackId: groupForRack, groupId: r.group_id }); } catch { /* ignore */ } } setGroupName(""); setGroupMembers([]); setGroupForRack(null); setModal(null); }, "Group created")}>Create group</button>
                 {contacts.length > 0 && groupMembers.length === 0 && <p className="text-[#737373] text-xs m-0">Pick at least one member.</p>}
               </>
             )}
@@ -3232,6 +3533,24 @@ export default function App() {
                     ))}
                   </div>
                 </div>
+                <div className="flex items-center justify-between gap-4 py-1">
+                  <div><p className="text-sm font-semibold m-0">Font</p><p className="text-[#737373] text-xs m-0 mt-0.5">Interface typeface</p></div>
+                  <div className="flex bg-[#1a1a1a] rounded-md p-0.5 shrink-0 flex-wrap justify-end">
+                    {FONT_OPTIONS.map((f) => (
+                      <button key={f.id} onClick={() => setFontId(f.id)} style={{ fontFamily: f.stack }} className={`px-3 py-1.5 rounded text-sm font-semibold transition-colors ${fontId === f.id ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{f.name}</button>
+                    ))}
+                  </div>
+                </div>
+                <div className="h-px bg-white/[0.06]" />
+                <div className="flex items-center justify-between gap-4 py-1">
+                  <div><p className="text-sm font-semibold m-0">Background image</p><p className="text-[#737373] text-xs m-0 mt-0.5">Photo/PNG behind the app (chat area)</p></div>
+                  <div className="flex gap-2 shrink-0">
+                    <button className="btn !py-1.5 !text-sm" onClick={() => bgInputRef.current?.click()}>Upload</button>
+                    {bgImage && <button className="btn !py-1.5 !text-sm !text-[#ff8a7a]" onClick={() => { setBgImage(""); try { localStorage.removeItem("roat_bg_image"); } catch { /* ignore */ } }}>Remove</button>}
+                  </div>
+                </div>
+                <input ref={bgInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadBgImage(f); e.target.value = ""; }} />
+                <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
                   <div><p className="text-sm font-semibold m-0">Low-end mode</p><p className="text-[#737373] text-xs m-0 mt-0.5">Disables animations/effects on weaker devices (auto-on for ≤2-core devices)</p></div>
                   <Toggle on={lowEnd} onChange={setLowEnd} />

@@ -59,6 +59,12 @@ struct Inner {
     /// Sender's contact card, carried by `friend_request` messages.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     card: Option<ContactCard>,
+    /// Rack descriptor, carried by `rack_invite`/`rack_update` messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rack: Option<crate::state::RackDescriptor>,
+    /// Rack id for `rack_leave` messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rack_id: Option<String>,
 }
 
 impl Inner {
@@ -814,6 +820,34 @@ impl Core {
                     c.pending = false;
                 }
             }
+            "rack_invite" | "rack_update" => {
+                if let Some(desc) = &inner.rack {
+                    if self.verify_rack(desc) {
+                        let is_update = inner.kind == "rack_update";
+                        let rid = desc.rack_id.clone();
+                        self.state.racks.insert(
+                            rid.clone(),
+                            crate::state::RackState { descriptor: desc.clone(), accepted: is_update },
+                        );
+                        if !is_update {
+                            self.state.push_history(
+                                &format!("rack:{rid}"),
+                                hist(
+                                    env.message_id.clone(),
+                                    "sys",
+                                    Some(from.clone()),
+                                    format!("invited to rack \"{}\"", desc.name),
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+            "rack_leave" => {
+                if let Some(rid) = &inner.rack_id {
+                    self.handle_rack_leave(&from, rid).await;
+                }
+            }
             "group_leave" => {
                 if let Some(gid) = &inner.group_id {
                     self.handle_group_leave(&from, gid).await;
@@ -922,6 +956,204 @@ impl Core {
         desc.sig_ed_b64 = xsro_rs::b64u_encode(&ed);
         desc.sig_pq_b64 = xsro_rs::b64u_encode(&pq);
         Ok(())
+    }
+
+    fn verify_rack(&self, desc: &crate::state::RackDescriptor) -> bool {
+        let bytes = desc.signing_bytes();
+        let ed_sig = xsro_rs::b64u_decode_strict(&desc.sig_ed_b64).unwrap_or_default();
+        let pq_sig = xsro_rs::b64u_decode_strict(&desc.sig_pq_b64).unwrap_or_default();
+        xsro_rs::verify_bytes(&desc.owner_signer_public, &bytes, &ed_sig, &pq_sig).is_ok()
+    }
+
+    fn sign_rack(&self, desc: &mut crate::state::RackDescriptor) -> Result<()> {
+        let bytes = desc.signing_bytes();
+        let (ed, pq) = xsro_rs::sign_bytes(&self.identity.signer.secret, &bytes)
+            .map_err(|e| e.to_string())?;
+        desc.sig_ed_b64 = xsro_rs::b64u_encode(&ed);
+        desc.sig_pq_b64 = xsro_rs::b64u_encode(&pq);
+        Ok(())
+    }
+
+    async fn fanout_rack(&mut self, desc: &crate::state::RackDescriptor, invite_all: bool, invite_to: Option<&str>) {
+        let my = self.identity.userid.clone();
+        for m in desc.members.iter().filter(|m| m.userid != my) {
+            let kind = if invite_all || invite_to == Some(m.userid.as_str()) { "rack_invite" } else { "rack_update" };
+            let mut inner = Inner::new(kind);
+            inner.rack_id = Some(desc.rack_id.clone());
+            inner.rack = Some(desc.clone());
+            let _ = self.send_inner_to(&m.userid, inner).await;
+        }
+    }
+
+    fn own_rack_desc(&self, rack_id: &str) -> Result<crate::state::RackDescriptor> {
+        let r = self.state.racks.get(rack_id).ok_or("unknown rack")?;
+        if r.descriptor.owner_userid != self.identity.userid {
+            return Err("only the rack owner can do that".into());
+        }
+        Ok(r.descriptor.clone())
+    }
+
+    fn new_rack(&mut self, name: &str, members: Vec<GroupMember>, groups: Vec<crate::state::RackGroupRef>) -> Result<crate::state::RackDescriptor> {
+        let mut nonce = vec![0u8; 32];
+        getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
+        let mut h = sha2::Sha256::new();
+        h.update(self.identity.userid.as_bytes());
+        h.update(&nonce);
+        let rack_id = xsro_rs::b64u_encode(&h.finalize());
+        let mut desc = crate::state::RackDescriptor {
+            rack_id,
+            name: name.to_string(),
+            owner_userid: self.identity.userid.clone(),
+            owner_signer_public: self.identity.signer.public.clone(),
+            revision: 1,
+            created_ms: now_ms(),
+            members,
+            groups,
+            sig_ed_b64: String::new(),
+            sig_pq_b64: String::new(),
+        };
+        self.sign_rack(&mut desc)?;
+        self.state.racks.insert(desc.rack_id.clone(), crate::state::RackState { descriptor: desc.clone(), accepted: true });
+        Ok(desc)
+    }
+
+    pub async fn create_rack(&mut self, name: &str, member_userids: &[String]) -> Result<String> {
+        let mut members = vec![self.member_from_contact(&self.identity.userid)?];
+        for u in member_userids {
+            if u != &self.identity.userid && !members.iter().any(|m| m.userid == *u) {
+                members.push(self.member_from_contact(u)?);
+            }
+        }
+        let desc = self.new_rack(name, members, vec![])?;
+        let rid = desc.rack_id.clone();
+        self.fanout_rack(&desc, true, None).await;
+        Ok(rid)
+    }
+
+    pub async fn convert_group_to_rack(&mut self, group_id: &str) -> Result<String> {
+        let g = self.state.groups.get(group_id).ok_or("unknown group")?;
+        if g.descriptor.owner_userid != self.identity.userid {
+            return Err("only the group owner can convert it to a rack".into());
+        }
+        let desc_group = g.descriptor.clone();
+        let desc = self.new_rack(
+            &desc_group.name,
+            desc_group.members.clone(),
+            vec![crate::state::RackGroupRef { group_id: group_id.to_string(), name: desc_group.name.clone() }],
+        )?;
+        let rid = desc.rack_id.clone();
+        self.fanout_rack(&desc, true, None).await;
+        Ok(rid)
+    }
+
+    pub fn accept_rack(&mut self, rack_id: &str) -> Result<()> {
+        let r = self.state.racks.get_mut(rack_id).ok_or("unknown rack")?;
+        r.accepted = true;
+        Ok(())
+    }
+
+    async fn update_rack(&mut self, mut desc: crate::state::RackDescriptor) -> Result<()> {
+        desc.revision += 1;
+        self.sign_rack(&mut desc)?;
+        self.state.racks.insert(desc.rack_id.clone(), crate::state::RackState { descriptor: desc.clone(), accepted: true });
+        self.fanout_rack(&desc, false, None).await;
+        Ok(())
+    }
+
+    pub async fn rename_rack(&mut self, rack_id: &str, name: &str) -> Result<()> {
+        let mut desc = self.own_rack_desc(rack_id)?;
+        desc.name = name.to_string();
+        self.update_rack(desc).await
+    }
+
+    pub async fn add_group_to_rack(&mut self, rack_id: &str, group_id: &str) -> Result<()> {
+        let mut desc = self.own_rack_desc(rack_id)?;
+        if desc.groups.iter().any(|g| g.group_id == group_id) {
+            return Err("group already in rack".into());
+        }
+        let g = self.state.groups.get(group_id).ok_or("unknown group")?;
+        if g.descriptor.member(&self.identity.userid).is_none() {
+            return Err("you are not a member of that group".into());
+        }
+        let gname = g.descriptor.name.clone();
+        desc.groups.push(crate::state::RackGroupRef { group_id: group_id.to_string(), name: gname });
+        self.update_rack(desc).await
+    }
+
+    pub async fn remove_group_from_rack(&mut self, rack_id: &str, group_id: &str) -> Result<()> {
+        let mut desc = self.own_rack_desc(rack_id)?;
+        let before = desc.groups.len();
+        desc.groups.retain(|g| g.group_id != group_id);
+        if desc.groups.len() == before {
+            return Err("group not in rack".into());
+        }
+        self.update_rack(desc).await
+    }
+
+    pub async fn move_group_in_rack(&mut self, rack_id: &str, group_id: &str, up: bool) -> Result<()> {
+        let mut desc = self.own_rack_desc(rack_id)?;
+        let pos = desc.groups.iter().position(|g| g.group_id == group_id).ok_or("group not in rack")?;
+        let other = if up { pos.checked_sub(1) } else if pos + 1 < desc.groups.len() { Some(pos + 1) } else { None };
+        let Some(other) = other else { return Ok(()) };
+        desc.groups.swap(pos, other);
+        self.update_rack(desc).await
+    }
+
+    pub async fn add_rack_member(&mut self, rack_id: &str, userid: &str) -> Result<()> {
+        let mut desc = self.own_rack_desc(rack_id)?;
+        if desc.member(userid).is_some() {
+            return Err("already a rack member".into());
+        }
+        desc.members.push(self.member_from_contact(userid)?);
+        desc.revision += 1;
+        self.sign_rack(&mut desc)?;
+        self.state.racks.insert(desc.rack_id.clone(), crate::state::RackState { descriptor: desc.clone(), accepted: true });
+        self.fanout_rack(&desc, false, Some(userid)).await;
+        Ok(())
+    }
+
+    pub async fn remove_rack_member(&mut self, rack_id: &str, userid: &str) -> Result<()> {
+        let mut desc = self.own_rack_desc(rack_id)?;
+        if userid == desc.owner_userid {
+            return Err("cannot remove the rack owner".into());
+        }
+        desc.members.retain(|m| m.userid != userid);
+        self.update_rack(desc).await
+    }
+
+    pub async fn leave_rack(&mut self, rack_id: &str) -> Result<()> {
+        let desc = self
+            .state
+            .racks
+            .get(rack_id)
+            .map(|r| r.descriptor.clone())
+            .ok_or("unknown rack")?;
+        self.state.racks.remove(rack_id);
+        if desc.owner_userid != self.identity.userid {
+            let mut inner = Inner::new("rack_leave");
+            inner.rack_id = Some(rack_id.to_string());
+            let _ = self.send_inner_to(&desc.owner_userid, inner).await;
+        }
+        Ok(())
+    }
+
+    async fn handle_rack_leave(&mut self, from_userid: &str, rack_id: &str) {
+        let Some(rs) = self.state.racks.get(rack_id).cloned() else { return };
+        let desc = rs.descriptor;
+        if desc.owner_userid == from_userid {
+            self.state.racks.remove(rack_id);
+            return;
+        }
+        if desc.owner_userid != self.identity.userid {
+            return;
+        }
+        let mut new_desc = desc.clone();
+        new_desc.members.retain(|m| m.userid != from_userid);
+        new_desc.revision += 1;
+        if self.sign_rack(&mut new_desc).is_ok() {
+            self.state.racks.insert(rack_id.to_string(), crate::state::RackState { descriptor: new_desc.clone(), accepted: true });
+            self.fanout_rack(&new_desc, false, None).await;
+        }
     }
 
     fn member_from_contact(&self, userid: &str) -> Result<GroupMember> {

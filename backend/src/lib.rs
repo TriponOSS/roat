@@ -154,6 +154,23 @@ fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> 
             })
         })
         .collect();
+    let racks: Vec<Value> = core
+        .state
+        .racks
+        .values()
+        .map(|r| {
+            json!({
+                "rack_id": r.descriptor.rack_id,
+                "name": r.descriptor.name,
+                "owner_userid": r.descriptor.owner_userid,
+                "revision": r.descriptor.revision,
+                "accepted": r.accepted,
+                "members": r.descriptor.members.iter().map(|m| m.userid.clone()).collect::<Vec<_>>(),
+                "members_detail": r.descriptor.members.iter().map(|m| json!({"userid": m.userid, "pic_b64": m.pic_b64})).collect::<Vec<_>>(),
+                "groups": r.descriptor.groups.iter().map(|g| json!({"group_id": g.group_id, "name": g.name})).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
     json!({
         "unlocked": true,
         "has_saved": true,
@@ -163,6 +180,7 @@ fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> 
         "display_name": core.state.display_name,
         "contacts": contacts,
         "groups": groups,
+        "racks": racks,
         "history": core.state.history,
         "outbox_len": core.state.outbox.len(),
         "nodes": core.nodes.iter().map(|n| n.addr.clone()).collect::<Vec<_>>(),
@@ -1356,8 +1374,146 @@ async fn update_now(app: tauri::AppHandle) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn set_profile_pic(
+#[tauri::command]
+async fn create_rack(
     state: tauri::State<'_, SharedState>,
+    name: String,
+    member_userids: Vec<String>,
+) -> Result<Value, String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    let rid = core.create_rack(&name, &member_userids).await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(json!({"rack_id": rid}))
+}
+
+#[tauri::command]
+async fn convert_group_to_rack(
+    state: tauri::State<'_, SharedState>,
+    group_id: String,
+) -> Result<Value, String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    let rid = core.convert_group_to_rack(&group_id).await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(json!({"rack_id": rid}))
+}
+
+#[tauri::command]
+async fn accept_rack(
+    state: tauri::State<'_, SharedState>,
+    rack_id: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.accept_rack(&rack_id).map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn rename_rack(
+    state: tauri::State<'_, SharedState>,
+    rack_id: String,
+    name: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.rename_rack(&rack_id, &name).await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn add_group_to_rack(
+    state: tauri::State<'_, SharedState>,
+    rack_id: String,
+    group_id: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.add_group_to_rack(&rack_id, &group_id).await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn remove_group_from_rack(
+    state: tauri::State<'_, SharedState>,
+    rack_id: String,
+    group_id: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.remove_group_from_rack(&rack_id, &group_id).await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn move_group_in_rack(
+    state: tauri::State<'_, SharedState>,
+    rack_id: String,
+    group_id: String,
+    up: bool,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.move_group_in_rack(&rack_id, &group_id, up).await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn add_rack_member(
+    state: tauri::State<'_, SharedState>,
+    rack_id: String,
+    userid: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.add_rack_member(&rack_id, &userid).await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn remove_rack_member(
+    state: tauri::State<'_, SharedState>,
+    rack_id: String,
+    userid: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.remove_rack_member(&rack_id, &userid).await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn leave_rack(
+    state: tauri::State<'_, SharedState>,
+    rack_id: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.leave_rack(&rack_id).await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_profile_pic(    state: tauri::State<'_, SharedState>,
     pic_b64: String,
 ) -> Result<(), String> {
     if !pic_b64.trim().is_empty() {
@@ -1459,7 +1615,17 @@ pub fn run() {
             get_app_version,
             check_updates,
             open_external,
-            update_now
+            update_now,
+            create_rack,
+            convert_group_to_rack,
+            accept_rack,
+            rename_rack,
+            add_group_to_rack,
+            remove_group_from_rack,
+            move_group_in_rack,
+            add_rack_member,
+            remove_rack_member,
+            leave_rack
         ])
         .run(tauri::generate_context!())
         .expect("error while running roat");

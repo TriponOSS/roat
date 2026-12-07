@@ -159,6 +159,51 @@ pub struct OutboxEntry {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+pub struct RackGroupRef {
+    pub group_id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct RackDescriptor {
+    pub rack_id: String,
+    pub name: String,
+    pub owner_userid: String,
+    pub owner_signer_public: SignerPublic,
+    pub revision: u64,
+    pub created_ms: u64,
+    pub members: Vec<GroupMember>,
+    pub groups: Vec<RackGroupRef>,
+    #[serde(default)]
+    pub sig_ed_b64: String,
+    #[serde(default)]
+    pub sig_pq_b64: String,
+}
+
+impl RackDescriptor {
+    pub fn signing_bytes(&self) -> Vec<u8> {
+        let mut clone = self.clone();
+        clone.sig_ed_b64 = String::new();
+        clone.sig_pq_b64 = String::new();
+        // Member pics ride along unsigned (see GroupDescriptor): old clients
+        // verify these descriptors without knowing the pic field.
+        for m in clone.members.iter_mut() {
+            m.pic_b64.clear();
+        }
+        serde_json::to_vec(&clone).expect("rack descriptor json")
+    }
+    pub fn member(&self, userid: &str) -> Option<&GroupMember> {
+        self.members.iter().find(|m| m.userid == userid)
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct RackState {
+    pub descriptor: RackDescriptor,
+    pub accepted: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct AppState {
     pub version: u32,
     #[serde(default)]
@@ -194,6 +239,9 @@ pub struct AppState {
     /// My own profile picture (JPEG, base64url), shared on my contact card.
     #[serde(default)]
     pub profile_pic_b64: String,
+    /// Group racks (containers listing groups), by rack_id.
+    #[serde(default)]
+    pub racks: BTreeMap<String, RackState>,
 }
 
 impl Default for AppState {
@@ -214,6 +262,7 @@ impl Default for AppState {
             lock_timeout_sec: 0,
             friend_requests: Vec::new(),
             profile_pic_b64: String::new(),
+            racks: BTreeMap::new(),
         }
     }
 }

@@ -206,6 +206,14 @@ pub struct LatestRelease {
     pub tag: String,
     pub url: String,
     pub name: String,
+    pub assets: Vec<ReleaseAsset>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ReleaseAsset {
+    pub name: String,
+    pub url: String,
+    pub size: u64,
 }
 
 pub async fn fetch_latest_release() -> BoxResult<LatestRelease> {
@@ -237,8 +245,47 @@ pub async fn fetch_latest_release() -> BoxResult<LatestRelease> {
             .and_then(|x| x.as_str())
             .unwrap_or(&tag)
             .to_string(),
+        assets: v
+            .get("assets")
+            .and_then(|a| a.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|a| {
+                        Some(ReleaseAsset {
+                            name: a.get("name")?.as_str()?.to_string(),
+                            url: a.get("browser_download_url")?.as_str()?.to_string(),
+                            size: a.get("size").and_then(|s| s.as_u64()).unwrap_or(0),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
         tag,
     })
+}
+
+/// Stream a release asset to `dest` (used by the in-app updater). Returns
+/// the number of bytes written.
+pub async fn download_to_file(url: &str, dest: &std::path::Path) -> BoxResult<u64> {
+    use tokio::io::AsyncWriteExt;
+    let mut resp = http_client()
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("connect {url}: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("download failed: HTTP {}", resp.status()));
+    }
+    let mut file = tokio::fs::File::create(dest)
+        .await
+        .map_err(|e| format!("create {}: {e}", dest.display()))?;
+    let mut total: u64 = 0;
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        total += chunk.len() as u64;
+        file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+    }
+    file.flush().await.map_err(|e| e.to_string())?;
+    Ok(total)
 }
 
 /// Same ClientReq/RelayResp JSON as the TCP path, over HTTP(S). The Worker

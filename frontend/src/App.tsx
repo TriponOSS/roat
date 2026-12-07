@@ -617,6 +617,7 @@ export default function App() {
   const [updChecking, setUpdChecking] = useState(false);
   const [updCurrent, setUpdCurrent] = useState(false);
   const [updError, setUpdError] = useState("");
+  const [updBusy, setUpdBusy] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const profilePicInputRef = useRef<HTMLInputElement>(null);
@@ -680,6 +681,22 @@ export default function App() {
     } catch { /* audio unavailable */ }
   }
 
+  async function performUpdate() {
+    if (updBusy) return;
+    setUpdBusy(true);
+    setUpdError("");
+    try {
+      // Backend downloads the platform build, installs/replaces it and
+      // restarts the app — this call normally never returns successfully.
+      await call("update_now");
+      setUpdBusy(false);
+    } catch (e) {
+      setUpdBusy(false);
+      setUpdError(`Update failed: ${String(e)}`);
+      showToast("Update failed — see Settings > Updates");
+    }
+  }
+
   const runUpdateCheck = useCallback(async (manual: boolean) => {
     setUpdChecking(true);
     setUpdError("");
@@ -690,7 +707,12 @@ export default function App() {
       if (isNewerVersion(latest, current)) {
         setUpdInfo({ tag: r.tag, url: r.url });
         setUpdCurrent(false);
-        showToast(manual ? `Update available: ${r.tag}` : `Update available: ${r.tag} — see Settings > Updates`);
+        if (!manual && autoUpdate) {
+          showToast(`Updating roat to ${r.tag}…`);
+          void performUpdate();
+        } else {
+          showToast(manual ? `Update available: ${r.tag}` : `Update available: ${r.tag} — see Settings > Updates`);
+        }
       } else {
         setUpdInfo(null);
         setUpdCurrent(true);
@@ -701,7 +723,7 @@ export default function App() {
     } finally {
       setUpdChecking(false);
     }
-  }, [appVersion, showToast]);
+  }, [appVersion, showToast, autoUpdate]);
 
   const refresh = useCallback(async () => {
     try {
@@ -3242,7 +3264,7 @@ export default function App() {
                 </>)}
                 {settingsTab === "updates" && (<>
                 <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Automatic update checks</p><p className="text-[#737373] text-xs m-0 mt-0.5">Check GitHub releases when roat starts and tell you about a new version</p></div>
+                  <div><p className="text-sm font-semibold m-0">Automatic update checks</p><p className="text-[#737373] text-xs m-0 mt-0.5">Check GitHub releases on launch and install new versions automatically (app restarts itself)</p></div>
                   <Toggle on={autoUpdate} onChange={setAutoUpdate} />
                 </div>
                 <div className="h-px bg-white/[0.06]" />
@@ -3256,9 +3278,12 @@ export default function App() {
                   <div className="bg-[#1a1a1a] rounded-md p-4 flex items-center gap-3">
                     <div className="flex-1 min-w-0">
                       <p className="font-bold text-sm m-0">Version {updInfo.tag} is available</p>
-                      <p className="text-[#737373] text-xs m-0 mt-0.5">Download the new build from GitHub releases.</p>
+                      <p className="text-[#737373] text-xs m-0 mt-0.5">Downloaded, installed and restarted automatically.</p>
                     </div>
-                    <button className="btn-primary shrink-0" style={{ padding: "8px 14px" }} onClick={() => void call("open_external", { url: updInfo.url }).catch(() => undefined)}>Download</button>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <button className="btn-primary" style={{ padding: "8px 14px" }} disabled={updBusy} onClick={() => void performUpdate()}>{updBusy ? "Updating…" : "Update now"}</button>
+                      <button className="text-[11px] text-[#737373] hover:text-white underline underline-offset-2" onClick={() => void call("open_external", { url: updInfo.url }).catch(() => undefined)}>Download manually instead</button>
+                    </div>
                   </div>
                 )}
                 </>)}

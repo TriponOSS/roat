@@ -1220,6 +1220,141 @@ fn open_external(url: String) -> Result<(), String> {
     Ok(())
 }
 
+fn cmp_version(a: &str, b: &str) -> std::cmp::Ordering {
+    let pa: Vec<u64> = a.trim_start_matches('v').split('.').map(|x| x.parse().unwrap_or(0)).collect();
+    let pb: Vec<u64> = b.trim_start_matches('v').split('.').map(|x| x.parse().unwrap_or(0)).collect();
+    for i in 0..pa.len().max(pb.len()) {
+        let ord = pa.get(i).copied().unwrap_or(0).cmp(&pb.get(i).copied().unwrap_or(0));
+        if ord != std::cmp::Ordering::Equal {
+            return ord;
+        }
+    }
+    std::cmp::Ordering::Equal
+}
+
+fn pick_update_asset(assets: &[roat_core::proto::ReleaseAsset]) -> Result<roat_core::proto::ReleaseAsset, String> {
+    let find = |suffixes: &[&str]| {
+        assets.iter().find(|a| {
+            let lower = a.name.to_ascii_lowercase();
+            suffixes.iter().any(|s| lower.ends_with(s))
+        })
+    };
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(a) = find(&["setup.exe", ".exe"]) {
+            return Ok(a.clone());
+        }
+        if let Some(a) = find(&[".msi"]) {
+            return Ok(a.clone());
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let exe = std::env::current_exe().unwrap_or_default();
+        let in_usr = exe.starts_with("/usr");
+        if std::env::var_os("APPIMAGE").is_some() || !in_usr {
+            if let Some(a) = find(&[".appimage"]) {
+                return Ok(a.clone());
+            }
+        }
+        if let Some(a) = find(&[".deb"]) {
+            return Ok(a.clone());
+        }
+        if let Some(a) = find(&[".appimage"]) {
+            return Ok(a.clone());
+        }
+        if let Some(a) = find(&[".rpm"]) {
+            return Ok(a.clone());
+        }
+    }
+    Err("no downloadable build for this platform in the latest release".into())
+}
+
+fn replace_exe_with(src: &std::path::Path, target: &std::path::Path) -> Result<(), String> {
+    let dir = target.parent().ok_or("cannot locate install directory")?;
+    let tmp = dir.join(".roat-update-tmp");
+    std::fs::copy(src, &tmp).map_err(|e| format!("copy update failed: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+    }
+    std::fs::rename(&tmp, target).map_err(|e| format!("replace failed: {e}"))
+}
+
+#[allow(unreachable_code)]
+fn install_update(app: &tauri::AppHandle, dest: &std::path::Path, asset_name: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let lower = asset_name.to_ascii_lowercase();
+        let mut cmd = if lower.ends_with(".msi") {
+            let mut c = std::process::Command::new("msiexec");
+            c.args(["/i"]).arg(dest).arg("/passive");
+            c
+        } else {
+            let mut c = std::process::Command::new(dest);
+            c.arg("/S");
+            c
+        };
+        cmd.spawn().map_err(|e| format!("launch installer failed: {e}"))?;
+        app.exit(0);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let lower = asset_name.to_ascii_lowercase();
+        if lower.ends_with(".deb") || lower.ends_with(".rpm") {
+            let (prog, args): (&str, &[&str]) = if lower.ends_with(".deb") {
+                ("dpkg", &["-i"][..])
+            } else {
+                ("rpm", &["-U"][..])
+            };
+            let status = std::process::Command::new("pkexec")
+                .arg(prog)
+                .args(args)
+                .arg(dest)
+                .status()
+                .map_err(|e| format!("install failed: {e}"))?;
+            if !status.success() {
+                let _ = std::fs::remove_file(dest);
+                return Err("install failed (package manager exited nonzero)".into());
+            }
+            let _ = std::process::Command::new("roat").spawn();
+        } else {
+            let target = std::env::var_os("APPIMAGE")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::env::current_exe().unwrap_or_default());
+            if target.as_os_str().is_empty() {
+                return Err("cannot locate current executable".into());
+            }
+            replace_exe_with(dest, &target)?;
+            std::process::Command::new(&target).spawn().map_err(|e| format!("restart failed: {e}"))?;
+        }
+        app.exit(0);
+    }
+    Err("automatic updates are not supported on this platform yet".into())
+}
+
+/// Download the latest release build for this platform, install/replace it,
+/// and restart. Exits this process on success (never returns Ok in practice
+/// on supported platforms).
+#[tauri::command]
+async fn update_now(app: tauri::AppHandle) -> Result<String, String> {
+    let rel = roat_core::proto::fetch_latest_release().await?;
+    let current = env!("CARGO_PKG_VERSION");
+    if cmp_version(&rel.tag, current) != std::cmp::Ordering::Greater {
+        return Err("no newer version available".into());
+    }
+    let asset = pick_update_asset(&rel.assets)?;
+    let dest = std::env::temp_dir().join(format!("roat-update-{}-{}", rel.tag.trim_start_matches('v'), asset.name));
+    let downloaded = roat_core::proto::download_to_file(&asset.url, &dest).await?;
+    if asset.size > 0 && downloaded != asset.size {
+        let _ = std::fs::remove_file(&dest);
+        return Err("download size mismatch — try again".into());
+    }
+    install_update(&app, &dest, &asset.name)?;
+    Ok(format!("updated to {}", rel.tag))
+}
+
 #[tauri::command]
 async fn set_profile_pic(
     state: tauri::State<'_, SharedState>,
@@ -1323,7 +1458,8 @@ pub fn run() {
             decline_friend_request,
             get_app_version,
             check_updates,
-            open_external
+            open_external,
+            update_now
         ])
         .run(tauri::generate_context!())
         .expect("error while running roat");

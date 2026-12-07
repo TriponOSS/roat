@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense, type ComponentProps, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { HugeiconsIcon } from "@hugeicons/react";
-import QRCode from "react-qr-code";
+const QRCodeLazy = lazy(() => import("react-qr-code"));
 import {
   Archive01Icon, ArrowTurnBackwardIcon, BellIcon, Cancel01Icon, Copy01Icon, Delete01Icon, Download01Icon,
   CheckIcon, Edit02Icon, File01Icon, GlobeIcon, InformationCircleIcon, LockIcon, Message01Icon, Mic01Icon, MoreHorizontalIcon, PaperclipIcon, PinIcon,
@@ -106,7 +106,7 @@ interface Msg {
   id: string; dir: string; from_userid?: string; ts: number; body: string;
   delivered: boolean; sent?: boolean; read: boolean;
   reply_to?: string; reply_from?: string; reply_body?: string; forward_from?: string;
-  file?: FileData; reactions?: Record<string, string>; edited?: boolean; deleted?: boolean; mentions?: string[]; read_by?: string[];
+  file?: FileData; reactions?: Record<string, string>; edited?: boolean; deleted?: boolean; mentions?: string[]; read_by?: string[]; pending?: boolean;
 }
 interface Snapshot {
   unlocked: boolean; has_saved: boolean; auth_mode?: string;
@@ -197,10 +197,12 @@ function generatedAvatar(userid: string) {
 }
 function Avatar({ userid, size = 40, picB64 }: { name?: string; userid: string; size?: number; picB64?: string }) {
   const { bg, paths } = useMemo(() => generatedAvatar(userid), [userid]);
+  const [picLoaded, setPicLoaded] = useState(false);
+  useEffect(() => { setPicLoaded(false); }, [picB64]);
   if (picB64) {
     return (
-      <span className="rounded-md overflow-hidden shrink-0 select-none inline-block" style={{ width: size, height: size }} aria-hidden="true">
-        <img src={dataUrl("image/jpeg", picB64)} alt="" loading="lazy" className="object-cover block" style={{ width: size, height: size }} />
+      <span className={`rounded-md overflow-hidden shrink-0 select-none inline-block ${picLoaded ? "" : "skeleton"}`} style={{ width: size, height: size }} aria-hidden="true">
+        <img src={dataUrl("image/jpeg", picB64)} alt="" loading="lazy" onLoad={() => setPicLoaded(true)} className={`object-cover block transition-opacity duration-200 ${picLoaded ? "opacity-100" : "opacity-0"}`} style={{ width: size, height: size }} />
       </span>
     );
   }
@@ -565,6 +567,11 @@ export default function App() {
   const [gifTesting, setGifTesting] = useState(false);
   const [gifTestMsg, setGifTestMsg] = useState("");
   const gifReqRef = useRef(0);
+  const [unreadAnchor, setUnreadAnchor] = useState<string | null>(null);
+  const [chatSearchIdx, setChatSearchIdx] = useState(0);
+  const [shortcodeToken, setShortcodeToken] = useState<string | null>(null);
+  const [shortcodeIdx, setShortcodeIdx] = useState(0);
+  const [hidePreviews, setHidePreviews] = useState(() => { try { return localStorage.getItem("roat_hide_previews") === "1"; } catch { return false; } });
   const [seenByFor, setSeenByFor] = useState<string | null>(null);
   const [reactTarget, setReactTarget] = useState<{ conv: string; id: string } | null>(null);
   const [showSwitcher, setShowSwitcher] = useState(false);
@@ -574,6 +581,9 @@ export default function App() {
   const [drafts, setDrafts] = useState<Record<string, string>>(() => { try { const v = JSON.parse(localStorage.getItem("roat_drafts") || "{}"); return v && typeof v === "object" ? (v as Record<string, string>) : {}; } catch { return {}; } });
   const [pinnedMsgs, setPinnedMsgs] = useState<Record<string, string>>(() => { try { const v = JSON.parse(localStorage.getItem("roat_pinned_msg") || "{}"); return v && typeof v === "object" ? (v as Record<string, string>) : {}; } catch { return {}; } });
   const [highlightId, setHighlightId] = useState<string | null>(null);
+  const [echoes, setEchoes] = useState<{ conv: string; msg: Msg }[]>([]);
+  const [echoEdits, setEchoEdits] = useState<Record<string, string>>({});
+  const [sending, setSending] = useState(false);
   const [appearanceCode, setAppearanceCode] = useState("");
   const [notifSound, setNotifSound] = useState(() => { try { return localStorage.getItem("roat_notif_sound") === "1"; } catch { return false; } });
   const [stickBottom, setStickBottom] = useState(true);
@@ -581,6 +591,8 @@ export default function App() {
   const [recSecs, setRecSecs] = useState(0);
   const [lowEnd, setLowEnd] = useState(() => { try { const v = localStorage.getItem("roat_low_end"); if (v !== null) return v === "1"; const cores = navigator.hardwareConcurrency || 4; const mem = (navigator as unknown as { deviceMemory?: number }).deviceMemory; return cores <= 2 || (typeof mem === "number" && mem <= 2); } catch { return false; } });
   const recRef = useRef<{ recorder: MediaRecorder; stream: MediaStream; chunks: Blob[]; startedAt: number } | null>(null);
+  const restoredConvRef = useRef(false);
+  const quickJumpRef = useRef<(n: number) => void>(() => undefined);
   function writeDraft(conv: string, text: string) {
     setDrafts((prev) => {
       if ((prev[conv] ?? "") === text) return prev;
@@ -820,10 +832,11 @@ export default function App() {
       localStorage.setItem("roat_gif_provider", gifProvider);
       localStorage.setItem("roat_gif_api_key", gifApiKey);
       localStorage.setItem("roat_notif_sound", notifSound ? "1" : "0");
+      localStorage.setItem("roat_hide_previews", hidePreviews ? "1" : "0");
       localStorage.setItem("roat_theme", theme);
       document.documentElement.style.fontSize = fontSize;
     } catch { /* storage unavailable */ }
-  }, [wallpaperPattern, chatBg, densityCompact, fontSize, showStatus, theme, chatLayout, notifEnabled, notifPreview, autoUpdate, gifEnabled, gifProvider, gifApiKey, notifSound]);
+  }, [wallpaperPattern, chatBg, densityCompact, fontSize, showStatus, theme, chatLayout, notifEnabled, notifPreview, autoUpdate, gifEnabled, gifProvider, gifApiKey, notifSound, hidePreviews]);
 
   // Accent theming: publish CSS variables for the whole app.
   useEffect(() => {
@@ -878,7 +891,10 @@ export default function App() {
   // Ctrl+K quick switcher.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      if ((e.ctrlKey || e.metaKey) && /^[1-9]$/.test(e.key)) {
+        e.preventDefault();
+        quickJumpRef.current(Number(e.key) - 1);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSwitcherQuery("");
         setSwitcherIdx(0);
@@ -888,6 +904,18 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  // Reopen the last-opened chat on launch.
+  useEffect(() => {
+    if (restoredConvRef.current || !snap?.unlocked || !snap.contacts) return;
+    restoredConvRef.current = true;
+    try {
+      const last = localStorage.getItem("roat_last_conv") || "";
+      if (last && ((snap.contacts ?? []).some((c) => c.userid === last) || (snap.groups ?? []).some((g) => `group:${g.group_id}` === last))) {
+        void openConv(last);
+      }
+    } catch { /* ignore */ }
+  }, [snap?.unlocked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Unread count in the window title.
   useEffect(() => {
@@ -1135,9 +1163,12 @@ export default function App() {
     }
     setSelected(conv);
     setInfoConv(conv);
+    try { localStorage.setItem("roat_last_conv", conv); } catch { /* ignore */ }
+    const firstUnread = (snap?.history?.[conv] ?? []).find((x) => x.dir === "in" && !x.read);
+    setUnreadAnchor(firstUnread?.id ?? null);
     setComposer(prev && prev !== conv ? (drafts[conv] ?? "") : composer);
     setReplyMsg(null); setEditMsg(null); setPendingFiles([]); setReactFor(null); setSeenByFor(null);
-    setChatQuery(""); setShowChatSearch(false); setShowEmoji(false); setShowGif(false); setMentionToken(null);
+    setChatQuery(""); setShowChatSearch(false); setShowEmoji(false); setShowGif(false); setMentionToken(null); setShortcodeToken(null);
     try { await call("read_conversation", { conv }); await refresh(); } catch { /* ignore */ }
   }
 
@@ -1178,6 +1209,30 @@ export default function App() {
     setComposer(next);
     setMentionToken(null);
     requestAnimationFrame(() => { input?.focus(); input?.setSelectionRange(cur.start + insert.length, cur.start + insert.length); });
+  }
+
+  function currentShortcode(text: string, cursor: number): { start: number; token: string } | null {
+    const upto = text.slice(0, cursor);
+    const m = upto.match(/(?:^|\s):([a-z0-9_+-]*)$/i);
+    if (!m || m.index === undefined) return null;
+    return { start: m.index + m[0].indexOf(":"), token: m[1] };
+  }
+
+  function syncShortcode(text: string, cursor: number) {
+    const cur = currentShortcode(text, cursor);
+    if (cur && cur.token.length > 0) { setShortcodeToken(cur.token); setShortcodeIdx(0); setMentionToken(null); }
+    else setShortcodeToken(null);
+  }
+
+  function acceptShortcode(em: string) {
+    const input = composerRef.current;
+    const cursor = input?.selectionStart ?? composer.length;
+    const cur = currentShortcode(composer, cursor);
+    if (!cur) return;
+    const next = composer.slice(0, cur.start) + em + composer.slice(cursor);
+    setComposer(next);
+    setShortcodeToken(null);
+    requestAnimationFrame(() => { input?.focus(); input?.setSelectionRange(cur.start + em.length, cur.start + em.length); });
   }
 
   function insertEmoji(em: string) {
@@ -1223,6 +1278,7 @@ export default function App() {
       body = `${tables[slash[1]] ?? ""}${rest ? ` ${rest}` : ""}`.trim();
     }
     if (!selected || (!body && pendingFiles.length === 0)) return;
+    if (sending) return;
     const mentions = mentionCandidatesRef.current.filter((c) => body.includes(`@${c.name}`)).map((c) => c.userid);
     if (lastTypingRef.current !== 0) {
       lastTypingRef.current = 0;
@@ -1231,9 +1287,28 @@ export default function App() {
     writeDraft(selected, "");
     stickRef.current = true;
     setMentionToken(null);
+    setShortcodeToken(null);
     setComposer("");
     const files = pendingFiles;
     setPendingFiles([]);
+    const tempIds: string[] = [];
+    if (editMsg) {
+      setEchoEdits((prev) => ({ ...prev, [editMsg.id]: body }));
+    } else {
+      const base: Partial<Msg> = { dir: "out", from_userid: snap?.userid, ts: Date.now(), delivered: false, sent: false, read: false, pending: true, mentions, reply_to: replyMsg?.id, reply_from: replyMsg?.from_userid, reply_body: replyMsg ? (replyMsg.body || replyMsg.file?.name || "") : undefined };
+      if (files.length === 0) {
+        const id = `echo-${Date.now()}`;
+        tempIds.push(id);
+        setEchoes((prev) => [...prev, { conv: selected, msg: { ...base, id, body } as Msg }]);
+      } else {
+        files.forEach((f, fi) => {
+          const id = `echo-${Date.now()}-${fi}`;
+          tempIds.push(id);
+          setEchoes((prev) => [...prev, { conv: selected, msg: { ...base, id, body: fi === 0 ? body : "", file: f, reply_to: fi === 0 ? base.reply_to : undefined, reply_from: fi === 0 ? base.reply_from : undefined, reply_body: fi === 0 ? base.reply_body : undefined } as Msg }]);
+        });
+      }
+    }
+    setSending(true);
     await act(async () => {
       if (editMsg) {
         await call("send_edit", { conv: selected, targetId: editMsg.id, body, mentions });
@@ -1274,6 +1349,9 @@ export default function App() {
         }
       }
     });
+    if (tempIds.length) setEchoes((prev) => prev.filter((e) => !tempIds.includes(e.msg.id)));
+    if (editMsg) setEchoEdits((prev) => { const next = { ...prev }; delete next[editMsg.id]; return next; });
+    setSending(false);
   }
 
   function blobToB64(blob: Blob): Promise<string> {
@@ -1784,6 +1862,7 @@ export default function App() {
     return (b.last?.ts ?? 0) - (a.last?.ts ?? 0);
   });
   const mainEntries = sortEntries(entries.filter((e) => !e.archived && matchesQ(e) && (chatFilter === "all" || (chatFilter === "unread" ? e.unread > 0 : e.isGroup))));
+  quickJumpRef.current = (n: number) => { const c = mainEntries[n]; if (c) void openConv(c.conv); };
   const archivedEntries = sortEntries(entries.filter((e) => e.archived && matchesQ(e)));
   const sidebarCollapsed = sidebarWidth < 120;
   const nodeCount = snap.nodes?.length ?? 0;
@@ -1792,7 +1871,7 @@ export default function App() {
   const selContact = contacts.find((c) => c.userid === selected);
   const selRelayState = selGroup ? selGroup.relay_state : selContact?.relay_state;
   const selTitle = selGroup ? selGroup.name : selContact ? (selContact.name || shortId(selContact.userid)) : "";
-  const allHistory = selected ? (snap.history?.[selected] ?? []) : [];
+  const allHistory = [...(selected ? (snap.history?.[selected] ?? []) : []).map((m) => (echoEdits[m.id] ? { ...m, body: echoEdits[m.id], edited: true } : m)), ...echoes.filter((e) => e.conv === selected).map((e) => e.msg)];
   const chatQ = chatQuery.trim().toLowerCase();
   const history = chatQ ? allHistory.filter((m) => m.body.toLowerCase().includes(chatQ) || m.file?.name.toLowerCase().includes(chatQ)) : allHistory;
   const typingUsers: string[] = !selected ? [] : selected.startsWith("group:")
@@ -1807,8 +1886,18 @@ export default function App() {
       : [];
   mentionCandidatesRef.current = mentionCandidates;
   const mentionFiltered = mentionToken === null ? [] : mentionCandidates.filter((c) => c.name.toLowerCase().includes(mentionToken.toLowerCase()) || c.userid.toLowerCase().includes(mentionToken.toLowerCase()));
+  const chooseEmoji = (em: string, nm: string) => {
+    const out = withTone(em, skinTone);
+    addRecent(out, nm);
+    if (reactTarget) {
+      const msg = snap?.history?.[reactTarget.conv]?.find((x) => x.id === reactTarget.id);
+      if (msg) void toggleReaction(reactTarget.conv, msg, out);
+      setReactTarget(null);
+      setShowEmoji(false);
+    } else insertEmoji(out);
+  };
   const emojiBtn = (em: string, nm: string) => (
-    <button key={em + nm} title={nm} className="text-[21px] p-1 rounded hover:bg-white/10 hover:scale-125 transition-all duration-100" onMouseEnter={() => setPreviewEmoji({ em: withTone(em, skinTone), nm })} onClick={() => { const out = withTone(em, skinTone); addRecent(out, nm); if (reactTarget) { const msg = snap?.history?.[reactTarget.conv]?.find((x) => x.id === reactTarget.id); if (msg) void toggleReaction(reactTarget.conv, msg, out); setReactTarget(null); setShowEmoji(false); } else insertEmoji(out); }}>{withTone(em, skinTone)}</button>
+    <button key={em + nm} title={nm} disabled={busy} className="text-[21px] p-1 rounded hover:bg-white/10 hover:scale-125 transition-all duration-100" onMouseEnter={() => setPreviewEmoji({ em: withTone(em, skinTone), nm })} onClick={() => chooseEmoji(em, nm)}>{withTone(em, skinTone)}</button>
   );
   const switcherQ = switcherQuery.trim().toLowerCase();
   const switcherChats = sortEntries(switcherQ ? entries.filter((e) => e.title.toLowerCase().includes(switcherQ) || e.conv.toLowerCase().includes(switcherQ)) : [...entries]);
@@ -1828,10 +1917,31 @@ export default function App() {
   const pinnedMsgId = selected ? pinnedMsgs[selected] : undefined;
   const pinnedMsg = pinnedMsgId ? allHistory.find((x) => x.id === pinnedMsgId) : undefined;
   const unreadTotal = entries.reduce((n, e) => n + e.unread, 0);
+  const jumpToMatch = (dir: 1 | -1) => {
+    if (!history.length) return;
+    const next = (((chatSearchIdx + dir) % history.length) + history.length) % history.length;
+    setChatSearchIdx(next);
+    const target = history[next];
+    window.setTimeout(() => {
+      document.getElementById(`msg-${target.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      setHighlightId(target.id);
+      window.setTimeout(() => setHighlightId((cur) => (cur === target.id ? null : cur)), 1800);
+    }, 30);
+  };
+  async function markAllRead() {
+    const targets = entries.filter((e) => e.unread > 0).map((e) => e.conv);
+    for (const conv of targets) {
+      try { await call("read_conversation", { conv }); } catch { /* ignore */ }
+    }
+    await refresh();
+    showToast("All chats marked as read");
+  }
+  const shortcodeMatches = shortcodeToken === null ? [] : EMOJI_CATS.flatMap((c) => c.emojis).filter(([, nm]) => nm.toLowerCase().includes(shortcodeToken.toLowerCase())).slice(0, 8);
 
   function previewOf(e: Entry): string {
     const draft = drafts[e.conv];
     if (draft) return `Draft: ${draft}`;
+    if (hidePreviews && e.last?.dir === "in") return "🔒 Message hidden";
     const m = e.last;
     if (!m) return e.contact?.pending ? "Friend request sent" : e.isGroup ? `${e.group?.members.length ?? 0} members` : shortId(e.conv);
     if (m.deleted) return "This message was deleted";
@@ -1848,7 +1958,7 @@ export default function App() {
         <div
           key={e.conv}
           title={e.title}
-          onClick={() => void openConv(e.conv)}
+          onClick={(ev) => { if (ev.shiftKey) { void act(async () => { await call("set_pinned", { conv: e.conv, pinned: !e.pinned }); }); } else void openConv(e.conv); }}
           onContextMenu={(ev) => { ev.preventDefault(); setCtxMenu({ x: ev.clientX, y: ev.clientY, kind: "chat", conv: e.conv }); }}
           className="relative mx-auto my-1 cursor-pointer w-fit"
         >
@@ -1862,7 +1972,7 @@ export default function App() {
     return (
       <div
         key={e.conv}
-        onClick={() => void openConv(e.conv)}
+        onClick={(ev) => { if (ev.shiftKey) { void act(async () => { await call("set_pinned", { conv: e.conv, pinned: !e.pinned }); }); } else void openConv(e.conv); }}
         onContextMenu={(ev) => { ev.preventDefault(); setCtxMenu({ x: ev.clientX, y: ev.clientY, kind: "chat", conv: e.conv }); }}
         className={`group/item chat-list-item relative flex items-center gap-3 px-3 py-2.5 rounded-md cursor-pointer transition-colors ${active ? "bg-[#3d3d3d]" : "hover:bg-[#222222]"} ${e.relayState === "err" ? "opacity-60" : ""}`}
       >
@@ -2068,7 +2178,7 @@ export default function App() {
     return blocks;
   }
 
-  function renderMsg(conv: string, m: Msg, grouped = false) {
+  function renderMsg(conv: string, m: Msg, grouped = false, fresh = false) {
     const own = m.dir === "out";
     if (m.deleted) {
       if (chatLayout === "oneway") {
@@ -2093,7 +2203,7 @@ export default function App() {
     const reactPop = (side: string) => (reactFor === m.id ? (
       <div className={`absolute -top-11 ${side} flex flex-wrap max-w-[260px] gap-1 bg-[#262626] rounded-md px-2 py-1.5 shadow-2xl z-30`}>
         {REACTIONS.map((em) => (
-          <button key={em} className="text-xl hover:scale-125 transition-transform px-0.5" onClick={() => void toggleReaction(conv, m, em)}>{em}</button>
+          <button key={em} className="text-xl hover:scale-125 transition-transform px-0.5" disabled={busy} onClick={() => void toggleReaction(conv, m, em)}>{em}</button>
         ))}
         <button title="More reactions" aria-label="More reactions" className="text-lg hover:scale-125 transition-transform px-1 text-[#a3a3a3]" onClick={() => { setReactTarget({ conv, id: m.id }); setReactFor(null); setShowEmoji(true); setShowGif(false); }}><FiPlus size={17} /></button>
       </div>
@@ -2142,13 +2252,16 @@ export default function App() {
     if (chatLayout === "oneway") {
       const senderId = own ? (snap?.userid ?? "") : (m.from_userid ?? "");
       return (
-        <div className={`group/msg msg-in relative flex gap-3 w-full px-2 rounded-md hover:bg-white/[0.03] ${grouped ? "py-0.5" : "pt-2 pb-0.5 mt-1.5"}`} onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, kind: "msg", conv, msg: m }); }}>
-          {grouped ? <span className="w-10 shrink-0" /> : <Avatar name={nameOf(senderId)} userid={senderId} size={40} picB64={picFor(senderId)} />}
+        <div className={`group/msg ${fresh ? "msg-in " : ""}relative flex gap-3 w-full px-2 rounded-md hover:bg-white/[0.03] ${grouped ? "py-0.5" : "pt-2 pb-0.5 mt-1.5"}${m.pending ? " opacity-60" : ""}`} onDoubleClick={(e) => { e.preventDefault(); void toggleReaction(conv, m, "❤️"); }} onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, kind: "msg", conv, msg: m }); }}>
+          <div className="w-10 shrink-0 flex flex-col items-end gap-1">
+            {grouped ? <span className="w-10 h-10" /> : <Avatar name={nameOf(senderId)} userid={senderId} size={40} picB64={picFor(senderId)} />}
+            {own && ticks && <span className="flex justify-end w-full pr-0.5 opacity-40 text-[11px] leading-none">{ticks}</span>}
+          </div>
           <div className="min-w-0 flex-1">
             {!grouped && (
               <span className="flex items-baseline flex-wrap gap-x-2">
                 <strong className="text-[15px] font-semibold">{own ? (snap?.display_name || "You") : nameOf(m.from_userid)}</strong>
-                <span className="text-[11px] text-[#8a8a8a]">{fmtTime(m.ts)}</span>
+                <span className="text-[11px] text-[#8a8a8a]" title={new Date(m.ts).toLocaleString()}>{fmtTime(m.ts)}</span>
                 {m.edited && <span className="text-[11px] text-[#8a8a8a]">edited</span>}
               </span>
             )}
@@ -2156,7 +2269,6 @@ export default function App() {
             {replyQuote}
             {m.file && <div className="max-w-[560px]">{fileBlock}</div>}
             {bodyP}
-            {ticks && <span className="inline-flex items-center gap-1 text-[11px] text-[#8a8a8a] mt-0.5">{ticks}</span>}
             {reactionChips(conv, m, true)}
           </div>
           {seenByPop}
@@ -2166,8 +2278,8 @@ export default function App() {
       );
     }
     return (
-      <div className={`group/msg msg-in relative max-w-[68%] ${own ? "self-end" : "self-start"}`} onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, kind: "msg", conv, msg: m }); }}>
-        <div className={`px-3.5 py-2 bubble-pad shadow-sm ${own ? "own-bubble rounded-md rounded-br-md" : "bg-[#262626] rounded-md rounded-bl-md"}`}>
+      <div className={`group/msg ${fresh ? "msg-in " : ""}relative max-w-[68%] ${own ? "self-end" : "self-start"}`} onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, kind: "msg", conv, msg: m }); }}>
+        <div className={`px-3.5 py-2 bubble-pad shadow-sm ${own ? "own-bubble rounded-md rounded-br-md" : "bg-[#262626] rounded-md rounded-bl-md"}${m.pending ? " opacity-60" : ""}`} onDoubleClick={(e) => { e.preventDefault(); void toggleReaction(conv, m, "❤️"); }}>
           {fwdLabel}
           {replyQuote}
           {selGroup && !own && <span className="block text-xs font-bold text-[#d4d4d4] mb-0.5">{nameOf(m.from_userid)}</span>}
@@ -2175,7 +2287,7 @@ export default function App() {
           {bodyP}
           <span className={`flex items-center justify-end gap-1 text-[11px] mt-1 ${own ? "text-white/60" : "text-[#8a8a8a]"}`}>
             {m.edited && <span>edited</span>}
-            <span>{fmtTime(m.ts)}</span>
+            <span title={new Date(m.ts).toLocaleString()}>{fmtTime(m.ts)}</span>
             {ticks}
           </span>
           {reactionChips(conv, m)}
@@ -2262,6 +2374,7 @@ export default function App() {
             {([["all", "All"], ["unread", "Unread"], ["groups", "Groups"]] as const).map(([v, l]) => (
               <button key={v} onClick={() => setChatFilter(v)} className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-colors ${chatFilter === v ? "badge-accent" : "bg-white/[0.06] text-[#8a8a8a] hover:text-white"}`}>{l}{v === "unread" && unreadTotal > 0 ? ` ${unreadTotal}` : ""}</button>
             ))}
+            {unreadTotal > 0 && <button className="ml-auto px-2.5 py-1 rounded-full text-xs font-semibold bg-white/[0.06] text-[#8a8a8a] hover:text-white transition-colors" title="Mark all chats as read" onClick={() => void markAllRead()}>Mark all read</button>}
           </div>
         )}
         <div className="flex-1 overflow-y-auto px-2 pb-2 flex flex-col gap-0.5 min-h-0">
@@ -2284,8 +2397,8 @@ export default function App() {
                     </span>
                   </button>
                   <div className="flex gap-2">
-                    <button className="btn-primary flex-1 !py-1.5 !text-sm justify-center" onClick={() => void act(async () => { await call("accept_friend_request", { userid: r.userid }); }, "Friend added")}>Accept</button>
-                    <button className="btn flex-1 justify-center !py-1.5 !text-sm" onClick={() => void act(async () => { await call("decline_friend_request", { userid: r.userid }); })}>Decline</button>
+                    <button className="btn-primary flex-1 !py-1.5 !text-sm justify-center" disabled={busy} onClick={() => void act(async () => { await call("accept_friend_request", { userid: r.userid }); }, "Friend added")}>Accept</button>
+                    <button className="btn flex-1 justify-center !py-1.5 !text-sm" disabled={busy} onClick={() => void act(async () => { await call("decline_friend_request", { userid: r.userid }); })}>Decline</button>
                   </div>
                 </div>
               ))}
@@ -2352,7 +2465,7 @@ export default function App() {
               <button className={`icon-btn ${showInfoPane ? "!bg-[#262626] !text-white" : ""}`} title="Toggle profile pane" onClick={() => { setInfoConv(selected); setShowInfoPane((v) => !v); }}><FiUser size={18} /></button>
               <button className="icon-btn" title="Search in conversation" onClick={() => setShowChatSearch((v) => !v)}><FiSearch size={18} /></button>
               {selGroup && !selGroup.accepted && (
-                <button className="btn-primary" style={{ padding: "7px 14px" }} onClick={() => void act(async () => { await call("accept_group", { groupId: selGroup.group_id }); }, "Joined group")}>Join group</button>
+                <button className="btn-primary" style={{ padding: "7px 14px" }} disabled={busy} onClick={() => void act(async () => { await call("accept_group", { groupId: selGroup.group_id }); }, "Joined group")}>Join group</button>
               )}
             </header>
 
@@ -2378,9 +2491,11 @@ export default function App() {
               <div className="flex items-center gap-2 px-4 py-2 bg-[#1a1a1a] fade-up">
                 <div className="relative flex-1">
                   <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#737373] pointer-events-none"><FiSearch size={15} /></span>
-                  <input className="field !bg-[#262626]" style={{ paddingLeft: 38 }} placeholder="Search messages" value={chatQuery} onChange={(e) => setChatQuery(e.target.value)} autoFocus />
+                  <input className="field !bg-[#262626]" style={{ paddingLeft: 38 }} placeholder="Search messages" value={chatQuery} onChange={(e) => { setChatQuery(e.target.value); setChatSearchIdx(0); }} autoFocus />
                 </div>
                 <span className="text-xs text-[#8a8a8a]">{chatQ ? history.length : ""}</span>
+                <button className="icon-btn !w-8 !h-8 text-sm" title="Previous match" disabled={!chatQ || history.length === 0} onClick={() => jumpToMatch(-1)}>↑</button>
+                <button className="icon-btn !w-8 !h-8 text-sm" title="Next match" disabled={!chatQ || history.length === 0} onClick={() => jumpToMatch(1)}>↓</button>
                 <button className="icon-btn" onClick={() => { setShowChatSearch(false); setChatQuery(""); }}><FiX size={17} /></button>
               </div>
             )}
@@ -2403,8 +2518,9 @@ export default function App() {
                 const grouped = chatLayout === "oneway" && !!prev && !showDay && prev.from_userid === m.from_userid && prev.dir === m.dir && !prev.deleted && !m.deleted && m.ts - prev.ts < 5 * 60 * 1000;
                 return (
                   <div key={m.id} id={`msg-${m.id}`} className={`msg-item flex flex-col gap-1.5 ${highlightId === m.id ? "msg-flash rounded-md" : ""}`}>
+                    {unreadAnchor === m.id && <div className="self-center flex items-center gap-3 w-full my-1.5 fade-in"><span className="h-px flex-1 bg-[#3dd68c]/40" /><span className="text-[11px] font-bold text-[#3dd68c] uppercase tracking-wider">Unread</span><span className="h-px flex-1 bg-[#3dd68c]/40" /></div>}
                     {showDay && <div className="self-center bg-[#262626]/85 text-[#a3a3a3] text-xs font-semibold rounded-full px-3 py-1 my-2 sticky top-0 z-10">{dayLabel(m.ts)}</div>}
-                    {chatLayout === "oneway" ? renderMsg(selected, m, grouped) : <div className={`flex ${m.dir === "out" ? "justify-end" : "justify-start"}`}>{renderMsg(selected, m)}</div>}
+                    {chatLayout === "oneway" ? renderMsg(selected, m, grouped, i >= history.length - 3) : <div className={`flex ${m.dir === "out" ? "justify-end" : "justify-start"}`}>{renderMsg(selected, m, false, i >= history.length - 3)}</div>}
                   </div>
                 );
               })}
@@ -2453,6 +2569,16 @@ export default function App() {
                   <button className="icon-btn !w-7 !h-7 shrink-0" onClick={() => setPendingFiles((v) => v.filter((_, i) => i !== pfIndex))}><FiX size={15} /></button>
                 </div>
               ))}
+
+              {shortcodeToken !== null && shortcodeMatches.length > 0 && (
+                <div className="absolute bottom-full left-4 mb-2 bg-[#262626] rounded-md p-1.5 shadow-2xl z-40 fade-up flex flex-col max-w-[92vw]">
+                  <div className="flex gap-0.5 overflow-x-auto">
+                    {shortcodeMatches.map(([em, nm], i) => (
+                      <button key={em + nm} title={nm} onMouseDown={(e) => { e.preventDefault(); acceptShortcode(withTone(em, skinTone)); }} onMouseEnter={() => setShortcodeIdx(i)} className={`text-[22px] p-1.5 rounded transition-colors ${i === shortcodeIdx ? "bg-white/10" : "hover:bg-white/[0.06]"}`}>{withTone(em, skinTone)}</button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {mentionToken !== null && mentionFiltered.length > 0 && (
                 <div className="absolute bottom-full left-4 mb-2 w-80 max-w-[90vw] bg-[#262626] rounded-md p-1.5 shadow-2xl z-40 fade-up flex flex-col">
@@ -2513,7 +2639,7 @@ export default function App() {
                   <div className="p-2.5 pb-2">
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[#737373] pointer-events-none"><FiSearch size={14} /></span>
-                      <input className="field !bg-[#1a1a1a]" style={{ paddingLeft: 34, paddingTop: 7, paddingBottom: 7 }} placeholder="Find the perfect emoji" value={emojiQuery} onChange={(e) => setEmojiQuery(e.target.value)} />
+                      <input className="field !bg-[#1a1a1a]" style={{ paddingLeft: 34, paddingTop: 7, paddingBottom: 7 }} placeholder="Find the perfect emoji" value={emojiQuery} onChange={(e) => setEmojiQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const first = emojiQuery.trim() ? EMOJI_CATS.flatMap((c) => c.emojis).find(([em, nm]) => nm.includes(emojiQuery.trim().toLowerCase()) || em.includes(emojiQuery.trim())) : (recents[0] ?? EMOJI_CATS.find((c) => c.name === emojiCat)?.emojis[0]); if (first) chooseEmoji(first[0], first[1]); } }} />
                     </div>
                   </div>
                   <div className="flex min-h-0">
@@ -2571,8 +2697,8 @@ export default function App() {
                 </div>
               ) : (
               <div className="flex items-end gap-1.5 bg-[#1a1a1a] rounded-md px-2 py-1.5 relative">
-                <button className="icon-btn shrink-0" title="Emoji" onClick={() => { setShowEmoji((v) => !v); setShowGif(false); }}><FiSmile size={21} /></button>
-                {gifEnabled && <button className="shrink-0 h-9 px-2 rounded-md text-[10px] font-extrabold tracking-wide border border-white/25 text-[#a3a3a3] hover:text-white hover:border-white/50 transition-colors" title="GIFs" onClick={() => { setShowGif((v) => !v); setShowEmoji(false); }}>GIF</button>}
+                <button className="icon-btn shrink-0" title="Emoji" disabled={sending} onClick={() => { setShowEmoji((v) => !v); setShowGif(false); }}><FiSmile size={21} /></button>
+                {gifEnabled && <button className="shrink-0 h-9 px-2 rounded-md text-[10px] font-extrabold tracking-wide border border-white/25 text-[#a3a3a3] hover:text-white hover:border-white/50 transition-colors" title="GIFs" disabled={sending} onClick={() => { setShowGif((v) => !v); setShowEmoji(false); }}>GIF</button>}
                 <textarea
                   ref={composerRef}
                   rows={1}
@@ -2580,8 +2706,14 @@ export default function App() {
                   placeholder={selGroup && !selGroup.accepted ? "Join the group to message it" : "Message"}
                   value={composer}
                   disabled={!!(selGroup && !selGroup.accepted)}
-                  onChange={(e) => { onComposerChange(e.target.value); syncMention(e.target.value, e.target.selectionStart ?? e.target.value.length); }}
+                  onChange={(e) => { onComposerChange(e.target.value); syncMention(e.target.value, e.target.selectionStart ?? e.target.value.length); syncShortcode(e.target.value, e.target.selectionStart ?? e.target.value.length); }}
                   onKeyDown={(e) => {
+                    if (shortcodeToken !== null && shortcodeMatches.length > 0) {
+                      if (e.key === "ArrowDown") { e.preventDefault(); setShortcodeIdx((i) => (i + 1) % shortcodeMatches.length); return; }
+                      if (e.key === "ArrowUp") { e.preventDefault(); setShortcodeIdx((i) => (i - 1 + shortcodeMatches.length) % shortcodeMatches.length); return; }
+                      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); const pick = shortcodeMatches[Math.min(shortcodeIdx, shortcodeMatches.length - 1)]; if (pick) acceptShortcode(withTone(pick[0], skinTone)); return; }
+                      if (e.key === "Escape") { setShortcodeToken(null); return; }
+                    }
                     if (mentionToken !== null && mentionFiltered.length > 0) {
                       if (e.key === "ArrowDown") { e.preventDefault(); setMentionIdx((i) => (i + 1) % mentionFiltered.length); return; }
                       if (e.key === "ArrowUp") { e.preventDefault(); setMentionIdx((i) => (i - 1 + mentionFiltered.length) % mentionFiltered.length); return; }
@@ -2592,15 +2724,15 @@ export default function App() {
                   }}
                 />
                 <input ref={fileInputRef} type="file" multiple className="hidden" onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
-                <button className="icon-btn shrink-0" title="Attach files (images compressed to 512 KB)" onClick={() => fileInputRef.current?.click()}><FiPaperclip size={20} /></button>
-                <button className="icon-btn shrink-0" title="Record voice note" aria-label="Record voice note" onClick={() => void startRecording()}><FiMic size={19} /></button>
+                <button className="icon-btn shrink-0" title="Attach files (images compressed to 512 KB)" disabled={sending} onClick={() => fileInputRef.current?.click()}><FiPaperclip size={20} /></button>
+                <button className="icon-btn shrink-0" title="Record voice note" aria-label="Record voice note" disabled={sending} onClick={() => void startRecording()}><FiMic size={19} /></button>
                 <button
                   className="send-btn shrink-0 w-11 h-11 rounded-md flex items-center justify-center shadow-lg transition-all disabled:opacity-40"
-                  disabled={!composer.trim() && pendingFiles.length === 0}
+                  disabled={sending || (!composer.trim() && pendingFiles.length === 0)}
                   onClick={() => void send()}
                   aria-label="Send message"
                 >
-                  <FiSend size={19} />
+                  {sending ? (<span className="flex items-center gap-1" aria-label="Sending"><span className="typing-dot w-1.5 h-1.5 rounded-full bg-current inline-block" /><span className="typing-dot w-1.5 h-1.5 rounded-full bg-current inline-block" style={{ animationDelay: "0.16s" }} /><span className="typing-dot w-1.5 h-1.5 rounded-full bg-current inline-block" style={{ animationDelay: "0.32s" }} /></span>) : <FiSend size={19} />}
                 </button>
               </div>
               )}
@@ -2637,7 +2769,7 @@ export default function App() {
                     <label className="text-[13px] font-bold text-[#d4d4d4]">Group name</label>
                     <div className="flex gap-2">
                       <input className="field flex-1" value={renameDraft} onChange={(e) => setRenameDraft(e.target.value)} />
-                      <button className="btn" disabled={!renameDraft.trim() || renameDraft === infoGroup.name} onClick={() => void act(async () => { await call("rename_group", { groupId: infoGroup.group_id, name: renameDraft }); }, "Group renamed")}>Save</button>
+                      <button className="btn" disabled={!renameDraft.trim() || renameDraft === infoGroup.name || busy} onClick={() => void act(async () => { await call("rename_group", { groupId: infoGroup.group_id, name: renameDraft }); }, "Group renamed")}>Save</button>
                     </div>
                     {memberCandidates.length > 0 && (
                       <>
@@ -2651,12 +2783,12 @@ export default function App() {
                             </label>
                           ))}
                         </div>
-                        <button className="btn self-start" disabled={!addMembersSel.length} onClick={() => void act(async () => { const ids = [...addMembersSel]; for (const id of ids) await call("add_group_member", { groupId: infoGroup.group_id, userid: id }); setAddMembersSel([]); }, "Member(s) added")}>Add selected{addMembersSel.length ? ` (${addMembersSel.length})` : ""}</button>
+                        <button className="btn self-start" disabled={!addMembersSel.length || busy} onClick={() => void act(async () => { const ids = [...addMembersSel]; for (const id of ids) await call("add_group_member", { groupId: infoGroup.group_id, userid: id }); setAddMembersSel([]); }, "Member(s) added")}>Add selected{addMembersSel.length ? ` (${addMembersSel.length})` : ""}</button>
                       </>
                     )}
                     <label className="text-[13px] font-bold text-[#d4d4d4]">Add by contact card</label>
                     <textarea className="field font-mono !text-xs" rows={3} placeholder="Paste a contact card to add someone new" value={groupCardText} onChange={(e) => setGroupCardText(e.target.value)} />
-                    <button className="btn self-start" disabled={!groupCardText.trim()} onClick={() => void (async () => { try { setBusy(true); const r = await call<{ userid: string }>("add_contact", { card: groupCardText, name: "" }); await call("add_group_member", { groupId: infoGroup.group_id, userid: r.userid }); setGroupCardText(""); await refresh(); showToast("Member added"); } catch (e) { setError(String(e)); } finally { setBusy(false); } })()}>Add from card</button>
+                    <button className="btn self-start" disabled={!groupCardText.trim() || busy} onClick={() => void (async () => { try { setBusy(true); const r = await call<{ userid: string }>("add_contact", { card: groupCardText, name: "" }); await call("add_group_member", { groupId: infoGroup.group_id, userid: r.userid }); setGroupCardText(""); await refresh(); showToast("Member added"); } catch (e) { setError(String(e)); } finally { setBusy(false); } })()}>Add from card</button>
                   </>
                 )}
                 <label className="text-[13px] font-bold text-[#d4d4d4] mt-1">Members</label>
@@ -2804,7 +2936,7 @@ export default function App() {
                 </div>
                 <div className="flex items-center gap-4 justify-center">
                   <div className="bg-white rounded-lg p-2 shrink-0">
-                    {snap.userid && <QRCode value={snap.userid} size={96} bgColor="#ffffff" fgColor="#111111" />}
+                    {snap.userid && (<Suspense fallback={<div className="skeleton w-[96px] h-[96px] rounded-lg" />}><QRCodeLazy value={snap.userid} size={96} bgColor="#ffffff" fgColor="#111111" /></Suspense>)}
                   </div>
                   <p className="text-[#8a8a8a] text-xs m-0 leading-relaxed max-w-[240px]">Scan to compare user IDs out-of-band. The card text below carries your keys.</p>
                 </div>
@@ -2848,8 +2980,8 @@ export default function App() {
                     <p className="font-bold text-sm m-0">Friend request</p>
                     <p className="text-[#8a8a8a] text-xs m-0 leading-relaxed">They sent you their contact card. Accept to pin their keys and add them as a contact.</p>
                     <div className="flex gap-2">
-                      <button className="btn-primary flex-1 justify-center !py-2" onClick={() => void act(async () => { await call("accept_friend_request", { userid: profileUser }); setModal(null); }, "Friend added")}>Accept request</button>
-                      <button className="btn flex-1 justify-center" onClick={() => void act(async () => { await call("decline_friend_request", { userid: profileUser }); setModal(null); })}>Decline</button>
+                      <button className="btn-primary flex-1 justify-center !py-2" disabled={busy} onClick={() => void act(async () => { await call("accept_friend_request", { userid: profileUser }); setModal(null); }, "Friend added")}>Accept request</button>
+                      <button className="btn flex-1 justify-center" disabled={busy} onClick={() => void act(async () => { await call("decline_friend_request", { userid: profileUser }); setModal(null); })}>Decline</button>
                     </div>
                   </div>
                 )}
@@ -2887,7 +3019,7 @@ export default function App() {
                 <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Paste a contact card someone shared with you. Their signing key gets pinned, so only their keys can message you.</p>
                 <textarea className="field font-mono !text-xs" placeholder="Paste contact card" value={addCard} onChange={(e) => setAddCard(e.target.value)} rows={6} autoFocus />
                 <input className="field" placeholder="Name for this contact (optional)" value={addName} onChange={(e) => setAddName(e.target.value)} />
-                <button className="btn-primary" disabled={!addCard.trim()} onClick={() => void act(async () => {
+                <button className="btn-primary" disabled={!addCard.trim() || busy} onClick={() => void act(async () => {
                   await call("add_contact", { card: addCard, name: addName });
                   setAddCard(""); setAddName(""); setModal(null);
                 }, "Person added")}>Add person</button>
@@ -2928,7 +3060,7 @@ export default function App() {
                   ))}
                   {contacts.length === 0 && <p className="text-[#8a8a8a] text-xs px-1 py-2">Add a person first, then create a group with them.</p>}
                 </div>
-                <button className="btn-primary" disabled={!groupName.trim() || groupMembers.length === 0} onClick={() => void act(async () => { await call("create_group", { name: groupName, memberUserids: groupMembers }); setGroupName(""); setGroupMembers([]); setModal(null); }, "Group created")}>Create group</button>
+                <button className="btn-primary" disabled={!groupName.trim() || groupMembers.length === 0 || busy} onClick={() => void act(async () => { await call("create_group", { name: groupName, memberUserids: groupMembers }); setGroupName(""); setGroupMembers([]); setModal(null); }, "Group created")}>Create group</button>
                 {contacts.length > 0 && groupMembers.length === 0 && <p className="text-[#737373] text-xs m-0">Pick at least one member.</p>}
               </>
             )}
@@ -2938,7 +3070,7 @@ export default function App() {
                 <p className="text-sm m-0 leading-relaxed text-[#8a8a8a]">Add a relay node by address. It will store sealed mailboxes for you and your contacts.</p>
                 <label className="text-[13px] font-bold text-[#d4d4d4]">Node address (host:port or https://…)</label>
                 <input className="field font-mono !text-[13px]" placeholder="203.0.113.7:4001 or https://relay.example.workers.dev" value={nodeAddrInput} onChange={(e) => setNodeAddrInput(e.target.value)} autoFocus />
-                <button className="btn-primary" disabled={!nodeAddrInput.trim()} onClick={() => void act(async () => { await call("set_relays", { addrsCsv: [...(snap.nodes ?? []), nodeAddrInput.trim()].join(",") }); setNodeAddrInput(""); setModal(null); }, "Node added")}>Add node</button>
+                <button className="btn-primary" disabled={!nodeAddrInput.trim() || busy} onClick={() => void act(async () => { await call("set_relays", { addrsCsv: [...(snap.nodes ?? []), nodeAddrInput.trim()].join(",") }); setNodeAddrInput(""); setModal(null); }, "Node added")}>Add node</button>
               </>
             )}
             {modal === "addhub" && (
@@ -2949,7 +3081,7 @@ export default function App() {
                 <label className="text-[13px] font-bold text-[#d4d4d4]">Fingerprint</label>
                 <input className="field font-mono !text-[13px]" placeholder="Hub pubkey fingerprint (recommended)" value={hubFpInput} onChange={(e) => setHubFpInput(e.target.value)} />
                 <p className="text-[#737373] text-xs m-0">Shown as hub_id in the hub log. Leave empty to accept any hub key (less safe).</p>
-                <button className="btn-primary" disabled={!hubAddrInput.trim()} onClick={() => void act(async () => { const entry = hubFpInput.trim() ? `${hubAddrInput.trim()}@${hubFpInput.trim()}` : hubAddrInput.trim(); await call("set_hubs", { csv: [...(snap.hubs ?? []), entry].join(",") }); setHubAddrInput(""); setHubFpInput(""); setModal(null); }, "Hub added, directory refreshed")}>Save hub</button>
+                <button className="btn-primary" disabled={!hubAddrInput.trim() || busy} onClick={() => void act(async () => { const entry = hubFpInput.trim() ? `${hubAddrInput.trim()}@${hubFpInput.trim()}` : hubAddrInput.trim(); await call("set_hubs", { csv: [...(snap.hubs ?? []), entry].join(",") }); setHubAddrInput(""); setHubFpInput(""); setModal(null); }, "Hub added, directory refreshed")}>Save hub</button>
               </>
             )}
             {modal === "settings" && (
@@ -2966,7 +3098,7 @@ export default function App() {
                     <div key={group.label} className="flex flex-col gap-0.5 mb-3">
                       <span className="text-[11px] font-semibold text-[#737373] px-2.5 pb-1">{group.label}</span>
                       {items.map((item) => { const Icon = item.icon; return (
-                        <button key={item.id} onClick={() => setSettingsTab(item.id)} className={`flex items-center gap-2.5 px-2.5 py-2 rounded-md text-sm w-full text-left transition-colors ${settingsTab === item.id ? "settings-nav-active text-white font-semibold" : "text-[#8a8a8a] hover:bg-white/[0.04] hover:text-white"}`}><Icon size={16} />{item.label}</button>
+                        <button key={item.id} onClick={() => setSettingsTab(item.id)} className={`flex items-center gap-2.5 px-2.5 py-2 rounded-md text-sm w-full text-left transition-colors ${settingsTab === item.id ? "bg-[#262626] text-white font-semibold" : "text-[#8a8a8a] hover:bg-white/[0.04] hover:text-white"}`}><Icon size={16} />{item.label}</button>
                       ); })}
                     </div>
                   );
@@ -2981,7 +3113,7 @@ export default function App() {
                 {settingsTab === "general" && (<>
                 <label className="text-[13px] font-bold text-[#d4d4d4]">Display name</label>
                 <input className="field" value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} placeholder="Your name" />
-                <button className="btn self-start" onClick={() => void act(async () => { await call("set_display_name", { name: nameDraft }); }, "Name saved")}>Save name</button>
+                <button className="btn self-start" disabled={busy} onClick={() => void act(async () => { await call("set_display_name", { name: nameDraft }); }, "Name saved")}>Save name</button>
                 <div className="h-px bg-white/[0.06]" />
                 <label className="text-[13px] font-bold text-[#d4d4d4]">Profile picture</label>
                 <div className="flex items-center gap-4">
@@ -2990,7 +3122,7 @@ export default function App() {
                     <p className="text-xs text-[#737373] m-0 leading-relaxed">Shown to people who have your card. Without one, your generated 12×12 picture is used.</p>
                     <div className="flex gap-2">
                       <button className="btn !py-1.5 !text-sm" onClick={() => profilePicInputRef.current?.click()}><FiUpload size={14} /> Upload photo</button>
-                      {snap.profile_pic_b64 && <button className="btn !py-1.5 !text-sm !text-[#ff8a7a]" onClick={() => void act(async () => { await call("set_profile_pic", { picB64: "" }); }, "Profile picture removed")}>Remove</button>}
+                      {snap.profile_pic_b64 && <button className="btn !py-1.5 !text-sm !text-[#ff8a7a]" disabled={busy} onClick={() => void act(async () => { await call("set_profile_pic", { picB64: "" }); }, "Profile picture removed")}>Remove</button>}
                     </div>
                   </div>
                 </div>
@@ -3024,8 +3156,8 @@ export default function App() {
                 </div>
                 {(snap.nodes?.length ?? 0) === 0 && <p className="text-[#8a8a8a] text-xs m-0">No relays configured. Add a node or a hub below.</p>}
                 <div className="flex gap-2">
-                  <button className="btn" onClick={() => void act(async () => { await call("poll_now"); }, "Mailbox checked")}><FiRefreshCw size={15} /> Poll mailbox now</button>
-                  <button className="btn" onClick={() => void act(async () => { await call("refresh_directory"); }, "Directory refreshed")}>Refresh directory</button>
+                  <button className="btn" disabled={busy} onClick={() => void act(async () => { await call("poll_now"); }, "Mailbox checked")}><FiRefreshCw size={15} /> Poll mailbox now</button>
+                  <button className="btn" disabled={busy} onClick={() => void act(async () => { await call("refresh_directory"); }, "Directory refreshed")}>Refresh directory</button>
                 </div>
 
                 <label className="text-[13px] font-bold text-[#d4d4d4] mt-2">Hubs (directory)</label>
@@ -3198,6 +3330,11 @@ export default function App() {
                   <div><p className="text-sm font-semibold m-0">Delivery status</p><p className="text-[#737373] text-xs m-0 mt-0.5">Ticks and Sent/Delivered/Read labels on your messages</p></div>
                   <Toggle on={showStatus} onChange={setShowStatus} />
                 </div>
+                <div className="h-px bg-white/[0.06]" />
+                <div className="flex items-center justify-between gap-4 py-1">
+                  <div><p className="text-sm font-semibold m-0">Hide message previews</p><p className="text-[#737373] text-xs m-0 mt-0.5">Privacy: incoming previews in the chat list show “Message hidden”</p></div>
+                  <Toggle on={hidePreviews} onChange={setHidePreviews} />
+                </div>
                 </>)}
                 {settingsTab === "lock" && (<>
                 <label className="text-[13px] font-bold text-[#d4d4d4] mt-2">App lock</label>
@@ -3238,7 +3375,7 @@ export default function App() {
                 <div className="bg-[#111111] rounded-md p-4 flex flex-col gap-3">
                   <p className="font-bold text-sm m-0">Backup</p>
                   <p className="text-[#737373] text-xs m-0 leading-relaxed">Export your encrypted state file to Downloads. Keep it with your recovery phrase: the backup alone cannot unlock without it.</p>
-                  <button className="btn self-start" onClick={() => void act(async () => { const r = await call<{ path: string }>("export_state_backup"); showToast(`Backup saved: ${r.path}`); })}>Export backup</button>
+                  <button className="btn self-start" disabled={busy} onClick={() => void act(async () => { const r = await call<{ path: string }>("export_state_backup"); showToast(`Backup saved: ${r.path}`); })}>Export backup</button>
                   <p className="text-[#737373] text-xs m-0 leading-relaxed">Import a backup replaces this device's current account state. Afterwards unlock with the recovery phrase for that backup.</p>
                   <input ref={importInputRef} type="file" accept=".sealed,.json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (!f) return; setImportName(f.name); setImportArmed(false); const r = new FileReader(); r.onload = () => setImportText(String(r.result ?? "")); r.readAsText(f); e.target.value = ""; }} />
                   <div className="flex gap-2 items-center">
@@ -3325,13 +3462,14 @@ export default function App() {
             {ctxMenu.kind === "msg" && ctxMenu.msg && (<>
               <div className="flex flex-wrap items-center justify-center gap-1 py-1.5 border-b border-white/[0.06] mb-1">
                 {REACTIONS.map((em) => (
-                  <button key={em} className="text-xl hover:scale-125 transition-transform px-1" onClick={() => { void toggleReaction(ctxMenu.conv, ctxMenu.msg!, em); setCtxMenu(null); }}>{em}</button>
+                  <button key={em} className="text-xl hover:scale-125 transition-transform px-1" disabled={busy} onClick={() => { void toggleReaction(ctxMenu.conv, ctxMenu.msg!, em); setCtxMenu(null); }}>{em}</button>
                 ))}
               </div>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setReplyMsg(ctxMenu.msg!); setEditMsg(null); setCtxMenu(null); composerRef.current?.focus(); }}><FiCornerUpLeft size={15} /> Reply</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setForwardSrc({ conv: ctxMenu.conv, id: ctxMenu.msg!.id }); setModal("forward"); setCtxMenu(null); }}><FiShare2 size={15} /> Forward</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { void navigator.clipboard.writeText(ctxMenu.msg!.body); showToast("Copied"); setCtxMenu(null); }}><FiCopy size={15} /> Copy text</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setPinnedMsgFor(ctxMenu.conv, ctxMenu.msg!.id); setCtxMenu(null); showToast("Message pinned to this chat"); }}><FiPin size={15} /> Pin to chat</button>
+              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { void navigator.clipboard.writeText(`roat://chat/${ctxMenu.conv}?msg=${ctxMenu.msg!.id}`); showToast("Message link copied"); setCtxMenu(null); }}><FiCopy size={15} /> Copy message link</button>
               {ctxMenu.msg.dir === "out" && !ctxMenu.msg.deleted && !ctxMenu.msg.file && (
                 <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setEditMsg(ctxMenu.msg!); setReplyMsg(null); setComposer(ctxMenu.msg!.body); setCtxMenu(null); }}><FiEdit2 size={15} /> Edit</button>
               )}
@@ -3348,6 +3486,7 @@ export default function App() {
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("set_pinned", { conv: ctxMenu.conv, pinned: !ctxEntry.pinned }); }); }}>{ctxEntry.pinned ? <FiPinFill size={15} /> : <FiPin size={15} />} {ctxEntry.pinned ? "Unpin chat" : "Pin chat"}</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("set_archived", { conv: ctxMenu.conv, archived: !ctxEntry.archived }); }); }}><FiArchive size={15} /> {ctxEntry.archived ? "Unarchive chat" : "Archive chat"}</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("read_conversation", { conv: ctxMenu.conv }); }); }}><FiCheck size={15} /> Mark as read</button>
+              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { const conv = ctxMenu.conv; const msgs = snap.history?.[conv] ?? []; const text = msgs.map((x) => `[${fmtTime(x.ts)}] ${x.body || x.file?.name || ""}`.trim()).join("\n"); void navigator.clipboard.writeText(text); showToast("Transcript copied"); setCtxMenu(null); }}><FiCopy size={15} /> Copy transcript</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { const conv = ctxMenu.conv; const msgs = snap.history?.[conv] ?? []; const text = msgs.map((x) => `[${fmtTime(x.ts)}] ${x.body || x.file?.name || ""}`.trim()).join("\n"); void navigator.clipboard.writeText(text); showToast("Transcript copied"); setCtxMenu(null); }}><FiCopy size={15} /> Copy transcript</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full text-[#ff8a7a]" onClick={() => { setCtxMenu(null); void act(async () => { await call("delete_conversation", { conv: ctxMenu.conv }); if (selected === ctxMenu.conv) { setSelected(""); setShowInfoPane(false); } }); }}><FiTrash2 size={15} /> Delete chat</button>
             </>)}

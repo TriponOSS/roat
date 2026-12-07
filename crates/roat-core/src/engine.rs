@@ -598,7 +598,7 @@ impl Core {
                 (addr, resp)
             });
         }
-        let mut fetched: Vec<(String, Result<RelayResp, String>)> = Vec::new();
+        let mut fetched: Vec<(String, std::result::Result<RelayResp, String>)> = Vec::new();
         while let Some(joined) = joinset.join_next().await {
             if let Ok(pair) = joined {
                 fetched.push(pair);
@@ -811,10 +811,7 @@ impl Core {
             }
             "friend_accepted" => {
                 if let Some(c) = self.state.contacts.get_mut(&from) {
-                c.pending = false;
-                if !req.card.pic_b64.is_empty() {
-                    c.pic_b64 = req.card.pic_b64.clone();
-                }
+                    c.pending = false;
                 }
             }
             "group_leave" => {
@@ -1197,6 +1194,9 @@ impl Core {
                 c.recipient_public = req.card.recipient_public.clone();
                 c.signer_public = req.card.signer_public.clone();
                 c.pending = false;
+                if !req.card.pic_b64.is_empty() {
+                    c.pic_b64 = req.card.pic_b64.clone();
+                }
                 if c.name.is_empty() {
                     c.name = req.name.clone();
                 }

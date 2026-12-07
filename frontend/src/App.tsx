@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ComponentProps, type Poi
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { HugeiconsIcon } from "@hugeicons/react";
+import QRCode from "react-qr-code";
 import {
   Archive01Icon, ArrowTurnBackwardIcon, Cancel01Icon, Copy01Icon, Delete01Icon, Download01Icon,
   CheckIcon, Edit02Icon, File01Icon, GlobeIcon, InformationCircleIcon, LockIcon, Message01Icon, MoreHorizontalIcon, PaperclipIcon, PinIcon,
@@ -64,6 +65,7 @@ const SETTINGS_GROUPS: { label: string; items: { id: SettingsTab; label: string;
   ] },
   { label: "Interface", items: [
     { id: "appearance", label: "Appearance", icon: FiEye },
+    { id: "chats", label: "Chats", icon: FiMessage },
   ] },
   { label: "Network", items: [
     { id: "network", label: "Network", icon: FiGlobe },
@@ -76,7 +78,8 @@ const SETTINGS_GROUPS: { label: string; items: { id: SettingsTab; label: string;
 
 const SETTINGS_META: Record<SettingsTab, { title: string; desc: string }> = {
   general: { title: "General", desc: "Your display name and how people find you." },
-  appearance: { title: "Appearance", desc: "Theme, text size and chat display." },
+  appearance: { title: "Appearance", desc: "Theme and text size across the app." },
+  chats: { title: "Chats", desc: "Wallpaper, bubbles and ticks inside conversations." },
   lock: { title: "App lock", desc: "PIN lock and auto-lock for this device." },
   network: { title: "Network", desc: "Relay nodes that carry your sealed mailboxes." },
   security: { title: "Security", desc: "Keys, fingerprints and device unlock." },
@@ -84,8 +87,8 @@ const SETTINGS_META: Record<SettingsTab, { title: string; desc: string }> = {
   about: { title: "About", desc: "About roat and this build." },
 };
 
-interface Contact { userid: string; name: string; recipient_key_id?: string; sender_key_id?: string }
-interface Group { group_id: string; name: string; accepted: boolean; members: string[]; owner_userid: string; revision: number }
+interface Contact { userid: string; name: string; recipient_key_id?: string; sender_key_id?: string; relay_addr?: string | null; relay_state?: string }
+interface Group { group_id: string; name: string; accepted: boolean; members: string[]; owner_userid: string; revision: number; relay_state?: string }
 interface FileData { name: string; mime: string; size: number; data_b64: string }
 interface Msg {
   id: string; dir: string; from_userid?: string; ts: number; body: string;
@@ -100,6 +103,7 @@ interface Snapshot {
   contacts?: Contact[]; groups?: Group[];
   history?: Record<string, Msg[]>;
   outbox_len?: number; nodes?: string[]; hubs?: string[];
+  node_status?: { addr: string; state: "ok" | "err" | "unknown"; error?: string | null; at_ms: number }[];
   discovered?: { addr: string; type: string; capacity: number; region: string }[];
   pinned?: string[]; archived?: string[]; typing?: string[]; auto_available?: boolean;
   ui_locked?: boolean; lock_enabled?: boolean; lock_timeout_sec?: number;
@@ -108,7 +112,7 @@ interface PendingFile { name: string; mime: string; size: number; data_b64: stri
 interface Entry {
   conv: string; title: string; avatarId: string; isGroup: boolean;
   last?: Msg; unread: number; pinned: boolean; archived: boolean;
-  group?: Group; contact?: Contact;
+  group?: Group; contact?: Contact; relayState?: string;
 }
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -173,7 +177,7 @@ function Rings({ small = false }: { small?: boolean }) {
 
 
 type Modal = "card" | "add" | "settings" | "info" | "forward" | "group" | "addnode" | "addhub" | null;
-type SettingsTab = "general" | "appearance" | "lock" | "network" | "security" | "advanced" | "about";
+type SettingsTab = "general" | "appearance" | "chats" | "lock" | "network" | "security" | "advanced" | "about";
 type CtxMenu = { x: number; y: number; kind: "msg" | "chat"; conv: string; msg?: Msg } | null;
 const REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
 const EMOJI_CATS: { name: string; emojis: [string, string][] }[] = [
@@ -246,7 +250,9 @@ export default function App() {
 
   const [replyMsg, setReplyMsg] = useState<Msg | null>(null);
   const [editMsg, setEditMsg] = useState<Msg | null>(null);
-  const [pendingFile, setPendingFile] = useState<PendingFile | null>(null);
+  const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
+  const [lightbox, setLightbox] = useState<{ src: string; name: string; size: number; conv: string; msgId: string } | null>(null);
+  const [dragOver, setDragOver] = useState(false);
   const [showEmoji, setShowEmoji] = useState(false);
   const [emojiQuery, setEmojiQuery] = useState("");
   const [emojiCat, setEmojiCat] = useState("Smileys");
@@ -261,6 +267,7 @@ export default function App() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const dragCounter = useRef(0);
   const composerRef = useRef<HTMLInputElement>(null);
   const lastTypingRef = useRef(0);
 
@@ -409,7 +416,7 @@ export default function App() {
   async function openConv(conv: string) {
     setSelected(conv);
     setInfoConv(conv);
-    setReplyMsg(null); setEditMsg(null); setPendingFile(null); setReactFor(null);
+    setReplyMsg(null); setEditMsg(null); setPendingFiles([]); setReactFor(null);
     setChatQuery(""); setShowChatSearch(false); setShowEmoji(false);
     try { await call("read_conversation", { conv }); await refresh(); } catch { /* ignore */ }
   }
@@ -461,42 +468,95 @@ export default function App() {
 
   async function send() {
     const body = composer.trim();
-    if (!selected || (!body && !pendingFile)) return;
+    if (!selected || (!body && pendingFiles.length === 0)) return;
     setComposer("");
-    const file = pendingFile;
-    setPendingFile(null);
+    const files = pendingFiles;
+    setPendingFiles([]);
     await act(async () => {
       if (editMsg) {
         await call("send_edit", { conv: selected, targetId: editMsg.id, body });
         setEditMsg(null);
         return;
       }
-      const args = {
-        body,
-        replyToId: replyMsg?.id ?? null,
-        fileName: file?.name ?? null,
-        fileMime: file?.mime ?? null,
-        fileDataB64: file?.data_b64 ?? null,
-      };
-      if (selected.startsWith("group:")) {
-        await call("send_group", { groupId: selected.slice(6), ...args });
+      if (files.length === 0) {
+        const args = {
+          body,
+          replyToId: replyMsg?.id ?? null,
+          fileName: null,
+          fileMime: null,
+          fileDataB64: null,
+        };
+        if (selected.startsWith("group:")) {
+          await call("send_group", { groupId: selected.slice(6), ...args });
+        } else {
+          await call("send_dm", { toUserid: selected, ...args });
+        }
       } else {
-        await call("send_dm", { toUserid: selected, ...args });
+        for (let i = 0; i < files.length; i++) {
+          const f = files[i];
+          const args = {
+            body: i === 0 ? body : "",
+            replyToId: i === 0 ? (replyMsg?.id ?? null) : null,
+            fileName: f.name,
+            fileMime: f.mime,
+            fileDataB64: f.data_b64,
+          };
+          if (selected.startsWith("group:")) {
+            await call("send_group", { groupId: selected.slice(6), ...args });
+          } else {
+            await call("send_dm", { toUserid: selected, ...args });
+          }
+          setReplyMsg(null);
+        }
       }
-      setReplyMsg(null);
     });
   }
 
-  function pickFile(f: File | null) {
-    if (!f) return;
-    if (f.size > MAX_FILE) { showToast(`File too large (max ${fmtBytes(MAX_FILE)})`); return; }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const url = String(reader.result ?? "");
-      const data_b64 = url.split(",")[1] ?? "";
-      setPendingFile({ name: f.name, mime: f.type || "application/octet-stream", size: f.size, data_b64 });
-    };
-    reader.readAsDataURL(f);
+  function blobToB64(blob: Blob): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result ?? "").split(",")[1] ?? "");
+      r.onerror = () => reject(r.error);
+      r.readAsDataURL(blob);
+    });
+  }
+
+  async function processFile(file: File): Promise<PendingFile | null> {
+    const tooLarge = () => { showToast(`"${file.name}" is too large (max ${fmtBytes(MAX_FILE)} after compression)`); return null; };
+    if (file.type.startsWith("image/") && file.type !== "image/gif" && file.size > MAX_FILE) {
+      try {
+        const bitmap = await createImageBitmap(file);
+        for (const [maxDim, quality] of [[1600, 0.82], [1200, 0.65]] as const) {
+          const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+          canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+          const ctx = canvas.getContext("2d");
+          if (!ctx) break;
+          ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+          const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/jpeg", quality));
+          if (blob && blob.size <= MAX_FILE) {
+            return { name: file.name.replace(/\.[^.]+$/, "") + ".jpg", mime: "image/jpeg", size: blob.size, data_b64: await blobToB64(blob) };
+          }
+          if (scale === 1) break;
+        }
+        return tooLarge();
+      } catch {
+        return tooLarge();
+      }
+    }
+    if (file.size > MAX_FILE) return tooLarge();
+    return { name: file.name, mime: file.type || "application/octet-stream", size: file.size, data_b64: await blobToB64(file) };
+  }
+
+  async function addFiles(list: FileList | File[] | null) {
+    if (!list || list.length === 0) return;
+    const ready: PendingFile[] = [];
+    for (const f of Array.from(list as ArrayLike<File>)) {
+      const pf = await processFile(f);
+      if (pf) ready.push(pf);
+    }
+    if (ready.length) setPendingFiles((v) => [...v, ...ready].slice(0, 10));
   }
 
   async function toggleReaction(conv: string, m: Msg, emoji: string) {
@@ -680,12 +740,12 @@ export default function App() {
     ...contacts.map((c) => {
       const conv = c.userid;
       const hist = snap.history?.[conv] ?? [];
-      return { conv, title: c.name || shortId(c.userid), avatarId: c.userid, isGroup: false, contact: c, last: hist[hist.length - 1], unread: unreadOf(conv), pinned: pinnedSet.has(conv), archived: archivedSet.has(conv) };
+      return { conv, title: c.name || shortId(c.userid), avatarId: c.userid, isGroup: false, contact: c, relayState: c.relay_state, last: hist[hist.length - 1], unread: unreadOf(conv), pinned: pinnedSet.has(conv), archived: archivedSet.has(conv) };
     }),
     ...groups.map((g) => {
       const conv = `group:${g.group_id}`;
       const hist = snap.history?.[conv] ?? [];
-      return { conv, title: g.name, avatarId: g.group_id, isGroup: true, group: g, last: hist[hist.length - 1], unread: unreadOf(conv), pinned: pinnedSet.has(conv), archived: archivedSet.has(conv) };
+      return { conv, title: g.name, avatarId: g.group_id, isGroup: true, group: g, relayState: g.relay_state, last: hist[hist.length - 1], unread: unreadOf(conv), pinned: pinnedSet.has(conv), archived: archivedSet.has(conv) };
     }),
   ];
   const q = query.trim().toLowerCase();
@@ -701,6 +761,7 @@ export default function App() {
 
   const selGroup = selected.startsWith("group:") ? groups.find((g) => g.group_id === selected.slice(6)) : undefined;
   const selContact = contacts.find((c) => c.userid === selected);
+  const selRelayState = selGroup ? selGroup.relay_state : selContact?.relay_state;
   const selTitle = selGroup ? selGroup.name : selContact ? (selContact.name || shortId(selContact.userid)) : "";
   const allHistory = selected ? (snap.history?.[selected] ?? []) : [];
   const chatQ = chatQuery.trim().toLowerCase();
@@ -729,6 +790,7 @@ export default function App() {
           className="relative mx-auto my-1 cursor-pointer w-fit"
         >
           <Avatar name={e.title} userid={e.avatarId} size={44} />
+          {e.relayState === "err" && <span className="absolute -bottom-0.5 -left-0.5 w-3 h-3 rounded-[4px] bg-[#ff8a7a] ring-2 ring-[#1a1a1a]" title="Relay node unreachable — chat frozen until it returns" />}
           {e.unread > 0 && <span className="absolute -bottom-0.5 -right-0.5 min-w-5 h-5 px-1 rounded bg-[#e5e5e5] text-black text-[11px] font-bold flex items-center justify-center ring-2 ring-[#1a1a1a]">{e.unread}</span>}
           {e.pinned && <span className="absolute -top-1 -right-1 text-[#d4d4d4]"><FiPinFill size={12} /></span>}
         </div>
@@ -739,12 +801,14 @@ export default function App() {
         key={e.conv}
         onClick={() => void openConv(e.conv)}
         onContextMenu={(ev) => { ev.preventDefault(); setCtxMenu({ x: ev.clientX, y: ev.clientY, kind: "chat", conv: e.conv }); }}
-        className={`group/item chat-list-item relative flex items-center gap-3 px-3 py-2.5 rounded-md cursor-pointer transition-colors ${active ? "bg-[#3d3d3d]" : "hover:bg-[#222222]"}`}
+        className={`group/item chat-list-item relative flex items-center gap-3 px-3 py-2.5 rounded-md cursor-pointer transition-colors ${active ? "bg-[#3d3d3d]" : "hover:bg-[#222222]"} ${e.relayState === "err" ? "opacity-60" : ""}`}
       >
         <Avatar name={e.title} userid={e.avatarId} size={46} />
         <div className="flex flex-col min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
             <strong className="text-[15px] font-semibold truncate flex-1">{e.title}</strong>
+            {e.relayState === "err" && <span className="w-2.5 h-2.5 rounded-[3px] bg-[#ff8a7a] shrink-0" title="Relay node unreachable — chat frozen until it returns" />}
+            {e.relayState === "unknown" && <span className="w-2.5 h-2.5 rounded-[3px] bg-[#8a8a8a]/40 shrink-0" title="Relay node not checked yet" />}
             {e.pinned && <span className="text-[#d4d4d4] shrink-0"><FiPinFill size={13} /></span>}
           </span>
           <span className={`text-[13px] truncate ${e.unread > 0 && !active ? "text-white font-medium" : "text-[#8a8a8a]"}`}>{previewOf(e)}</span>
@@ -807,7 +871,7 @@ export default function App() {
           {m.file && (
             <div className="mb-1.5">
               {m.file.mime.startsWith("image/") ? (
-                <img src={`data:${m.file.mime};base64,${m.file.data_b64}`} alt={m.file.name} className="rounded-md max-h-60 w-full object-cover cursor-pointer" onClick={() => void act(async () => { await call("download_attachment", { conv, msgId: m.id }); }, "Saved to Downloads")} />
+                <img src={`data:${m.file.mime};base64,${m.file.data_b64}`} alt={m.file.name} className="rounded-md max-w-full max-h-80 object-contain cursor-pointer" onClick={() => setLightbox({ src: `data:${m.file!.mime};base64,${m.file!.data_b64}`, name: m.file!.name, size: m.file!.size, conv, msgId: m.id })} />
               ) : (
                 <button className="flex items-center gap-3 w-full text-left bg-white/[0.07] hover:bg-white/[0.12] rounded-md px-3 py-2.5 transition-colors" onClick={() => void act(async () => { await call("download_attachment", { conv, msgId: m.id }); }, "Saved to Downloads")}>
                   <span className="w-10 h-10 rounded-md bg-[#e5e5e5] flex items-center justify-center shrink-0"><FiFileText size={18} /></span>
@@ -854,7 +918,12 @@ export default function App() {
   const memberCandidates = infoGroup ? contacts.filter((c) => !infoGroup.members.includes(c.userid)) : [];
 
   return (
-    <div className={`h-screen w-screen bg-[#1a1a1a] flex overflow-hidden ${densityCompact ? "compact-ui" : ""} ${theme === "light" ? "theme-light" : ""}`}>
+    <div className={`h-screen w-screen bg-[#1a1a1a] flex overflow-hidden ${densityCompact ? "compact-ui" : ""} ${theme === "light" ? "theme-light" : ""}`}
+      onDragEnter={(e) => { e.preventDefault(); dragCounter.current++; setDragOver(true); }}
+      onDragLeave={() => { dragCounter.current = Math.max(0, dragCounter.current - 1); if (dragCounter.current === 0) setDragOver(false); }}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => { e.preventDefault(); dragCounter.current = 0; setDragOver(false); void addFiles(e.dataTransfer.files); }}
+    >
       <aside style={{ width: sidebarWidth }} className="shrink-0 bg-[#1a1a1a] flex flex-col min-h-0 relative">
         <div title="Drag to resize sidebar (double-click to reset)" onPointerDown={beginSidebarDrag} onDoubleClick={() => { setSidebarWidth(340); sidebarWidthRef.current = 340; try { localStorage.setItem("roat_sidebar_width", "340"); } catch {} }} className="absolute right-0 top-0 h-full w-[7px] cursor-col-resize z-30 hover:bg-white/10 active:bg-white/20" />
         {sidebarCollapsed ? (
@@ -974,6 +1043,13 @@ export default function App() {
               )}
             </header>
 
+            {selRelayState === "err" && (
+              <div className="px-4 py-2 bg-[#402020] text-[#ffb4a8] text-[13px] flex items-center gap-2">
+                <span className="w-2.5 h-2.5 rounded-[3px] bg-[#ff8a7a] shrink-0" />
+                Relay node unreachable — this chat is frozen. Sent messages queue sealed and deliver when it returns.
+              </div>
+            )}
+
             {showChatSearch && (
               <div className="flex items-center gap-2 px-4 py-2 bg-[#1a1a1a] fade-up">
                 <div className="relative flex-1">
@@ -1031,12 +1107,12 @@ export default function App() {
                   <button className="icon-btn !w-7 !h-7 shrink-0" onClick={() => setReplyMsg(null)}><FiX size={15} /></button>
                 </div>
               )}
-              {pendingFile && (
-                <div className="flex items-center justify-between bg-[#1a1a1a] rounded-t-xl px-3.5 py-2 mb-0 border-b border-white/[0.04]">
-                  <span className="flex items-center gap-2 text-sm min-w-0"><FiFileText size={16} className="text-[#d4d4d4] shrink-0" /><span className="truncate">{pendingFile.name}</span><span className="text-[#8a8a8a] text-xs shrink-0">{fmtBytes(pendingFile.size)}</span></span>
-                  <button className="icon-btn !w-7 !h-7 shrink-0" onClick={() => setPendingFile(null)}><FiX size={15} /></button>
+              {pendingFiles.map((pf, pfIndex) => (
+                <div key={pfIndex} className="flex items-center justify-between bg-[#1a1a1a] rounded-t-xl px-3.5 py-2 mb-0 border-b border-white/[0.04]">
+                  <span className="flex items-center gap-2 text-sm min-w-0">{pf.mime.startsWith("image/") ? <img src={`data:${pf.mime};base64,${pf.data_b64}`} alt={pf.name} className="w-9 h-9 rounded object-cover shrink-0" /> : <FiFileText size={16} className="text-[#d4d4d4] shrink-0" />}<span className="truncate">{pf.name}</span><span className="text-[#8a8a8a] text-xs shrink-0">{fmtBytes(pf.size)}</span></span>
+                  <button className="icon-btn !w-7 !h-7 shrink-0" onClick={() => setPendingFiles((v) => v.filter((_, i) => i !== pfIndex))}><FiX size={15} /></button>
                 </div>
-              )}
+              ))}
 
               {showEmoji && (
                 <div className="absolute bottom-full left-4 mb-2 w-[340px] bg-[#262626] rounded-md p-3 shadow-2xl z-30 fade-up flex flex-col gap-2">
@@ -1073,14 +1149,15 @@ export default function App() {
                   value={composer}
                   disabled={!!(selGroup && !selGroup.accepted)}
                   onChange={(e) => onComposerChange(e.target.value)}
+                  onPaste={(e) => { const imgs = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/")); if (imgs.length) { e.preventDefault(); void addFiles(imgs); } }}
                   onKeyDown={(e) => { if (e.key === "Enter") void send(); }}
                 />
-                <input ref={fileInputRef} type="file" className="hidden" onChange={(e) => { pickFile(e.target.files?.[0] ?? null); e.target.value = ""; }} />
-                <button className="icon-btn shrink-0" title="Attach file (max 700 KB)" onClick={() => fileInputRef.current?.click()}><FiPaperclip size={20} /></button>
+                <input ref={fileInputRef} type="file" multiple className="hidden" onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
+                <button className="icon-btn shrink-0" title="Attach files (images compressed to 700 KB)" onClick={() => fileInputRef.current?.click()}><FiPaperclip size={20} /></button>
                 <button
                   className="shrink-0 w-11 h-11 rounded-md flex items-center justify-center text-black shadow-lg transition-all disabled:opacity-40"
                   style={{ background: "#e5e5e5" }}
-                  disabled={!composer.trim() && !pendingFile}
+                  disabled={!composer.trim() && pendingFiles.length === 0}
                   onClick={() => void send()}
                   aria-label="Send message"
                 >
@@ -1214,13 +1291,36 @@ export default function App() {
 
             {modal === "card" && (
               <>
-                <p className="text-[#8a8a8a] text-xs font-bold m-0">Your user ID</p>
-                <p className="font-mono text-[13px] break-all m-0 bg-[#111111] rounded-md px-3.5 py-3">{snap.userid}</p>
-                <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Share this card and the other person adds you. Compare user IDs out-of-band to be sure it is really you.</p>
+                <div className="mx-auto w-full max-w-[340px] rounded-xl bg-[#262626] ring-1 ring-white/10 overflow-hidden shadow-2xl mt-1">
+                  <div className="h-1.5 bg-[#3dd68c]" />
+                  <div className="p-5 flex flex-col items-center gap-3 text-center">
+                    <div className="flex items-center gap-3 self-start">
+                      <Avatar name={snap.display_name ?? ""} userid={snap.userid ?? ""} size={44} />
+                      <div className="text-left min-w-0">
+                        <p className="font-display font-bold text-[17px] m-0 truncate">{snap.display_name?.trim() || "roat user"}</p>
+                        <p className="text-[#8a8a8a] text-xs m-0">on roat · sealed messenger</p>
+                      </div>
+                    </div>
+                    <div className="bg-white rounded-lg p-3">
+                      {snap.userid && <QRCode value={snap.userid} size={176} bgColor="#ffffff" fgColor="#111111" />}
+                    </div>
+                    <div className="w-full border-t border-dashed border-white/15 pt-3">
+                      <p className="text-[10px] font-bold tracking-widest text-[#8a8a8a] m-0">USER ID</p>
+                      <p className="font-mono text-[11px] break-all m-0 mt-1">{snap.userid}</p>
+                      {snap.sender_key_id && <p className="font-mono text-[10px] text-[#737373] break-all m-0 mt-1" title={snap.sender_key_id}>signer {snap.sender_key_id.slice(0, 24)}…</p>}
+                    </div>
+                  </div>
+                </div>
+                <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Share the card and the other person adds you. The QR carries your user ID for out-of-band comparison; the card text carries your keys.</p>
                 <textarea className="field font-mono !text-xs" readOnly value={cardText} rows={6} />
-                <button className="btn-primary" onClick={() => { void navigator.clipboard.writeText(cardText); showToast("Contact card copied"); }}>
-                  <FiCopy size={15} /> Copy card
-                </button>
+                <div className="flex gap-2">
+                  <button className="btn-primary flex-1" onClick={() => { void navigator.clipboard.writeText(cardText); showToast("Contact card copied"); }}>
+                    <FiCopy size={15} /> Copy card
+                  </button>
+                  <button className="btn" onClick={() => { void navigator.clipboard.writeText(snap.userid ?? ""); showToast("User ID copied"); }}>
+                    Copy user ID
+                  </button>
+                </div>
               </>
             )}
 
@@ -1278,8 +1378,8 @@ export default function App() {
             {modal === "addnode" && (
               <>
                 <p className="text-sm m-0 leading-relaxed text-[#8a8a8a]">Add a relay node by address. It will store sealed mailboxes for you and your contacts.</p>
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Node address (host:port)</label>
-                <input className="field font-mono !text-[13px]" placeholder="203.0.113.7:4001" value={nodeAddrInput} onChange={(e) => setNodeAddrInput(e.target.value)} autoFocus />
+                <label className="text-[13px] font-bold text-[#d4d4d4]">Node address (host:port or https://…)</label>
+                <input className="field font-mono !text-[13px]" placeholder="203.0.113.7:4001 or https://relay.example.workers.dev" value={nodeAddrInput} onChange={(e) => setNodeAddrInput(e.target.value)} autoFocus />
                 <button className="btn-primary" disabled={!nodeAddrInput.trim()} onClick={() => void act(async () => { await call("set_relays", { addrsCsv: [...(snap.nodes ?? []), nodeAddrInput.trim()].join(",") }); setNodeAddrInput(""); setModal(null); }, "Node added")}>Add node</button>
               </>
             )}
@@ -1333,16 +1433,22 @@ export default function App() {
                 <label className="text-[13px] font-bold text-[#d4d4d4]">Relay nodes</label>
                 <p className="text-[#737373] text-xs m-0">Nodes store your sealed mailboxes. Clients deposit to up to 3 replicas picked by recipient hash.</p>
                 <div className="grid grid-cols-2 gap-2">
-                  {(snap.nodes ?? []).map((addr) => (
+                  {(snap.nodes ?? []).map((addr) => {
+                    const st = (snap.node_status ?? []).find((n) => n.addr === addr);
+                    const dotCls = st?.state === "ok" ? "bg-[#3dd68c]" : st?.state === "err" ? "bg-[#ff8a7a]" : "bg-[#8a8a8a]/40";
+                    const dotTitle = st?.state === "ok" ? `Reachable${st.at_ms ? ` · checked ${new Date(st.at_ms).toLocaleTimeString()}` : ""}` : st?.state === "err" ? `Unreachable: ${st.error ?? "unknown error"}` : "Not checked yet";
+                    return (
                     <div key={addr} className="bg-[#1a1a1a] rounded-md p-3 flex flex-col gap-1.5 min-w-0">
                       <div className="flex items-center gap-2">
+                        <span className={`w-3 h-3 rounded-[4px] shrink-0 ${dotCls}`} title={dotTitle} aria-label={dotTitle} />
                         <span className="text-[10px] font-bold tracking-wide bg-white/10 rounded px-1.5 py-0.5">NODE</span>
                         <span className="flex-1" />
                         <button className="icon-btn !w-6 !h-6" title="Remove node" onClick={() => void act(async () => { await call("set_relays", { addrsCsv: (snap.nodes ?? []).filter((a) => a !== addr).join(",") }); })}><FiX size={13} /></button>
                       </div>
                       <span className="font-mono text-xs break-all">{addr}</span>
                     </div>
-                  ))}
+                    );
+                  })}
                   <button className="border border-dashed border-white/[0.12] rounded-md p-3 flex items-center justify-center gap-2 text-sm text-[#8a8a8a] hover:text-white hover:border-white/25 transition-colors min-h-[64px]" onClick={() => setModal("addnode")}><FiPlus size={15} /> Add node</button>
                 </div>
                 {(snap.nodes?.length ?? 0) === 0 && <p className="text-[#8a8a8a] text-xs m-0">No relays configured. Add a node or a hub below.</p>}
@@ -1407,6 +1513,16 @@ export default function App() {
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
+                  <div><p className="text-sm font-semibold m-0">Text size</p><p className="text-[#737373] text-xs m-0 mt-0.5">Scales text across the app</p></div>
+                  <div className="flex bg-[#1a1a1a] rounded-md p-0.5 shrink-0">
+                    {([["15px", "Small"], ["16px", "Default"], ["17px", "Large"]] as const).map(([v, l]) => (
+                      <button key={v} onClick={() => setFontSize(v)} className={`px-3 py-1.5 rounded text-sm font-semibold transition-colors ${fontSize === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
+                    ))}
+                  </div>
+                </div>
+                </>)}
+                {settingsTab === "chats" && (<>
+                <div className="flex items-center justify-between gap-4 py-1">
                   <div><p className="text-sm font-semibold m-0">Chat wallpaper</p><p className="text-[#737373] text-xs m-0 mt-0.5">Subtle dot pattern behind messages</p></div>
                   <Toggle on={wallpaper} onChange={setWallpaper} />
                 </div>
@@ -1419,15 +1535,6 @@ export default function App() {
                 <div className="flex items-center justify-between gap-4 py-1">
                   <div><p className="text-sm font-semibold m-0">Delivery status</p><p className="text-[#737373] text-xs m-0 mt-0.5">Ticks and Sent/Delivered/Read labels on your messages</p></div>
                   <Toggle on={showStatus} onChange={setShowStatus} />
-                </div>
-                <div className="h-px bg-white/[0.06]" />
-                <div className="flex items-center justify-between gap-4 py-1">
-                  <div><p className="text-sm font-semibold m-0">Text size</p><p className="text-[#737373] text-xs m-0 mt-0.5">Scales text across the app</p></div>
-                  <div className="flex bg-[#1a1a1a] rounded-md p-0.5 shrink-0">
-                    {([["15px", "Small"], ["16px", "Default"], ["17px", "Large"]] as const).map(([v, l]) => (
-                      <button key={v} onClick={() => setFontSize(v)} className={`px-3 py-1.5 rounded text-sm font-semibold transition-colors ${fontSize === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
-                    ))}
-                  </div>
                 </div>
                 </>)}
                 {settingsTab === "lock" && (<>
@@ -1557,6 +1664,26 @@ export default function App() {
             </>)}
           </div>
         </>
+      )}
+
+
+      {dragOver && (
+        <div className="fixed inset-0 z-[70] bg-black/70 flex items-center justify-center pointer-events-none">
+          <div className="border-2 border-dashed border-white/40 rounded-md px-10 py-8 text-center">
+            <p className="text-lg font-semibold m-0">Drop to send</p>
+            <p className="text-sm text-[#8a8a8a] m-0 mt-1">Images are compressed if needed (max 700 KB)</p>
+          </div>
+        </div>
+      )}
+      {lightbox && (
+        <div className="fixed inset-0 z-[90] bg-black/90 flex flex-col items-center justify-center p-6" onClick={() => setLightbox(null)}>
+          <img src={lightbox.src} alt={lightbox.name} className="max-h-[80vh] max-w-[92vw] object-contain rounded-md shadow-2xl" onClick={(e) => e.stopPropagation()} />
+          <div className="flex items-center gap-3 mt-4" onClick={(e) => e.stopPropagation()}>
+            <span className="text-sm text-[#d4d4d4] font-mono">{lightbox.name} - {fmtBytes(lightbox.size)}</span>
+            <button className="btn" onClick={() => void act(async () => { await call("download_attachment", { conv: lightbox.conv, msgId: lightbox.msgId }); }, "Saved to Downloads")}><FiDownload size={15} /> Download</button>
+            <button className="icon-btn" onClick={() => setLightbox(null)} aria-label="Close image viewer"><FiX size={18} /></button>
+          </div>
+        </div>
       )}
 
       {errEl}{toastEl}

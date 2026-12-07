@@ -81,7 +81,7 @@ async fn main() {
     let carol_id = bots[carol_i].1.identity.userid.clone();
 
     let t = Instant::now();
-    bots[alice_i].1.send_edit(&bob_id, &first_dm_id, "hello bob (edited)").await.unwrap();
+    bots[alice_i].1.send_edit(&bob_id, &first_dm_id, "hello bob (edited)", vec![]).await.unwrap();
     bots[bob_i].1.poll_all().await.unwrap();
     let m = bots[bob_i].1.state.history.get(&alice_id).unwrap().iter().find(|m| m.id == first_dm_id).unwrap().clone();
     assert_eq!(m.body, "hello bob (edited)");
@@ -96,7 +96,7 @@ async fn main() {
     log("dm reaction propagate", ms(t), &mut timings);
 
     let t = Instant::now();
-    let reply_id = bots[alice_i].1.send_dm_rich(&bob_id, "replying to that", Some(&first_dm_id), None, None).await.unwrap();
+    let reply_id = bots[alice_i].1.send_dm_rich(&bob_id, "replying to that", Some(&first_dm_id), None, None, vec![]).await.unwrap();
     bots[bob_i].1.poll_all().await.unwrap();
     let rm = bots[bob_i].1.state.history.get(&alice_id).unwrap().iter().find(|m| m.id == reply_id).unwrap().clone();
     assert_eq!(rm.reply_to.as_deref(), Some(first_dm_id.as_str()));
@@ -111,6 +111,7 @@ async fn main() {
             None,
             Some(FileData { name: "hello.txt".into(), mime: "text/plain".into(), size: 13, data_b64: "ZmlsZS1jb250ZW50IQ".into() }),
             None,
+            vec![],
         )
         .await
         .unwrap();

@@ -134,7 +134,7 @@ fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> 
         .values()
         .map(|c| {
             let (relay_addr, relay_state) = core.peer_relay(&c.userid);
-            json!({"userid": c.userid, "name": c.name, "recipient_key_id": c.recipient_key_id(), "sender_key_id": c.sender_key_id(), "relay_addr": relay_addr, "relay_state": relay_state})
+            json!({"userid": c.userid, "name": c.name, "pending": c.pending, "recipient_key_id": c.recipient_key_id(), "sender_key_id": c.sender_key_id(), "relay_addr": relay_addr, "relay_state": relay_state})
         })
         .collect();
     let groups: Vec<Value> = core
@@ -150,6 +150,7 @@ fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> 
                 "accepted": g.accepted,
                 "relay_state": core.any_node_state(),
                 "members": g.descriptor.members.iter().map(|m| m.userid.clone()).collect::<Vec<_>>(),
+                "members_detail": g.descriptor.members.iter().map(|m| json!({"userid": m.userid, "recipient_key_id": m.recipient_public.key_id(), "sender_key_id": m.signer_public.key_id()})).collect::<Vec<_>>(),
             })
         })
         .collect();
@@ -179,6 +180,7 @@ fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> 
         "ui_locked": false,
         "lock_enabled": core.state.lock_enabled,
         "lock_timeout_sec": core.state.lock_timeout_sec,
+        "friend_requests": core.state.friend_requests.iter().map(|r| json!({"userid": r.userid, "name": r.name, "ts": r.ts, "recipient_key_id": r.card.recipient_public.key_id(), "sender_key_id": r.card.signer_public.key_id()})).collect::<Vec<_>>(),
     })
 }
 
@@ -228,7 +230,12 @@ fn file_from_parts(
 ) -> Result<Option<roat_core::state::FileData>, String> {
     match (name, mime, data_b64) {
         (Some(name), mime, Some(data_b64)) => {
-            let raw = xsro_rs::b64u_decode_strict(&data_b64).map_err(|e| e.to_string())?;
+            // Webview FileReader yields standard (padded) base64; accept any
+            // alphabet instead of the strict protocol decoder.
+            let raw = roat_core::proto::b64_decode_any(&data_b64)?;
+            if raw.len() > 1024 * 1024 {
+                return Err("file too large (max 1 MB)".into());
+            }
             Ok(Some(roat_core::state::FileData {
                 name,
                 mime: mime.unwrap_or_else(|| "application/octet-stream".into()),
@@ -817,13 +824,14 @@ async fn send_dm(
     file_name: Option<String>,
     file_mime: Option<String>,
     file_data_b64: Option<String>,
+    mentions: Option<Vec<String>>,
 ) -> Result<Value, String> {
     let file = file_from_parts(file_name, file_mime, file_data_b64)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
     let msgid = core
-        .send_dm_rich(&to_userid, &body, reply_to_id.as_deref(), file, None)
+        .send_dm_rich(&to_userid, &body, reply_to_id.as_deref(), file, None, mentions.unwrap_or_default())
         .await
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
@@ -836,11 +844,12 @@ async fn send_edit(
     conv: String,
     target_id: String,
     body: String,
+    mentions: Option<Vec<String>>,
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
-    core.send_edit(&conv, &target_id, &body).await.map_err(|e| e.to_string())?;
+    core.send_edit(&conv, &target_id, &body, mentions.unwrap_or_default()).await.map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -952,7 +961,7 @@ async fn download_attachment(
     let dir = PathBuf::from(home).join("Downloads");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(&safe_name);
-    let raw = xsro_rs::b64u_decode_strict(&file.data_b64).map_err(|e| e.to_string())?;
+    let raw = roat_core::proto::b64_decode_any(&file.data_b64)?;
     std::fs::write(&path, &raw).map_err(|e| e.to_string())?;
     Ok(json!({"path": path.to_string_lossy(), "size": raw.len()}))
 }
@@ -1019,13 +1028,14 @@ async fn send_group(
     file_name: Option<String>,
     file_mime: Option<String>,
     file_data_b64: Option<String>,
+    mentions: Option<Vec<String>>,
 ) -> Result<Value, String> {
     let file = file_from_parts(file_name, file_mime, file_data_b64)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_mut().ok_or("locked")?;
     let msgid = core
-        .send_group_rich(&group_id, &body, reply_to_id.as_deref(), file, None)
+        .send_group_rich(&group_id, &body, reply_to_id.as_deref(), file, None, mentions.unwrap_or_default())
         .await
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
@@ -1125,12 +1135,85 @@ async fn set_display_name(
     Ok(())
 }
 
+#[tauri::command]
+async fn send_friend_request(
+    state: tauri::State<'_, SharedState>,
+    to_userid: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.send_friend_request(&to_userid).await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn accept_friend_request(
+    state: tauri::State<'_, SharedState>,
+    userid: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.accept_friend_request(&userid).await.map_err(|e| e.to_string())?;
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn decline_friend_request(
+    state: tauri::State<'_, SharedState>,
+    userid: String,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_mut().ok_or("locked")?;
+    core.decline_friend_request(&userid);
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
+async fn check_updates() -> Result<Value, String> {
+    let rel = roat_core::proto::fetch_latest_release().await?;
+    Ok(json!({"tag": rel.tag, "url": rel.url, "name": rel.name, "current": env!("CARGO_PKG_VERSION")}))
+}
+
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    if !url.starts_with("https://github.com/TriponOSS/roat/") {
+        return Err("only https://github.com/TriponOSS/roat links are allowed".into());
+    }
+    let mut cmd = if cfg!(target_os = "windows") {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "start", "", &url]);
+        c
+    } else if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("open");
+        c.arg(&url);
+        c
+    } else {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(&url);
+        c
+    };
+    cmd.spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--node") {
         return; // handled in main.rs
     }
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let data_dir = app
                 .path()
@@ -1200,7 +1283,13 @@ pub fn run() {
             rename_group,
             leave_group,
             set_relays,
-            set_display_name
+            set_display_name,
+            send_friend_request,
+            accept_friend_request,
+            decline_friend_request,
+            get_app_version,
+            check_updates,
+            open_external
         ])
         .run(tauri::generate_context!())
         .expect("error while running roat");

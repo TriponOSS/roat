@@ -58,7 +58,7 @@ async fn dm_and_group_over_relay() {
 
     // --- feature pass: edit / react / reply / file / typing / delete ---
     let bob_id_str = bob.identity.userid.clone();
-    alice.send_edit(&bob_id_str, &msgid, "hello bob (edited)").await.unwrap();
+    alice.send_edit(&bob_id_str, &msgid, "hello bob (edited)", vec![]).await.unwrap();
     bob.poll_all().await.unwrap();
     let m = bob.state.history.get(&alice.identity.userid).unwrap().iter().find(|m| m.id == msgid).unwrap().clone();
     assert_eq!(m.body, "hello bob (edited)");
@@ -70,7 +70,7 @@ async fn dm_and_group_over_relay() {
     assert_eq!(m.reactions.get(&alice.identity.userid).map(|s| s.as_str()), Some("👍"));
 
     let reply_id = alice
-        .send_dm_rich(&bob_id_str, "replying to that", Some(&msgid), None, None)
+        .send_dm_rich(&bob_id_str, "replying to that", Some(&msgid), None, None, vec![])
         .await
         .unwrap();
     bob.poll_all().await.unwrap();
@@ -89,6 +89,7 @@ async fn dm_and_group_over_relay() {
                 data_b64: "ZmlsZS1jb250ZW50IQ".into(),
             }),
             None,
+            vec![],
         )
         .await
         .unwrap();

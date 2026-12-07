@@ -4,7 +4,31 @@ use tokio::net::TcpStream;
 use xsro_rs::EnvelopeV3;
 
 pub const MAX_FRAME: usize = 2 * 1024 * 1024;
-pub const MAX_ENVELOPE_JSON: usize = 1024 * 1024;
+pub const MAX_ENVELOPE_JSON: usize = 1536 * 1024;
+
+/// Decode base64 accepting both standard (`+/`, padded) and base64url
+/// (no-pad) alphabets and optional whitespace / data-URL prefix. Used for
+/// file payloads that originate in the webview (FileReader produces
+/// standard base64), where the strict protocol decoder would reject `+`,
+/// `/` and `=` padding.
+pub fn b64_decode_any(s: &str) -> Result<Vec<u8>, String> {
+    let mut t = s.trim();
+    if let Some(rest) = t.strip_prefix("data:") {
+        if let Some(idx) = rest.find(',') {
+            t = &rest[idx + 1..];
+        }
+    }
+    let cleaned: String = t
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace() && *b != b'=')
+        .map(|b| match b {
+            b'+' => '-',
+            b'/' => '_',
+            other => other as char,
+        })
+        .collect();
+    xsro_rs::b64u_decode_strict(&cleaned).map_err(|e| e.to_string())
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct RelayNode {
@@ -156,11 +180,52 @@ fn http_client() -> &'static reqwest::Client {
     })
 }
 
+/// Latest GitHub release of the public roat repo (for Settings > Updates).
+#[derive(Clone, Debug)]
+pub struct LatestRelease {
+    pub tag: String,
+    pub url: String,
+    pub name: String,
+}
+
+pub async fn fetch_latest_release() -> BoxResult<LatestRelease> {
+    let resp = http_client()
+        .get("https://api.github.com/repos/TriponOSS/roat/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("connect github.com: {e}"))?;
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("connect github.com: {e}"))?;
+    let v: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let tag = v
+        .get("tag_name")
+        .and_then(|x| x.as_str())
+        .ok_or_else(|| "no tag_name in GitHub release response".to_string())?
+        .to_string();
+    Ok(LatestRelease {
+        url: v
+            .get("html_url")
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        name: v
+            .get("name")
+            .and_then(|x| x.as_str())
+            .unwrap_or(&tag)
+            .to_string(),
+        tag,
+    })
+}
+
 /// Same ClientReq/RelayResp JSON as the TCP path, over HTTP(S). The Worker
 /// answers relay errors as `{"kind":"err",...}` JSON (HTTP 200), so the body
 /// is parsed as a RelayResp regardless of status; the 2 MiB frame cap is
 /// enforced on the response bytes, mirroring read_frame.
-async fn send_req_http(node_addr: &str, req: &ClientReq) -> BoxResult<RelayResp> {
+pub async fn send_req_http(node_addr: &str, req: &ClientReq) -> BoxResult<RelayResp> {
     let url = http_relay_url(node_addr);
     let resp = http_client()
         .post(&url)

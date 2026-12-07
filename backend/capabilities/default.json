@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Main window permissions for roat",
   "windows": ["main"],
-  "permissions": ["core:default", "core:event:allow-listen", "core:event:allow-unlisten"]
+  "permissions": ["core:default", "core:event:allow-listen", "core:event:allow-unlisten", "notification:default"]
 }

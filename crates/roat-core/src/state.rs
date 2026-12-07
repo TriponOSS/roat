@@ -10,6 +10,10 @@ pub struct Contact {
     pub name: String,
     pub recipient_public: RecipientPublic,
     pub signer_public: SignerPublic,
+    /// True when this contact was created from a group descriptor / friend
+    /// request we sent and the other side has not accepted yet.
+    #[serde(default)]
+    pub pending: bool,
 }
 
 impl Contact {
@@ -23,6 +27,7 @@ impl Contact {
             },
             recipient_public: card.recipient_public,
             signer_public: card.signer_public,
+            pending: false,
         }
     }
     pub fn recipient_key_id(&self) -> String {
@@ -111,6 +116,20 @@ pub struct HistoryMsg {
     pub edited: bool,
     #[serde(default)]
     pub deleted: bool,
+    /// User IDs mentioned with @ in this message (for highlight/notify).
+    #[serde(default)]
+    pub mentions: Vec<String>,
+}
+
+/// An inbound friend request: the sender's full contact card, received in a
+/// sealed `friend_request` DM, waiting for Accept/Decline in the UI.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct FriendRequest {
+    pub userid: String,
+    pub name: String,
+    pub card: ContactCard,
+    #[serde(default)]
+    pub ts: u64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -155,6 +174,9 @@ pub struct AppState {
     /// Auto-lock after this many seconds of inactivity (0 = never).
     #[serde(default)]
     pub lock_timeout_sec: u64,
+    /// Inbound friend requests awaiting a decision.
+    #[serde(default)]
+    pub friend_requests: Vec<FriendRequest>,
 }
 
 impl Default for AppState {
@@ -173,6 +195,7 @@ impl Default for AppState {
             lock_enabled: false,
             lock_pin_hash: None,
             lock_timeout_sec: 0,
+            friend_requests: Vec::new(),
         }
     }
 }

@@ -3,11 +3,11 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use xsro_rs::{EnvelopeV3, ReplayStore};
 
-use crate::identity::{mailbox_token, now_ms, Identity, Result};
+use crate::identity::{derive_userid, mailbox_token, now_ms, ContactCard, Identity, Result};
 use crate::proto::{send_req, ClientReq, RelayNode, RelayResp};
 use crate::state::{
-    new_local_id, AppState, Contact, FileData, GroupDescriptor, GroupMember, GroupState,
-    HistoryMsg, OutboxEntry,
+    new_local_id, AppState, Contact, FileData, FriendRequest, GroupDescriptor, GroupMember,
+    GroupState, HistoryMsg, OutboxEntry,
 };
 
 struct StateReplay {
@@ -53,6 +53,12 @@ struct Inner {
     /// the sender's single history entry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     client_msg_id: Option<String>,
+    /// User IDs @-mentioned in `body` (highlight + notify on the receiving side).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mentions: Option<Vec<String>>,
+    /// Sender's contact card, carried by `friend_request` messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    card: Option<ContactCard>,
 }
 
 impl Inner {
@@ -332,7 +338,7 @@ impl Core {
     }
 
     pub async fn send_dm(&mut self, to_userid: &str, body: &str) -> Result<String> {
-        self.send_dm_rich(to_userid, body, None, None, None).await
+        self.send_dm_rich(to_userid, body, None, None, None, Vec::new()).await
     }
 
     pub async fn send_dm_rich(
@@ -342,6 +348,7 @@ impl Core {
         reply_to_id: Option<&str>,
         file: Option<FileData>,
         forward_from: Option<String>,
+        mentions: Vec<String>,
     ) -> Result<String> {
         let contact = self
             .state
@@ -353,6 +360,9 @@ impl Core {
         inner.body = Some(body.to_string());
         inner.file = file.clone();
         inner.forward_from = forward_from.clone();
+        if !mentions.is_empty() {
+            inner.mentions = Some(mentions.clone());
+        }
         self.apply_reply(&mut inner, reply_to_id);
         let envelope = self.encrypt_inner(&contact, &inner)?;
         let msgid = envelope.message_id.clone();
@@ -362,6 +372,7 @@ impl Core {
         h.reply_body = inner.reply_body.clone();
         h.forward_from = forward_from;
         h.file = file;
+        h.mentions = mentions;
         self.state.push_history(to_userid, h);
         self.queue_and_try(to_userid, envelope, Some(msgid.clone())).await?;
         Ok(msgid)
@@ -420,16 +431,20 @@ impl Core {
         }
     }
 
-    pub async fn send_edit(&mut self, conv: &str, target_id: &str, new_body: &str) -> Result<()> {
+    pub async fn send_edit(&mut self, conv: &str, target_id: &str, new_body: &str, mentions: Vec<String>) -> Result<()> {
         if let Some(msgs) = self.state.history.get_mut(conv) {
             if let Some(m) = msgs.iter_mut().find(|m| m.id == target_id && m.dir == "out") {
                 m.body = new_body.to_string();
                 m.edited = true;
+                m.mentions = mentions.clone();
             }
         }
         let mut inner = Inner::new("edit");
         inner.body = Some(new_body.to_string());
         inner.ack_for = Some(target_id.to_string());
+        if !mentions.is_empty() {
+            inner.mentions = Some(mentions);
+        }
         if let Some(gid) = conv.strip_prefix("group:") {
             inner.group_id = Some(gid.to_string());
         }
@@ -486,9 +501,9 @@ impl Core {
         }
         let from_label = src.from_userid.clone().unwrap_or_default();
         if let Some(gid) = dest_conv.strip_prefix("group:") {
-            self.send_group_rich(gid, &src.body, None, src.file.clone(), Some(from_label)).await
+            self.send_group_rich(gid, &src.body, None, src.file.clone(), Some(from_label), Vec::new()).await
         } else {
-            self.send_dm_rich(dest_conv, &src.body, None, src.file.clone(), Some(from_label)).await
+            self.send_dm_rich(dest_conv, &src.body, None, src.file.clone(), Some(from_label), Vec::new()).await
         }
     }
 
@@ -630,6 +645,7 @@ impl Core {
                 h.reply_body = inner.reply_body.clone();
                 h.forward_from = inner.forward_from.clone();
                 h.file = inner.file.clone();
+                h.mentions = inner.mentions.clone().unwrap_or_default();
                 self.state.push_history(&from, h);
                 let mut ack = Inner::new("ack");
                 ack.ack_for = Some(env.message_id.clone());
@@ -702,6 +718,27 @@ impl Core {
             "typing" => {
                 self.typing.insert(from.clone(), now_ms() + 8000);
             }
+            "friend_request" => {
+                if let Some(card) = &inner.card {
+                    let valid = card.userid != self.identity.userid
+                        && derive_userid(&card.signer_public, &card.recipient_public) == card.userid;
+                    if valid {
+                        let req = FriendRequest {
+                            userid: card.userid.clone(),
+                            name: card.name.clone().unwrap_or_default(),
+                            card: card.clone(),
+                            ts: inner.ts.unwrap_or_else(now_ms),
+                        };
+                        self.state.friend_requests.retain(|r| r.userid != req.userid);
+                        self.state.friend_requests.push(req);
+                    }
+                }
+            }
+            "friend_accepted" => {
+                if let Some(c) = self.state.contacts.get_mut(&from) {
+                    c.pending = false;
+                }
+            }
             "group_leave" => {
                 if let Some(gid) = &inner.group_id {
                     self.handle_group_leave(&from, gid).await;
@@ -753,7 +790,19 @@ impl Core {
                         h.reply_body = inner.reply_body.clone();
                         h.forward_from = inner.forward_from.clone();
                         h.file = inner.file.clone();
+                        h.mentions = inner.mentions.clone().unwrap_or_default();
                         self.state.push_history(&format!("group:{gid}"), h);
+                        // Delivery ack back to the sender (like DMs) so their
+                        // ticks advance even before anyone opens the group.
+                        let mut ack = Inner::new("ack");
+                        ack.ack_for = Some(
+                            inner
+                                .client_msg_id
+                                .clone()
+                                .unwrap_or_else(|| env.message_id.clone()),
+                        );
+                        ack.group_id = Some(gid.clone());
+                        let _ = self.send_inner_to(&from, ack).await;
                     }
                 }
             }
@@ -932,7 +981,7 @@ impl Core {
     }
 
     pub async fn send_group(&mut self, group_id: &str, body: &str) -> Result<String> {
-        self.send_group_rich(group_id, body, None, None, None).await
+        self.send_group_rich(group_id, body, None, None, None, Vec::new()).await
     }
 
     pub async fn send_group_rich(
@@ -942,6 +991,7 @@ impl Core {
         reply_to_id: Option<&str>,
         file: Option<FileData>,
         forward_from: Option<String>,
+        mentions: Vec<String>,
     ) -> Result<String> {
         let desc = self
             .state
@@ -956,6 +1006,9 @@ impl Core {
         inner.revision = Some(desc.revision);
         inner.file = file.clone();
         inner.forward_from = forward_from.clone();
+        if !mentions.is_empty() {
+            inner.mentions = Some(mentions.clone());
+        }
         self.apply_reply(&mut inner, reply_to_id);
         let msgid = new_local_id();
         inner.client_msg_id = Some(msgid.clone());
@@ -970,6 +1023,7 @@ impl Core {
         h.reply_body = inner.reply_body.clone();
         h.forward_from = forward_from;
         h.file = file;
+        h.mentions = mentions;
         self.state.push_history(&format!("group:{group_id}"), h);
         let my = self.identity.userid.clone();
         let rcpts: Vec<String> = desc
@@ -1004,9 +1058,78 @@ impl Core {
         for (msgid, from) in msgs {
             let mut inner = Inner::new("receipt");
             inner.ack_for = Some(msgid);
+            if let Some(gid) = conv.strip_prefix("group:") {
+                inner.group_id = Some(gid.to_string());
+            }
             let _ = self.send_inner_to(&from, inner).await;
         }
         Ok(())
+    }
+
+    /// Send a sealed friend request (carrying my contact card) to `userid`.
+    /// Works when we already know their keys (contact, or a group member
+    /// from a signed descriptor); the latter creates a pending contact.
+    pub async fn send_friend_request(&mut self, userid: &str) -> Result<()> {
+        if userid == self.identity.userid {
+            return Err("cannot send a friend request to yourself".into());
+        }
+        if !self.state.contacts.contains_key(userid) {
+            let mut found: Option<GroupMember> = None;
+            for g in self.state.groups.values() {
+                if let Some(m) = g.descriptor.member(userid) {
+                    found = Some(m.clone());
+                    break;
+                }
+            }
+            let m = found.ok_or("no keys for this user — exchange contact cards first")?;
+            self.state.contacts.insert(
+                userid.to_string(),
+                Contact {
+                    userid: userid.to_string(),
+                    name: String::new(),
+                    recipient_public: m.recipient_public,
+                    signer_public: m.signer_public,
+                    pending: true,
+                },
+            );
+        }
+        let mut inner = Inner::new("friend_request");
+        inner.card = Some(self.identity.card(Some(self.state.display_name.clone())));
+        self.send_inner_to(userid, inner).await?;
+        Ok(())
+    }
+
+    /// Accept an inbound friend request: pin their card as a contact (or
+    /// promote a pending one) and tell them so their pending state clears.
+    pub async fn accept_friend_request(&mut self, userid: &str) -> Result<()> {
+        let pos = self
+            .state
+            .friend_requests
+            .iter()
+            .position(|r| r.userid == userid)
+            .ok_or("no such friend request")?;
+        let req = self.state.friend_requests.remove(pos);
+        match self.state.contacts.get_mut(userid) {
+            Some(c) => {
+                c.recipient_public = req.card.recipient_public.clone();
+                c.signer_public = req.card.signer_public.clone();
+                c.pending = false;
+                if c.name.is_empty() {
+                    c.name = req.name.clone();
+                }
+            }
+            None => {
+                self.state
+                    .contacts
+                    .insert(userid.to_string(), Contact::from_card(req.card.clone(), String::new()));
+            }
+        }
+        let _ = self.send_inner_to(userid, Inner::new("friend_accepted")).await;
+        Ok(())
+    }
+
+    pub fn decline_friend_request(&mut self, userid: &str) {
+        self.state.friend_requests.retain(|r| r.userid != userid);
     }
 }
 

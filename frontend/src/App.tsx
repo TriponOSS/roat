@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type ComponentProps, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type PointerEvent as ReactPointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { HugeiconsIcon } from "@hugeicons/react";
 import QRCode from "react-qr-code";
 import {
-  Archive01Icon, ArrowTurnBackwardIcon, Cancel01Icon, Copy01Icon, Delete01Icon, Download01Icon,
+  Archive01Icon, ArrowTurnBackwardIcon, BellIcon, Cancel01Icon, Copy01Icon, Delete01Icon, Download01Icon,
   CheckIcon, Edit02Icon, File01Icon, GlobeIcon, InformationCircleIcon, LockIcon, Message01Icon, MoreHorizontalIcon, PaperclipIcon, PinIcon,
   PlusIcon, RefreshCwIcon, Search01Icon, SentIcon, Setting06Icon, Share01Icon, Shield01Icon,
   SlidersHorizontalIcon, SmileIcon, Upload01Icon, UserAdd01Icon, UserGroupIcon, UserIcon, ViewIcon,
@@ -18,6 +18,7 @@ function makeIcon(IconData: HugeIconData) {
   };
 }
 const FiArchive = makeIcon(Archive01Icon);
+const FiBell = makeIcon(BellIcon);
 const FiCopy = makeIcon(Copy01Icon);
 const FiCornerUpLeft = makeIcon(ArrowTurnBackwardIcon);
 const FiDownload = makeIcon(Download01Icon);
@@ -66,12 +67,14 @@ const SETTINGS_GROUPS: { label: string; items: { id: SettingsTab; label: string;
   { label: "Interface", items: [
     { id: "appearance", label: "Appearance", icon: FiEye },
     { id: "chats", label: "Chats", icon: FiMessage },
+    { id: "notifications", label: "Notifications", icon: FiBell },
   ] },
   { label: "Network", items: [
     { id: "network", label: "Network", icon: FiGlobe },
   ] },
   { label: "Application", items: [
     { id: "advanced", label: "Advanced", icon: FiSliders },
+    { id: "updates", label: "Updates", icon: FiRefreshCw },
     { id: "about", label: "About", icon: FiInfo },
   ] },
 ];
@@ -80,21 +83,25 @@ const SETTINGS_META: Record<SettingsTab, { title: string; desc: string }> = {
   general: { title: "General", desc: "Your display name and how people find you." },
   appearance: { title: "Appearance", desc: "Theme and text size across the app." },
   chats: { title: "Chats", desc: "Wallpaper, bubbles and ticks inside conversations." },
+  notifications: { title: "Notifications", desc: "Desktop alerts for incoming messages and friend requests." },
   lock: { title: "App lock", desc: "PIN lock and auto-lock for this device." },
   network: { title: "Network", desc: "Relay nodes that carry your sealed mailboxes." },
   security: { title: "Security", desc: "Keys, fingerprints and device unlock." },
   advanced: { title: "Advanced", desc: "Backup, import and forget this account." },
+  updates: { title: "Updates", desc: "App version and update checks from GitHub releases." },
   about: { title: "About", desc: "About roat and this build." },
 };
 
-interface Contact { userid: string; name: string; recipient_key_id?: string; sender_key_id?: string; relay_addr?: string | null; relay_state?: string }
-interface Group { group_id: string; name: string; accepted: boolean; members: string[]; owner_userid: string; revision: number; relay_state?: string }
+interface Contact { userid: string; name: string; pending?: boolean; recipient_key_id?: string; sender_key_id?: string; relay_addr?: string | null; relay_state?: string }
+interface GroupMemberDetail { userid: string; recipient_key_id: string; sender_key_id: string }
+interface Group { group_id: string; name: string; accepted: boolean; members: string[]; members_detail?: GroupMemberDetail[]; owner_userid: string; revision: number; relay_state?: string }
+interface FriendRequest { userid: string; name: string; ts: number; recipient_key_id?: string; sender_key_id?: string }
 interface FileData { name: string; mime: string; size: number; data_b64: string }
 interface Msg {
   id: string; dir: string; from_userid?: string; ts: number; body: string;
   delivered: boolean; sent?: boolean; read: boolean;
   reply_to?: string; reply_from?: string; reply_body?: string; forward_from?: string;
-  file?: FileData; reactions?: Record<string, string>; edited?: boolean; deleted?: boolean;
+  file?: FileData; reactions?: Record<string, string>; edited?: boolean; deleted?: boolean; mentions?: string[];
 }
 interface Snapshot {
   unlocked: boolean; has_saved: boolean; auth_mode?: string;
@@ -106,6 +113,7 @@ interface Snapshot {
   node_status?: { addr: string; state: "ok" | "err" | "unknown"; error?: string | null; at_ms: number }[];
   discovered?: { addr: string; type: string; capacity: number; region: string }[];
   pinned?: string[]; archived?: string[]; typing?: string[]; auto_available?: boolean;
+  friend_requests?: FriendRequest[];
   ui_locked?: boolean; lock_enabled?: boolean; lock_timeout_sec?: number;
 }
 interface PendingFile { name: string; mime: string; size: number; data_b64: string }
@@ -146,24 +154,61 @@ function dayLabel(ts: number): string {
   return d.toLocaleDateString([], { day: "numeric", month: "long", year: "numeric" });
 }
 
-const AVATAR_COLORS = ["#525252", "#404040", "#666666", "#333333", "#737373", "#595959", "#4a4a4a", "#6e6e6e"];
-function avatarColor(id: string): string {
-  let h = 0;
-  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return AVATAR_COLORS[h % AVATAR_COLORS.length];
+// Generated 12x12 profile pictures: a symmetric pixel pattern and color
+// palette derived deterministically from the user ID (same ID -> same
+// picture everywhere, no uploaded image needed).
+function seededRng(seedStr: string) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < seedStr.length; i++) {
+    h ^= seedStr.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  h ^= h >>> 16; h = Math.imul(h, 0x45d9f3b); h ^= h >>> 16;
+  return function next(): number {
+    h = (Math.imul(h, 1664525) + 1013904223) >>> 0;
+    return h / 4294967296;
+  };
 }
-function Avatar({ name, userid, size = 40 }: { name: string; userid: string; size?: number }) {
-  const label = name.trim() || userid.replace(/^roat1/, "");
-  const initials = label.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "?";
+function generatedAvatar(userid: string) {
+  const rng = seededRng(userid || "?");
+  const hue = Math.floor(rng() * 360);
+  const hue2 = (hue + 120 + Math.floor(rng() * 120)) % 360;
+  const bg = `hsl(${hue} 58% 40%)`;
+  const fgA = `hsl(${hue2} 85% 68%)`;
+  const fgB = `hsl(${(hue + 180) % 360} 85% 74%)`;
+  const cells: { x: number; y: number; fill: string }[] = [];
+  for (let y = 0; y < 12; y++) {
+    for (let x = 0; x < 6; x++) {
+      if (rng() < 0.44) {
+        const fill = rng() < 0.72 ? fgA : fgB;
+        cells.push({ x, y, fill });
+        cells.push({ x: 11 - x, y, fill });
+      }
+    }
+  }
+  return { bg, cells };
+}
+function Avatar({ userid, size = 40 }: { name?: string; userid: string; size?: number }) {
+  const { bg, cells } = useMemo(() => generatedAvatar(userid), [userid]);
   return (
-    <span
-      className="avatar-fg rounded-md flex items-center justify-center font-bold text-white shrink-0 select-none"
-      style={{ background: avatarColor(userid), width: size, height: size, fontSize: Math.max(12, size * 0.38) }}
-      aria-hidden="true"
-    >
-      {initials}
+    <span className="rounded-md overflow-hidden shrink-0 select-none inline-block" style={{ width: size, height: size }} aria-hidden="true">
+      <svg viewBox="0 0 12 12" width={size} height={size} shapeRendering="crispEdges" style={{ display: "block" }}>
+        <rect x={0} y={0} width={12} height={12} fill={bg} />
+        {cells.map((c, i) => (<rect key={i} x={c.x} y={c.y} width={1} height={1} fill={c.fill} />))}
+      </svg>
     </span>
   );
+}
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function isNewerVersion(latest: string, current: string): boolean {
+  const a = latest.split(".").map((n) => parseInt(n, 10) || 0);
+  const b = current.split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+  }
+  return false;
 }
 function Rings({ small = false }: { small?: boolean }) {
   const rings = small ? ["inset-0", "inset-3", "inset-6"] : ["inset-0", "inset-6", "inset-12", "inset-[72px]"];
@@ -176,19 +221,24 @@ function Rings({ small = false }: { small?: boolean }) {
 }
 
 
-type Modal = "card" | "add" | "settings" | "info" | "forward" | "group" | "addnode" | "addhub" | null;
-type SettingsTab = "general" | "appearance" | "chats" | "lock" | "network" | "security" | "advanced" | "about";
+type Modal = "card" | "add" | "settings" | "info" | "forward" | "group" | "addnode" | "addhub" | "profile" | null;
+type SettingsTab = "general" | "appearance" | "chats" | "notifications" | "lock" | "network" | "security" | "advanced" | "updates" | "about";
 type CtxMenu = { x: number; y: number; kind: "msg" | "chat"; conv: string; msg?: Msg } | null;
-const REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
+const REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "😡", "🔥", "👏", "🙏", "💯"];
 const EMOJI_CATS: { name: string; emojis: [string, string][] }[] = [
-  { name: "Smileys", emojis: [["😀","grinning face"],["😄","smiling face"],["😂","joy tears"],["🤣","rofl"],["😍","heart eyes"],["😎","cool sunglasses"],["😢","cry"],["😮","surprised"],["😴","sleepy"],["🤔","thinking"],["😎","sunglasses"],["🥳","party face"],["😡","angry"],["😱","scream"],["🤯","mind blown"],["😏","smirk"],["🙄","eye roll"],["😴","sleep"],["🤤","drooling"],["🥺","pleading"]] },
-  { name: "Gestures", emojis: [["👍","thumbs up"],["👎","thumbs down"],["👏","clap"],["🙏","pray"],["💪","muscle"],["✌️","victory"],["🤝","handshake"],["👋","wave"],["🤚","raised hand"],["🖐️","hand"],["👌","ok hand"],["🤞","crossed fingers"],["🫶","heart hands"],["👊","fist bump"],["✊","raised fist"],["🙌","hands up"],["⌛","hourglass"]] },
-  { name: "Hearts", emojis: [["❤️","red heart"],["🧡","orange heart"],["💛","yellow heart"],["💚","green heart"],["💙","blue heart"],["💜","purple heart"],["🖤","black heart"],["🤍","white heart"],["💔","broken heart"],["💕","two hearts"],["💖","sparkling heart"],["💘","heart arrow"],["❣️","heart exclamation"],["💯","hundred points"],["🔥","fire"],["✨","sparkles"],["⭐","star"],["💥","collision"]] },
-  { name: "Nature", emojis: [["🐶","dog"],["🐱","cat"],["🦊","fox"],["🐼","panda"],["🦁","lion"],["🐸","frog"],["🦋","butterfly"],["🐢","turtle"],["🐙","octopus"],["🌹","rose"],["🌻","sunflower"],["🌲","tree"],["🍀","clover"],["⚡","lightning"],["🌙","moon"],["☀️","sun"],["🌈","rainbow"],["❄️","snowflake"],["🔥","flame"]] },
-  { name: "Food", emojis: [["🍕","pizza"],["🍔","burger"],["🍟","fries"],["🌮","taco"],["🍣","sushi"],["🍩","donut"],["🍦","ice cream"],["🍰","cake"],["☕","coffee"],["🍺","beer"],["🍷","wine"],["🧋","bubble tea"],["🍎","apple"],["🍓","strawberry"],["🍋","lemon"],["🌶️","chili"],["🍿","popcorn"]] },
-  { name: "Objects", emojis: [["🚀","rocket"],["🎉","party popper"],["🎁","gift"],["🎂","birthday cake"],["⚽","soccer ball"],["🏆","trophy"],["🎵","musical note"],["🎸","guitar"],["📱","phone"],["💻","laptop"],["💡","light bulb"],["🔑","key"],["💎","gem"],["🎲","dice"],["🚗","car"],["✈️","airplane"],["🏠","house"],["📚","books"]] },
+  { name: "Smileys", emojis: [["😀","grinning face"],["😃","grinning big eyes"],["😄","smiling face"],["😁","beaming"],["😆","laughing squint"],["😅","sweat smile"],["🤣","rofl tears"],["😂","joy tears"],["🙂","slight smile"],["🙃","upside down"],["🫠","melting"],["😉","wink"],["😊","blushing smile"],["😇","angelic"],["🥰","smiling hearts"],["😍","heart eyes"],["🤩","star struck"],["😘","blowing kiss"],["😗","kissing"],["😚","kissing closed eyes"],["😋","yum tongue"],["😛","tongue out"],["😜","winking tongue"],["🤪","zany"],["😝","squinting tongue"],["🤑","money face"],["🤗","hugs"],["🤭","hand over mouth"],["🫢","face with open eyes"],["🫣","peeking"],["🤫","shushing"],["🤔","thinking"],["🫡","saluting"],["🤨","raised eyebrow"],["😐","neutral"],["😑","expressionless"],["😶","faceless"],["😶‍🌫️","in clouds"],["😏","smirk"],["😒","unamused"],["🙄","eye roll"],["😬","grimace"],["😮‍💨","exhaling"],["😌","relieved"],["😔","pensive"],["😪","sleepy face"],["🤤","drooling"],["😴","sleep"],["😷","mask"],["🤒","thermometer"],["🤕","bandage head"],["🤢","nauseated"],["🤮","vomiting"],["🥵","hot face"],["🥶","cold face"],["🥴","woozy"],["😵","dizzy"],["😵‍💫","spiraling"],["🤯","mind blown"],["🤠","cowboy"],["🥳","party face"],["🥸","disguised"],["😎","sunglasses"],["🤓","nerd"],["🧐","monocle"],["😕","confused"],["😟","worried"],["🙁","slightly frowning"],["🫤","sideways mouth"],["😮","surprised open mouth"],["😯","hushed"],["😲","astonished"],["😳","flushed"],["🥺","pleading"],["🥹","holding tears"],["😦","frowning open"],["😧","anguished"],["😨","fearful"],["😰","anxious sweat"],["😥","sad relieved"],["😢","cry"],["😭","loudly crying"],["😱","scream"],["😖","confounded"],["😣","persevering"],["😞","disappointed"],["😓","downcast sweat"],["😩","weary"],["😫","tired"],["🥱","yawning"],["😤","triumph"],["😡","red angry"],["😠","angry"],["🤬","swearing"],["😈","smiling devil"],["👿","angry devil"],["💀","skull"],["💩","poop pile"],["🤡","clown"],["👹","ogre"],["👺","goblin"],["👻","ghost"],["👽","alien"],["🤖","robot"],["😺","smiling cat"],["😸","grinning cat"],["😹","joy cat"],["😻","heart eyes cat"],["😼","wry cat"],["😽","kissing cat"],["🙀","weary cat"],["😿","crying cat"],["😾","pouting cat"]] },
+  { name: "Gestures", emojis: [["👍","thumbs up"],["👎","thumbs down"],["👊","fist bump"],["✊","raised fist"],["🤛","left fist"],["🤜","right fist"],["👏","clap"],["🙌","hands up"],["👐","open hands"],["🤲","palms up"],["🤝","handshake"],["🙏","pray folded hands"],["✍️","writing hand"],["💅","nail polish"],["🤳","selfie"],["💪","muscle"],["🦾","mechanical arm"],["🦿","mechanical leg"],["🦵","leg"],["🦶","foot"],["👂","ear"],["🦻","ear with hearing aid"],["👃","nose"],["🧠","brain"],["🫀","anatomical heart"],["🫁","lungs"],["🦷","tooth"],["🦴","bone"],["👀","eyes"],["👁️","eye"],["👁️‍🗨️","eye in bubble speech"],["👅","tongue"],["👄","mouth"],["🫦","biting lip"],["👶","baby"],["🧒","child"],["👦","boy"],["👧","girl"],["🧑","person"],["👱","blond person"],["👨","man"],["🧔","bearded man"],["👨‍🦰","red hair man"],["👨‍🦱","curly hair man"],["👨‍🦳","white hair man"],["👨‍🦲","bald man"],["👩","woman"],["👩‍🦰","red hair woman"],["👩‍🦱","curly hair woman"],["👩‍🦳","white hair woman"],["👩‍🦲","bald woman"],["🧓","older person"],["👴","old man"],["👵","old woman"],["🙍","frowning person"],["🙎","pouting person"],["🙅","gesturing no"],["🙆","gesturing ok"],["💁","tipping hand"],["🙋","raising hand"],["🧏","deaf person"],["🙇","bowing"],["🤦","facepalm"],["🤷","shrugging"],["🧑‍⚕️","health worker"],["🧑‍🎓","student"],["🧑‍🏫","teacher"],["🧑‍🍳","cook"],["🧑‍🌾","farmer"],["🧑‍💻","technologist"],["🧑‍🎨","artist"],["🧑‍🚀","astronaut"],["🧑‍🚒","firefighter"],["👮","police officer"],["🕵️","detective"],["💂","guard"],["🥷","ninja"],["👷","construction worker"],["🫅","person with crown"],["🤴","prince"],["👸","princess"],["👳","person with turban"],["👲","person with skullcap"],["🧕","person with headscarf"],["🤵","person in tuxedo"],["👰","bride with veil"],["🤰","pregnant woman"],["🫃","pregnant man"],["🤱","breastfeeding"],["👼","angel baby"],["🎅","Santa"],["🤶","Mrs Claus"],["🦸","superhero"],["🦹","supervillain"],["🧙","mage"],["🧚","fairy"],["🧛","vampire"],["🧜","merperson"],["🧝","elf"],["🧞","genie"],["🧟","zombie"]] },
+  { name: "Hands", emojis: [["👋","wave"],["🤚","raised back of hand"],["🖐️","hand with fingers splayed"],["✋","raised hand"],["🖖","vulcan salute"],["🫰","hand with index finger and thumb crossed"],["🫱","rightwards hand"],["🫲","leftwards hand"],["🫳","palm down hand"],["🫴","palm up hand"],["🫏","donkey hands skip"],["👌","ok hand"],["🤌","pinched fingers"],["🤏","pinching hand"],["✌️","victory"],["🤞","crossed fingers"],["🫰","crossed fingers heart"],["🤟","love-you gesture"],["🤘","rock horns"],["🤙","call me hand"],["👈","backhand pointing left"],["👉","backhand pointing right"],["👆","backhand pointing up"],["🖕","middle finger"],["👇","backhand pointing down"],["☝️","index pointing up"],["🫵","index pointing at viewer"],["👍","thumb up"],["👎","thumb down"],["✊","raised fist"],["👊","oncoming fist"],["🫶","heart hands"],["👐","open hands"],["🙏","folded hands"]] },
+  { name: "Hearts", emojis: [["❤️","red heart"],["🧡","orange heart"],["💛","yellow heart"],["💚","green heart"],["💙","blue heart"],["💜","purple heart"],["🖤","black heart"],["🤍","white heart"],["🤎","brown heart"],["💔","broken heart"],["❣️","heart exclamation"],["💕","two hearts"],["💞","revolving hearts"],["💓","beating heart"],["💗","growing heart"],["💖","sparkling heart"],["💘","heart with arrow"],["💝","heart with ribbon"],["💟","heart decoration"],["♥️","heart suit"],["💯","hundred points"],["🔥","fire"],["✨","sparkles"],["⭐","star"],["💥","collision"],["💫","dizzy star"],["❤️‍🔥","heart on fire"],["❤️‍🩹","mending heart"]] },
+  { name: "Animals", emojis: [["🐶","dog face"],["🐱","cat face"],["🐭","mouse face"],["🐹","hamster face"],["🐰","rabbit face"],["🦊","fox face"],["🦝","raccoon"],["🐻","bear face"],["🐻‍❄️","polar bear"],["🐨","koala"],["🐼","panda"],["🐻‍❌","skip"],["🦥","sloth"],["🦦","otter"],["🦨","skunk"],["🦘","kangaroo"],["🦡","badger"],["🐾","paw prints"],["🦃","turkey"],["🐔","chicken"],["🐓","rooster"],["🐣","hatching chick"],["🐥","baby chick"],["🐤","front chick"],["🐦","bird"],["🐧","penguin"],["🕊️","dove"],["🦅","eagle"],["🦆","duck"],["🦢","swan"],["🦉","owl"],["🦤","dodo"],["🪶","feather"],["🦩","flamingo"],["🦚","peacock"],["🦜","parrot"],["🦢","swan alt"],["🪽","wing"],["🪿","goose"],["🐸","frog"],["🐊","crocodile"],["🐢","turtle"],["🦎","lizard"],["🐍","snake"],["🐲","dragon face"],["🐉","dragon"],["🦕","sauropod"],["🦖","T-rex"],["🦓","zebra"],["🦒","giraffe"],["🦣","mammoth"],["🦘","kangaroo alt"],["🐃","water buffalo"],["🐄","cow"],["🐂","ox"],["🐆","leopard"],["🐅","tiger"],["🐯","tiger face"],["🦁","lion"],["🐮","cow face"],["🐷","pig face"],["🐽","pig nose"],["🐖","pig"],["🐗","boar"],["🐵","monkey face"],["🐒","monkey"],["🐔","chicken alt"],["🐣","hatching alt"],["🐴","horse face"],["🦄","unicorn"],["🐝","bee"],["🪱","worm"],["🦋","butterfly"],["🐌","snail"],["🐞","ladybug"],["🐜","ant"],["🪰","fly"],["🪲","beetle"],["🪳","cockroach"],["🦟","mosquito"],["🦗","cricket"],["🕷️","spider"],["🦂","scorpion"],["🐙","octopus"],["🦑","squid"],["🦐","shrimp"],["🦞","lobster"],["🦀","crab"],["🐡","blowfish"],["🐠","tropical fish"],["🐟","fish"],["🐬","dolphin"],["🦈","shark"],["🐳","whale"],["🐋","whale alt"],["🐳","spouting whale"],["🐊","crocodile alt"],["🐅","tiger alt"],["🐆","leopard alt"],["🦓","zebra alt"],["🦍","gorilla"],["🦧","orangutan"],["🐘","elephant"],["🦣","mammoth alt"],["🦏","rhinoceros"],["🦛","hippopotamus"],["🐪","camel"],["🐫","two humps camel"],["🦙","llama"],["🦌","deer"],["🐩","poodle"],["🐕","dog"],["🦮","guide dog"],["🐕‍🦺","service dog"],["🐈","cat"],["🐈‍⬛","black cat"],["🐇","rabbit"],["🐿️","chipmunk"],["🦔","hedgehog"],["🦇","bat"],["🐻","bear"],["🐺","wolf"],["🐶","dog alt"]] },
+  { name: "Nature", emojis: [["🌹","rose"],["🌻","sunflower"],["🌸","cherry blossom"],["🌺","hibiscus"],["🌷","tulip"],["🌼","blossom"],["🌱","seedling"],["🪴","potted plant"],["🌲","evergreen tree"],["🌳","deciduous tree"],["🌴","palm tree"],["🌵","cactus"],["🌾","sheaf of rice"],["🌿","herb"],["🍀","four leaf clover"],["🍁","maple leaf"],["🍂","fallen leaf"],["🍃","leaf fluttering"],["🪺","nest with eggs"],["🪹","empty nest"],["🍄","mushroom"],["🪸","coral"],["🌍","earth europe africa"],["🌎","earth americas"],["🌏","earth asia australia"],["🌐","globe meridians"],["☀️","sun"],["🌙","crescent moon"],["⭐","star alt"],["🌟","glowing star"],["💫","dizzy alt"],["⚡","lightning"],["☄️","comet"],["🔥","flame alt"],["🌈","rainbow"],["❄️","snowflake"],["☃️","snowman"],["⛄","snowman without snow"],["🌊","wave"],["💧","droplet"],["💦","sweat droplets"],["☔","umbrella rain"],["🌧️","rain cloud"],["🌩️","lightning cloud"],["🌦️","sun behind rain cloud"],["🌤️","sun behind small cloud"],["⛅","sun behind cloud"],["🌥️","cloud behind sun"],["☁️","cloud"],["🌫️","fog"],["🌬️","wind face"],["🌪️","tornado"],["🌋","volcano"],["🏔️","snow capped mountain"],["⛰️","mountain"],["🏖️","beach umbrella"],["🏝️","desert island"],["🏜️","desert"],["🌅","sunrise"],["🌆","city dusk"],["🌇","sunset"],["🌉","bridge night"],["♨️","hot springs"],["🗻","mount fuji"]] },
+  { name: "Food", emojis: [["🍕","pizza"],["🍔","hamburger"],["🍟","french fries"],["🌭","hot dog"],["🍿","popcorn"],["🧂","salt"],["🥨","pretzel"],["🥯","bagel"],["🥞","pancakes"],["🧇","waffle"],["🧀","cheese"],["🍖","meat on bone"],["🍗","poultry leg"],["🥩","cut of meat"],["🍳","cooking egg"],["🍔","burger alt"],["🍕","pizza alt"],["🌮","taco"],["🌯","burrito"],["🥙","stuffed flatbread"],["🧆","falafel"],["🥚","egg"],["🍲","pot of food"],["🥘","shallow pan of food"],["🍛","curry rice"],["🍜","steaming bowl"],["🍝","spaghetti"],["🍠","roasted sweet potato"],["🍢","oden"],["🍣","sushi"],["🍱","bento box"],["🍘","rice cracker"],["🍙","rice ball"],["🍚","cooked rice"],["🍛","curry alt"],["🍥","fish cake swirl"],["🥠","fortune cookie"],["🥮","moon cake"],["🍡","dango"],["🍧","shaved ice"],["🍨","ice cream"],["🍦","soft ice cream"],["🥧","pie"],["🍰","shortcake"],["🎂","birthday cake"],["🍮","custard"],["🍭","lollipop"],["🍬","candy"],["🍫","chocolate bar"],["🍩","donut"],["🍪","cookie"],["🍯","honey pot"],["🍎","red apple"],["🍐","pear"],["🍊","tangerine"],["🍋","lemon"],["🍌","banana"],["🍉","watermelon"],["🍇","grapes"],["🍓","strawberry"],["🫐","blueberries"],["🍒","cherries"],["🍑","peach"],["🥭","mango"],["🍍","pineapple"],["🥥","coconut"],["🥝","kiwi"],["🍅","tomato"],["🍆","eggplant"],["🥑","avocado"],["🥦","broccoli"],["🥬","leafy green"],["🥒","cucumber"],["🌶️","hot pepper"],["🫑","bell pepper"],["🌽","ear of corn"],["🥕","carrot"],["🫒","olive"],["🧄","garlic"],["🧅","onion"],["🥔","potato"],["🍠","sweet potato alt"],["🫘","beans"],["🥜","peanuts"],["🌰","chestnut"],["🫚","ginger"],["🫛","pea pod"],["☕","coffee"],["🫖","teapot"],["🍵","teacup"],["🍶","sake"],["🍾","champagne bottle"],["🍷","wine glass"],["🍸","cocktail glass"],["🍹","tropical drink"],["🍺","beer mug"],["🍻","clinking beers"],["🥂","clinking glasses"],["🥃","tumbler glass"],["🫗","pouring liquid"],["🥤","cup with straw"],["🧋","bubble tea"],["🧃","beverage box"],["🧉","mate"],["🧊","ice"],["🥛","glass of milk"],["🍼","baby bottle"],["🫙","jar"]] },
+  { name: "Activities", emojis: [["⚽","soccer ball"],["🏀","basketball"],["🏈","american football"],["⚾","baseball"],["🥎","softball"],["🎾","tennis"],["🏐","volleyball"],["🏉","rugby football"],["🥏","flying disc"],["🎱","pool billiards"],["🪀","yo-yo"],["🏓","ping pong"],["🏸","badminton"],["🏒","ice hockey"],["🏑","field hockey"],["🥍","lacrosse"],["🏏","cricket game"],["🥏","frisbee alt"],["🪃","boomerang"],["🥅","goal net"],["⛳","flag in hole"],["🪁","kite"],["🏹","bow and arrow"],["🎣","fishing pole"],["🤿","diving mask"],["🎽","running shirt"],["🎿","skis"],["🛷","sled"],["🥌","curling stone"],["🎯","direct hit target"],["🪂","parachute"],["🏆","trophy"],["🏅","sports medal"],["🥇","first place medal"],["🥈","second place medal"],["🥉","third place medal"],["🏵️","rosette"],["🎖️","military medal"],["🎗️","reminder ribbon"],["🎫","ticket"],["🎟️","admission tickets"],["🎪","circus tent"],["🤹","juggling"],["🤺","fencing"],["🤼","wrestlers"],["🤽","water polo"],["🤾","handball"],["🏇","horse racing"],["🧖","sauna"],["🏌️","golfer"],["🏄","surfer"],["🚣","rowboat person"],["🏊","swimmer"],["⛹️","person bouncing ball"],["🏋️","weight lifter"],["🚴","bicyclist"],["🚵","mountain bicyclist"],["🤸","cartwheeling"],["🤫","shushing alt"],["🤾","handball alt"],["🎮","video game"],["🕹️","joystick"],["🎲","game die"],["♟️","pawn"],["🎰","slot machine"],["🧩","puzzle piece"]] },
+  { name: "Travel", emojis: [["🚗","automobile"],["🚕","taxi"],["🚙","sport utility vehicle"],["🚌","bus"],["🚎","trolleybus"],["🏎️","racing car"],["🚓","police car"],["🚑","ambulance"],["🚒","fire truck"],["🚐","minibus"],["🛻","pickup truck"],["🚚","delivery truck"],["🚛","articulated lorry"],["🚜","tractor"],["🏍️","motorcycle"],["🛵","motor scooter"],["🚲","bicycle"],["🛴","kick scooter"],["🛶","canoe"],["⛵","sailboat"],["🚤","speedboat"],["⛴️","ferry"],["🛳️","passenger ship"],["🚀","rocket"],["🛸","flying saucer"],["🚁","helicopter"],["✈️","airplane"],["🛩️","small airplane"],["🛫","airplane departure"],["🛬","airplane arrival"],["🪂","parachute alt"],["💺","seat"],["🚠","mountain cableway"],["🚡","aerial tramway"],["🛰️","satellite"],["🛎️","bellhop bell"],["🧳","luggage"],["⌛","hourglass done"],["⏳","hourglass not done"],["⌚","watch"],["⏰","alarm clock"],["⏱️","stopwatch"],["⏲️","timer clock"],["🕰️","mantelpiece clock"],["🕛","twelve oclock"],["🕐","one oclock"],["🕑","two oclock"],["🏠","house"],["🏡","house with garden"],["🏢","office building"],["🏣","japanese post office"],["🏤","post office"],["🏥","hospital"],["🏦","bank"],["🏨","hotel"],["🏪","convenience store"],["🏫","school"],["🏬","department store"],["🏭","factory"],["🏯","japanese castle"],["🏰","castle"],["💒","wedding chapel"],["🗼","tokyo tower"],["🗽","statue of liberty"],["⛩️","shinto shrine"],["🕌","mosque"],["🛕","hindu temple"],["🏖️","beach umbrella alt"],["🏝️","desert island alt"],["🏜️","desert alt"],["🗻","mount fuji alt"],["⛱️","umbrella ground"],["🎢","roller coaster"],["🎡","ferris wheel"],["🚂","locomotive"],["🚃","railway car"],["🚄","high speed train"],["🚅","bullet train"],["🚆","train"],["🚇","metro"],["🚈","light rail"],["🚊","tram"],["🚞","mountain railway"],["🚋","tram car"],["🚍","oncoming bus"],["🚎","oncoming trolleybus"],["🚐","oncoming bus alt"],["🚑","oncoming ambulance alt"],["🚒","oncoming fire engine alt"],["🚓","oncoming police car alt"],["🚔","police car alt"],["🚍","bus alt"]] },
+  { name: "Objects", emojis: [["⌚","watch alt"],["📱","mobile phone"],["📲","mobile phone with arrow"],["💻","laptop"],["⌨️","keyboard"],["🖥️","desktop computer"],["🖨️","printer"],["🖱️","computer mouse"],["🖲️","trackball"],["🕹️","joystick alt"],["🗜️","clamp"],["💾","floppy disk"],["💿","optical disk"],["📀","dvd"],["🧮","abacus"],["📷","camera"],["📸","camera with flash"],["📹","video camera"],["🎥","movie camera"],["📽️","film projector"],["🎞️","film frames"],["📞","telephone receiver"],["☎️","telephone"],["📟","pager"],["📠","fax machine"],["📺","television"],["📻","radio"],["🎙️","studio microphone"],["🎚️","level slider"],["🎛️","control knobs"],["🧭","compass"],["⏱️","stopwatch alt"],["⏰","alarm clock alt"],["⏳","sandglass alt"],["📡","satellite antenna"],["🔋","battery"],["🔌","electric plug"],["🔦","flashlight"],["🕯️","candle"],["🪔","diya lamp"],["🧯","fire extinguisher"],["🛢️","oil drum"],["💸","money with wings"],["💵","dollar banknote"],["💴","yen banknote"],["💶","euro banknote"],["💷","pound banknote"],["🪙","coin"],["💰","money bag"],["💳","credit card"],["💎","gem stone"],["⚖️","balance scale"],["🪜","ladder"],["🦯","probing cane"],["🦮","guide dog"],["🧯","extinguisher alt"],["🔧","wrench"],["🔨","hammer"],["⚒️","hammer and pick"],["🛠️","hammer and wrench"],["⛏️","pick"],["🪓","axe"],["🪚","saw"],["🔩","nut and bolt"],["⚙️","gear"],["🪤","mouse trap"],["🧱","brick"],["🪨","rock"],["🪵","wood"],["🛎️","bellhop bell alt"],["🧳","luggage alt"],["📮","mailbox with prolonged flags"],["📪","closed mailbox with lowered flag"],["📫","closed mailbox with raised flag"],["📬","open mailbox with raised flag"],["📭","open mailbox with lowered flag"],["📦","package"],["🏷️","label"],["🛒","shopping cart"],["📫","mailbox alt"],["📥","inbox tray"],["📤","outbox tray"],["📨","incoming envelope"],["✉️","envelope"],["📧","e-mail envelope"],["💌","love letter"],["📩","envelope with arrow"],["📨","incoming alt"],["📫","mailbox flagged"],["📪","mailbox lowered"],["📬","mailbox open"],["📭","mailbox empty"],["📮","postbox"],["📯","postal horn"],["📜","scroll"],["📃","page with curl"],["📑","bookmark tabs"],["🔖","bookmark"],["🏷️","tag"],["💰","money bag alt"],["🧧","red envelope"],["🎀","ribbon"],["🎁","wrapped gift"],["🎈","balloon"],["🎏","carp streamer"],["🎊","confetti ball"],["🎉","party popper"],["🎂","birthday cake alt"],["🍰","shortcake alt"],["🍮","custard alt"],["🍭","lollipop alt"],["💣","bomb"],["🔮","crystal ball"],["🧿","evil eye amulet"],["🔮","crystal alt"],["🪬","hamsa"],["📿","prayer beads"],["💈","barber pole"],["⚗️","alembic"],["🔬","microscope"],["🔭","telescope"],["📡","satellite dish"],["💉","syringe"],["🩸","drop of blood"],["💊","pill"],["🩹","adhesive bandage"],["🩺","stethoscope"],["🩼","crutch"],["🛎️","service bell"],["🚪","door"],["🛗","elevator"],["🪟","window"],["🛏️","bed"],["🛋️","couch and lamp"],["🪑","chair"],["🚽","toilet"],["🪠","plunger"],["🚿","shower"],["🛁","bathtub"],["🪤","trap alt"],["🪒","razor"],["🧴","lotion bottle"],["🧷","safety pin"],["🧹","broom"],["🧺","basket"],["🧻","roll toilet paper"],["🪣","bucket"],["🧼","soap"],["🫧","bubbles"],["🪥","toothbrush"]] },
+  { name: "Symbols", emojis: [["❤️","heart alt"],["💔","broken heart alt"],["💯","hundred alt"],["💢","anger symbol"],["💥","collision alt"],["💫","dizzy alt"],["💦","sweat droplets alt"],["💨","dashing away"],["🕳️","hole"],["💬","speech balloon"],["👁️‍🗨️","eye speech bubble"],["🗨️","left speech bubble"],["🗯️","right anger bubble"],["💭","thought balloon"],["💤","zzz sleep"],["👋","wave alt"],["♨️","hot springs"],["♻️","recycling symbol"],["⚜️","fleur-de-lis"],["🔱","trident emblem"],["📛","name badge"],["🔰","japanese beginner symbol"],["⭕","red circle"],["✅","check mark button"],["☑️","ballot box check"],["✔️","check mark"],["❌","cross mark"],["❎","cross mark button"],["➕","plus"],["➖","minus"],["➗","divide"],["➰","curly loop"],["➿","double curly loop"],["〽️","part alternation mark"],["✳️","eight spoked asterisk"],["✴️","eight pointed star"],["❄️","snowflake alt"],["❇️","sparkle"],["©️","copyright"],["®️","registered"],["™️","trade mark"],["🔟","keycap 10"],["🔢","input numbers"],["🔣","input symbols"],["🔤","input latin letters"],["🅰️","a button"],["🆎","ab button"],["🅱️","b button"],["🆑","cl button"],["🆘","sos button"],["🆔","id button"],["♿","wheelchair symbol"],["🚹","mens room"],["🚺","womens room"],["🚻","restroom"],["🚮","litter in bin symbol"],["🚰","potable water"],["♻️","recycle alt"],["⚠️","warning"],["🚸","children crossing"],["🔱","trident alt"],["⚛️","atom symbol"],["🈳","japanese vacant button"],["🈐","concealed"],["🈑","japanese reserved button"],["🈒","japanese bargain button"],["🈓","japanese discount button"],["🈔","japanese free of charge button"],["🈕","japanese prohibited button"],["🈖","japanese acceptable button"],["🈗","japanese application fee button"],["🈘","japanese passing grade button"],["🈙","japanese congratulations button"],["🈚","japanese secret button"],["🈛","japanese congratulations alt"],["🈜","japanese secret alt"],["🈝","japanese coral button"],["🈞","free button"],["🈟","cool button"],["🈠","new button"],["🈡","ng button"],["🈢","ok button"],["🈣","parking meter alt"],["🈤","a button katakana"],["🈥","sa button"],["🈦","u5 button"],["🈧","u7 button"],["🈨","min button"],["🈩","u55 button"],["🈪","u6 button"],["🈫","u8 button"],["🈬","u9 button"],["🈭","u10 button"],["🈮","u11 button"],["🈯","u12 button"],["🈰","u13 button"],["🈱","u14 button"],["🈲","prohibited alt"],["✅","green check alt"],["♥️","heart suit alt"],["♦️","diamond suit"],["♣️","club suit"],["♠️","spade suit"],["🃏","joker"],["🀄","mahjong red dragon"],["🎴","flower playing cards"],["🔴","red circle alt"],["🟠","orange circle"],["🟡","yellow circle"],["🟢","green circle"],["🔵","blue circle"],["🟣","purple circle"],["🟤","brown circle"],["⚫","black circle"],["⚪","white circle"],["🟥","red square"],["🟧","orange square"],["🟨","yellow square"],["🟩","green square"],["🟦","blue square"],["🟪","purple square"],["🟫","brown square"],["⬛","black large square"],["⬜","white large square"],["◼️","black medium square"],["◻️","white medium square"],["▪️","black small square"],["▫️","white small square"],["🔶","large orange diamond"],["🔷","large blue diamond"],["🔸","small orange diamond"],["🔹","small blue diamond"],["🔺","red triangle up"],["🔻","red triangle down"],["💠","flower diamond"],["🔘","radio button"],["🔳","white square button"],["🔲","black square button"]] },
 ];
-const MAX_FILE = 700 * 1024;
+const MAX_FILE = 512 * 1024;
 
 export default function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null);
@@ -213,6 +263,10 @@ export default function App() {
   const [densityCompact, setDensityCompact] = useState(() => { try { return localStorage.getItem("roat_density") === "compact"; } catch { return false; } });
   const [fontSize, setFontSize] = useState(() => { try { return localStorage.getItem("roat_fontsize") || "16px"; } catch { return "16px"; } });
   const [showStatus, setShowStatus] = useState(() => { try { return localStorage.getItem("roat_show_status") !== "0"; } catch { return true; } });
+  const [chatLayout, setChatLayout] = useState<"normal" | "oneway">(() => { try { return localStorage.getItem("roat_chat_layout") === "oneway" ? "oneway" : "normal"; } catch { return "normal"; } });
+  const [notifEnabled, setNotifEnabled] = useState(() => { try { return localStorage.getItem("roat_notif") !== "0"; } catch { return true; } });
+  const [notifPreview, setNotifPreview] = useState(() => { try { return localStorage.getItem("roat_notif_preview") !== "0"; } catch { return true; } });
+  const [autoUpdate, setAutoUpdate] = useState(() => { try { return localStorage.getItem("roat_auto_update") !== "0"; } catch { return true; } });
   const [importText, setImportText] = useState("");
   const [importName, setImportName] = useState("");
   const [importArmed, setImportArmed] = useState(false);
@@ -262,20 +316,82 @@ export default function App() {
   const [chatQuery, setChatQuery] = useState("");
   const [infoConv, setInfoConv] = useState("");
   const [renameDraft, setRenameDraft] = useState("");
-  const [addMemberSel, setAddMemberSel] = useState("");
   const [leaveArmed, setLeaveArmed] = useState(false);
+  const [profileUser, setProfileUser] = useState<string | null>(null);
+  const [showRequests, setShowRequests] = useState(false);
+  const [mentionToken, setMentionToken] = useState<string | null>(null);
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const [addMembersSel, setAddMembersSel] = useState<string[]>([]);
+  const [removeFor, setRemoveFor] = useState<string | null>(null);
+  const [groupCardText, setGroupCardText] = useState("");
+  const [appVersion, setAppVersion] = useState("");
+  const [updInfo, setUpdInfo] = useState<{ tag: string; url: string } | null>(null);
+  const [updChecking, setUpdChecking] = useState(false);
+  const [updCurrent, setUpdCurrent] = useState(false);
+  const [updError, setUpdError] = useState("");
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const dragCounter = useRef(0);
   const composerRef = useRef<HTMLInputElement>(null);
   const lastTypingRef = useRef(0);
+  const msgScrollRef = useRef<HTMLDivElement>(null);
+  const stickRef = useRef(true);
+  const prevConvRef = useRef("");
+  const prevLastRef = useRef("");
+  const readAttemptRef = useRef("");
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  const notifEnabledRef = useRef(notifEnabled);
+  notifEnabledRef.current = notifEnabled;
+  const notifPreviewRef = useRef(notifPreview);
+  notifPreviewRef.current = notifPreview;
+  const focusedRef = useRef(true);
+  const seenMsgIdsRef = useRef<Map<string, Set<string>>>(new Map());
+  const seededRef = useRef(false);
+  const prevReqCountRef = useRef(0);
+  const autoCheckedRef = useRef(false);
+  const mentionCandidatesRef = useRef<{ userid: string; name: string }[]>([]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(""), 2600);
   }, []);
+
+  const fireNotify = useCallback(async (title: string, body: string) => {
+    try {
+      const { isPermissionGranted, requestPermission, sendNotification } = await import("@tauri-apps/plugin-notification");
+      let granted = await isPermissionGranted().catch(() => false);
+      if (!granted) {
+        granted = (await requestPermission().catch(() => "denied" as const)) === "granted";
+      }
+      if (granted) sendNotification({ title, body });
+    } catch { /* desktop notifications unavailable in this environment */ }
+  }, []);
+
+  const runUpdateCheck = useCallback(async (manual: boolean) => {
+    setUpdChecking(true);
+    setUpdError("");
+    try {
+      const r = await call<{ tag: string; url: string; current?: string }>("check_updates");
+      const latest = r.tag.replace(/^v/, "");
+      const current = (r.current || appVersion || "0.1.0").replace(/^v/, "");
+      if (isNewerVersion(latest, current)) {
+        setUpdInfo({ tag: r.tag, url: r.url });
+        setUpdCurrent(false);
+        showToast(manual ? `Update available: ${r.tag}` : `Update available: ${r.tag} — see Settings > Updates`);
+      } else {
+        setUpdInfo(null);
+        setUpdCurrent(true);
+        if (manual) showToast("You're on the latest version");
+      }
+    } catch (e) {
+      if (manual) setUpdError(`Could not check for updates: ${String(e)}`);
+    } finally {
+      setUpdChecking(false);
+    }
+  }, [appVersion, showToast]);
 
   const refresh = useCallback(async () => {
     try {
@@ -319,8 +435,9 @@ export default function App() {
       const g = snap?.groups?.find((x) => `group:${x.group_id}` === infoConv);
       setRenameDraft(g?.name ?? "");
       setLeaveArmed(false);
-      const firstCandidate = snap?.contacts?.find((c) => !g?.members.includes(c.userid));
-      setAddMemberSel(firstCandidate?.userid ?? "");
+      setAddMembersSel([]);
+      setRemoveFor(null);
+      setGroupCardText("");
     }
   }, [modal]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -361,10 +478,14 @@ export default function App() {
       localStorage.setItem("roat_density", densityCompact ? "compact" : "comfortable");
       localStorage.setItem("roat_fontsize", fontSize);
       localStorage.setItem("roat_show_status", showStatus ? "1" : "0");
+      localStorage.setItem("roat_chat_layout", chatLayout);
+      localStorage.setItem("roat_notif", notifEnabled ? "1" : "0");
+      localStorage.setItem("roat_notif_preview", notifPreview ? "1" : "0");
+      localStorage.setItem("roat_auto_update", autoUpdate ? "1" : "0");
       localStorage.setItem("roat_theme", theme);
       document.documentElement.style.fontSize = fontSize;
     } catch { /* storage unavailable */ }
-  }, [wallpaper, densityCompact, fontSize, showStatus, theme]);
+  }, [wallpaper, densityCompact, fontSize, showStatus, theme, chatLayout, notifEnabled, notifPreview, autoUpdate]);
 
   useEffect(() => {
     if (!ctxMenu) return;
@@ -376,6 +497,136 @@ export default function App() {
   useEffect(() => {
     if (editMsg) composerRef.current?.focus();
   }, [editMsg, replyMsg]);
+
+  // App version (Settings > Updates / About) + one silent auto-check.
+  useEffect(() => {
+    call<string>("get_app_version").then((v) => setAppVersion(v)).catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    if (!appVersion || autoCheckedRef.current) return;
+    autoCheckedRef.current = true;
+    try {
+      if (localStorage.getItem("roat_auto_update") !== "0") void runUpdateCheck(false);
+    } catch { /* ignore */ }
+  }, [appVersion, runUpdateCheck]);
+
+  // Paste images anywhere while a chat is open (composer focus not required;
+  // never hijack pastes into other text fields).
+  useEffect(() => {
+    if (!snap?.unlocked || snap.ui_locked) return;
+    const onPaste = (e: ClipboardEvent) => {
+      if (!selected) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA") && target !== composerRef.current) return;
+      const files: File[] = [];
+      const items = e.clipboardData?.items;
+      if (items) { for (let i = 0; i < items.length; i++) { const it = items[i]; if (it.kind === "file") { const f = it.getAsFile(); if (f) files.push(f); } } }
+      if (!files.length && e.clipboardData) { for (const f of Array.from(e.clipboardData.files)) files.push(f); }
+      if (files.length) { e.preventDefault(); void addFiles(files); }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [selected, snap?.unlocked, snap?.ui_locked]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Mark the open conversation read as new messages arrive in it (clears the
+  // sidebar badge immediately and sends read receipts while you watch).
+  useEffect(() => {
+    if (!selected || !snap?.unlocked) return;
+    const hist = snap.history?.[selected] ?? [];
+    const unread = hist.filter((m) => m.dir === "in" && !m.read);
+    if (!unread.length) return;
+    const sig = `${selected}:${unread[unread.length - 1].id}`;
+    if (readAttemptRef.current === sig) return;
+    readAttemptRef.current = sig;
+    void call("read_conversation", { conv: selected })
+      .then(() => refresh())
+      .catch(() => { readAttemptRef.current = ""; });
+  }, [selected, snap, refresh]);
+
+  // Stick to the bottom: on chat switch, when the user is already near the
+  // bottom, and always right after sending a message.
+  useEffect(() => {
+    const el = msgScrollRef.current;
+    if (!el) return;
+    const hist = snap?.history?.[selected] ?? [];
+    const last = hist[hist.length - 1];
+    const convChanged = prevConvRef.current !== selected;
+    const newMsg = !!last && last.id !== prevLastRef.current;
+    prevConvRef.current = selected;
+    if (last) prevLastRef.current = last.id;
+    if (convChanged) {
+      stickRef.current = true;
+      requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
+      return;
+    }
+    if (newMsg && (stickRef.current || last?.dir === "out")) {
+      requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
+    }
+  }, [selected, snap]);
+
+  // Desktop notifications for incoming messages / friend requests, skipped
+  // for the chat you're currently viewing with the window focused.
+  useEffect(() => {
+    const onFocus = () => { focusedRef.current = true; };
+    const onBlur = () => { focusedRef.current = false; };
+    const onVis = () => { focusedRef.current = document.visibilityState === "visible"; };
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, []);
+
+  useEffect(() => {
+    const hist = snap?.history ?? {};
+    const seedNow = () => {
+      const map = new Map<string, Set<string>>();
+      for (const [conv, msgs] of Object.entries(hist)) {
+        map.set(conv, new Set(msgs.filter((m) => m.dir === "in").map((m) => m.id)));
+      }
+      seenMsgIdsRef.current = map;
+      prevReqCountRef.current = (snap?.friend_requests ?? []).length;
+    };
+    if (!snap || !snap.unlocked) return;
+    if (!seededRef.current) {
+      seededRef.current = true;
+      seedNow();
+      return;
+    }
+    const fresh: { conv: string; m: Msg }[] = [];
+    for (const [conv, msgs] of Object.entries(hist)) {
+      const seen = seenMsgIdsRef.current.get(conv) ?? new Set<string>();
+      const next = new Set(seen);
+      for (const m of msgs) {
+        if (m.dir !== "in") continue;
+        if (!seen.has(m.id)) fresh.push({ conv, m });
+        next.add(m.id);
+      }
+      seenMsgIdsRef.current.set(conv, next);
+    }
+    const reqCount = (snap.friend_requests ?? []).length;
+    const newRequest = reqCount > prevReqCountRef.current;
+    prevReqCountRef.current = reqCount;
+    if (!notifEnabledRef.current) return;
+    if (newRequest) void fireNotify("Friend request", "Someone sent you a friend request");
+    const notifyNow = fresh.filter(({ conv }) => !(conv === selectedRef.current && focusedRef.current));
+    if (notifyNow.length === 1) {
+      const { conv, m } = notifyNow[0];
+      const title = conv.startsWith("group:")
+        ? (snap.groups ?? []).find((g) => `group:${g.group_id}` === conv)?.name ?? "Group"
+        : (snap.contacts ?? []).find((c) => c.userid === conv)?.name || shortId(conv);
+      const preview = notifPreviewRef.current
+        ? (m.file ? `Sent a file: ${m.file.name}` : m.body.slice(0, 120) || "New message")
+        : "New message";
+      const mentioned = (m.mentions ?? []).includes(snap.userid ?? "");
+      void fireNotify(title, mentioned ? `Mentioned you: ${preview}` : preview);
+    } else if (notifyNow.length > 1) {
+      void fireNotify("roat", `${notifyNow.length} new messages`);
+    }
+  }, [snap, fireNotify]);
 
   async function act(fn: () => Promise<void>, okMsg?: string) {
     setBusy(true);
@@ -417,7 +668,7 @@ export default function App() {
     setSelected(conv);
     setInfoConv(conv);
     setReplyMsg(null); setEditMsg(null); setPendingFiles([]); setReactFor(null);
-    setChatQuery(""); setShowChatSearch(false); setShowEmoji(false);
+    setChatQuery(""); setShowChatSearch(false); setShowEmoji(false); setMentionToken(null);
     try { await call("read_conversation", { conv }); await refresh(); } catch { /* ignore */ }
   }
 
@@ -430,6 +681,30 @@ export default function App() {
         void call("send_typing", { toUserid: selected }).catch(() => undefined);
       }
     }
+  }
+
+  function currentMention(text: string, cursor: number): { start: number; token: string } | null {
+    const upto = text.slice(0, cursor);
+    const m = upto.match(/(^|\s)@([^\s@]*)$/);
+    if (!m || m.index === undefined) return null;
+    return { start: m.index + m[1].length, token: m[2] };
+  }
+
+  function syncMention(text: string, cursor: number) {
+    const cur = currentMention(text, cursor);
+    if (cur) { setMentionToken(cur.token); setMentionIdx(0); } else setMentionToken(null);
+  }
+
+  function acceptMention(cand: { userid: string; name: string }) {
+    const input = composerRef.current;
+    const cursor = input?.selectionStart ?? composer.length;
+    const cur = currentMention(composer, cursor);
+    if (!cur) return;
+    const insert = `@${cand.name} `;
+    const next = composer.slice(0, cur.start) + insert + composer.slice(cursor);
+    setComposer(next);
+    setMentionToken(null);
+    requestAnimationFrame(() => { input?.focus(); input?.setSelectionRange(cur.start + insert.length, cur.start + insert.length); });
   }
 
   function insertEmoji(em: string) {
@@ -469,12 +744,15 @@ export default function App() {
   async function send() {
     const body = composer.trim();
     if (!selected || (!body && pendingFiles.length === 0)) return;
+    const mentions = mentionCandidatesRef.current.filter((c) => body.includes(`@${c.name}`)).map((c) => c.userid);
+    stickRef.current = true;
+    setMentionToken(null);
     setComposer("");
     const files = pendingFiles;
     setPendingFiles([]);
     await act(async () => {
       if (editMsg) {
-        await call("send_edit", { conv: selected, targetId: editMsg.id, body });
+        await call("send_edit", { conv: selected, targetId: editMsg.id, body, mentions });
         setEditMsg(null);
         return;
       }
@@ -485,6 +763,7 @@ export default function App() {
           fileName: null,
           fileMime: null,
           fileDataB64: null,
+          mentions,
         };
         if (selected.startsWith("group:")) {
           await call("send_group", { groupId: selected.slice(6), ...args });
@@ -500,6 +779,7 @@ export default function App() {
             fileName: f.name,
             fileMime: f.mime,
             fileDataB64: f.data_b64,
+            mentions: i === 0 ? mentions : [],
           };
           if (selected.startsWith("group:")) {
             await call("send_group", { groupId: selected.slice(6), ...args });
@@ -515,7 +795,8 @@ export default function App() {
   function blobToB64(blob: Blob): Promise<string> {
     return new Promise((resolve, reject) => {
       const r = new FileReader();
-      r.onload = () => resolve(String(r.result ?? "").split(",")[1] ?? "");
+      // Convert standard base64 to base64url (no pad) so strict decoders accept it.
+      r.onload = () => resolve((String(r.result ?? "").split(",")[1] ?? "").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""));
       r.onerror = () => reject(r.error);
       r.readAsDataURL(blob);
     });
@@ -526,19 +807,20 @@ export default function App() {
     if (file.type.startsWith("image/") && file.type !== "image/gif" && file.size > MAX_FILE) {
       try {
         const bitmap = await createImageBitmap(file);
-        for (const [maxDim, quality] of [[1600, 0.82], [1200, 0.65]] as const) {
+        for (const [maxDim, quality] of [[1600, 0.82], [1200, 0.65], [1000, 0.5], [800, 0.42]] as const) {
           const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
           const canvas = document.createElement("canvas");
           canvas.width = Math.max(1, Math.round(bitmap.width * scale));
           canvas.height = Math.max(1, Math.round(bitmap.height * scale));
           const ctx = canvas.getContext("2d");
           if (!ctx) break;
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
           const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/jpeg", quality));
           if (blob && blob.size <= MAX_FILE) {
             return { name: file.name.replace(/\.[^.]+$/, "") + ".jpg", mime: "image/jpeg", size: blob.size, data_b64: await blobToB64(blob) };
           }
-          if (scale === 1) break;
         }
         return tooLarge();
       } catch {
@@ -587,7 +869,7 @@ export default function App() {
 
   if (!snap) {
     return (
-      <div className="h-screen w-screen bg-[#111111] flex flex-col items-center justify-center gap-8">
+      <div className={`h-screen w-screen bg-[#111111] flex flex-col items-center justify-center gap-8 ${theme === "light" ? "theme-light" : ""}`}>
         <Rings />
         <p className="text-[#8a8a8a] text-sm font-medium">Loading roat...</p>
       </div>
@@ -740,12 +1022,12 @@ export default function App() {
     ...contacts.map((c) => {
       const conv = c.userid;
       const hist = snap.history?.[conv] ?? [];
-      return { conv, title: c.name || shortId(c.userid), avatarId: c.userid, isGroup: false, contact: c, relayState: c.relay_state, last: hist[hist.length - 1], unread: unreadOf(conv), pinned: pinnedSet.has(conv), archived: archivedSet.has(conv) };
+      return { conv, title: c.name || shortId(c.userid), avatarId: c.userid, isGroup: false, contact: c, relayState: c.relay_state, last: hist[hist.length - 1], unread: conv === selected ? 0 : unreadOf(conv), pinned: pinnedSet.has(conv), archived: archivedSet.has(conv) };
     }),
     ...groups.map((g) => {
       const conv = `group:${g.group_id}`;
       const hist = snap.history?.[conv] ?? [];
-      return { conv, title: g.name, avatarId: g.group_id, isGroup: true, group: g, relayState: g.relay_state, last: hist[hist.length - 1], unread: unreadOf(conv), pinned: pinnedSet.has(conv), archived: archivedSet.has(conv) };
+      return { conv, title: g.name, avatarId: g.group_id, isGroup: true, group: g, relayState: g.relay_state, last: hist[hist.length - 1], unread: conv === selected ? 0 : unreadOf(conv), pinned: pinnedSet.has(conv), archived: archivedSet.has(conv) };
     }),
   ];
   const q = query.trim().toLowerCase();
@@ -767,10 +1049,17 @@ export default function App() {
   const chatQ = chatQuery.trim().toLowerCase();
   const history = chatQ ? allHistory.filter((m) => m.body.toLowerCase().includes(chatQ) || m.file?.name.toLowerCase().includes(chatQ)) : allHistory;
   const typingActive = !selected.startsWith("group:") && (snap.typing ?? []).includes(selected);
+  const mentionCandidates = selGroup
+    ? selGroup.members.filter((u) => u !== snap.userid).map((u) => ({ userid: u, name: nameOf(u) }))
+    : selContact
+      ? [{ userid: selContact.userid, name: selContact.name || shortId(selContact.userid) }]
+      : [];
+  mentionCandidatesRef.current = mentionCandidates;
+  const mentionFiltered = mentionToken === null ? [] : mentionCandidates.filter((c) => c.name.toLowerCase().includes(mentionToken.toLowerCase()) || c.userid.toLowerCase().includes(mentionToken.toLowerCase()));
 
   function previewOf(e: Entry): string {
     const m = e.last;
-    if (!m) return e.isGroup ? `${e.group?.members.length ?? 0} members` : shortId(e.conv);
+    if (!m) return e.contact?.pending ? "Friend request sent" : e.isGroup ? `${e.group?.members.length ?? 0} members` : shortId(e.conv);
     if (m.deleted) return "This message was deleted";
     let body = m.body;
     if (!body && m.file) body = m.file.name;
@@ -829,12 +1118,12 @@ export default function App() {
     );
   }
 
-  function reactionChips(conv: string, m: Msg) {
+  function reactionChips(conv: string, m: Msg, below = false) {
     const byEmoji = new Map<string, number>();
     for (const em of Object.values(m.reactions ?? {})) byEmoji.set(em, (byEmoji.get(em) ?? 0) + 1);
     if (byEmoji.size === 0) return null;
     return (
-      <div className="absolute -bottom-2.5 right-2 flex gap-1 z-10">
+      <div className={below ? "flex gap-1 mt-1.5" : "absolute -bottom-2.5 right-2 flex gap-1 z-10"}>
         {[...byEmoji.entries()].map(([em, count]) => (
           <button
             key={em}
@@ -848,66 +1137,111 @@ export default function App() {
     );
   }
 
-  function renderMsg(conv: string, m: Msg) {
+  function renderBody(m: Msg) {
+    const names = [...new Set((m.mentions ?? []).map((u) => nameOf(u)).filter(Boolean))];
+    if (!names.length) return m.body;
+    const re = new RegExp(`(@(?:${names.map(escapeRe).join("|")}))`, "g");
+    return m.body.split(re).map((p, i) => (names.some((n) => p === "@" + n)
+      ? (<span key={i} className="mention">{p}</span>)
+      : (<span key={i}>{p}</span>)));
+  }
+
+  function renderMsg(conv: string, m: Msg, grouped = false) {
     const own = m.dir === "out";
     if (m.deleted) {
+      if (chatLayout === "oneway") {
+        return (<div className="px-2 py-0.5"><p className="m-0 text-sm italic text-[#8a8a8a]">This message was deleted</p></div>);
+      }
       return (
         <div className={`max-w-[68%] px-3.5 py-2 rounded-md ${own ? "self-end bg-[#3d3d3d]/60 rounded-br-md" : "self-start bg-[#262626] rounded-bl-md"}`}>
           <p className="m-0 text-sm italic text-[#8a8a8a]">This message was deleted</p>
         </div>
       );
     }
+    const hoverBar = (side: string) => (
+      <div className={`absolute -top-3.5 ${side} hidden group-hover/msg:flex items-center gap-0.5 bg-[#262626] rounded-md px-1.5 py-1 shadow-xl z-20`}>
+        <button className="icon-btn !w-7 !h-7" title="React" onClick={() => setReactFor(reactFor === m.id ? null : m.id)}><FiSmile size={15} /></button>
+        <button className="icon-btn !w-7 !h-7" title="Reply" onClick={() => { setReplyMsg(m); setEditMsg(null); composerRef.current?.focus(); }}><FiCornerUpLeft size={15} /></button>
+        <button className="icon-btn !w-7 !h-7" title="Forward" onClick={() => { setForwardSrc({ conv, id: m.id }); setModal("forward"); }}><FiShare2 size={15} /></button>
+        <button className="icon-btn !w-7 !h-7" title="Copy" onClick={() => { void navigator.clipboard.writeText(m.body); showToast("Copied"); }}><FiCopy size={15} /></button>
+        {own && !m.file && <button className="icon-btn !w-7 !h-7" title="Edit" onClick={() => { setEditMsg(m); setReplyMsg(null); setComposer(m.body); }}><FiEdit2 size={15} /></button>}
+        {own && <button className="icon-btn !w-7 !h-7 hover:!text-red-300" title="Delete" onClick={() => void act(async () => { await call("send_delete_msg", { conv, targetId: m.id }); }, "Message deleted")}><FiTrash2 size={15} /></button>}
+      </div>
+    );
+    const reactPop = (side: string) => (reactFor === m.id ? (
+      <div className={`absolute -top-11 ${side} flex flex-wrap max-w-[260px] gap-1 bg-[#262626] rounded-md px-2 py-1.5 shadow-2xl z-30`}>
+        {REACTIONS.map((em) => (
+          <button key={em} className="text-xl hover:scale-125 transition-transform px-0.5" onClick={() => void toggleReaction(conv, m, em)}>{em}</button>
+        ))}
+      </div>
+    ) : null);
+    const fwdLabel = m.forward_from ? <span className="block text-xs font-semibold text-[#d4d4d4] mb-0.5">Forwarded from {nameOf(m.forward_from)}</span> : null;
+    const replyQuote = m.reply_body ? (
+      <div className="border-l-2 border-[#d4d4d4] pl-2 mb-1.5 opacity-90">
+        <span className="block text-xs font-bold text-[#d4d4d4]">{nameOf(m.reply_from)}</span>
+        <span className="block text-[13px] text-[#a3a3a3] truncate">{m.reply_body}</span>
+      </div>
+    ) : null;
+    const fileBlock = m.file ? (
+      <div className="mb-1.5">
+        {m.file.mime.startsWith("image/") ? (
+          <img src={`data:${m.file.mime};base64,${m.file.data_b64}`} alt={m.file.name} className="rounded-md max-w-full max-h-80 object-contain cursor-pointer" onClick={() => setLightbox({ src: `data:${m.file!.mime};base64,${m.file!.data_b64}`, name: m.file!.name, size: m.file!.size, conv, msgId: m.id })} />
+        ) : (
+          <button className="flex items-center gap-3 w-full text-left bg-white/[0.07] hover:bg-white/[0.12] rounded-md px-3 py-2.5 transition-colors" onClick={() => void act(async () => { await call("download_attachment", { conv, msgId: m.id }); }, "Saved to Downloads")}>
+            <span className="w-10 h-10 rounded-md bg-[#e5e5e5] flex items-center justify-center shrink-0"><FiFileText size={18} /></span>
+            <span className="flex flex-col min-w-0 flex-1">
+              <strong className="text-sm truncate">{m.file.name}</strong>
+              <span className="text-xs text-[#a3a3a3]">{fmtBytes(m.file.size)}</span>
+            </span>
+            <FiDownload size={17} className="text-[#d4d4d4] shrink-0" />
+          </button>
+        )}
+      </div>
+    ) : null;
+    const bodyP = m.body ? <p className="m-0 text-[15px] leading-relaxed whitespace-pre-wrap break-words">{renderBody(m)}</p> : null;
+    const ticks = own && showStatus ? (m.read ? <span className="text-[#3dd68c] font-bold tracking-[-3px]">✓✓</span> : m.delivered ? <span className="font-bold tracking-[-3px]">✓✓</span> : m.sent ? <span className="font-bold">✓</span> : <span>Queued</span>) : null;
+    if (chatLayout === "oneway") {
+      const senderId = own ? (snap?.userid ?? "") : (m.from_userid ?? "");
+      return (
+        <div className={`group/msg relative flex gap-3 w-full px-2 rounded-md hover:bg-white/[0.03] ${grouped ? "py-0.5" : "pt-2 pb-0.5 mt-1.5"}`} onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, kind: "msg", conv, msg: m }); }}>
+          {grouped ? <span className="w-10 shrink-0" /> : <Avatar name={nameOf(senderId)} userid={senderId} size={40} />}
+          <div className="min-w-0 flex-1">
+            {!grouped && (
+              <span className="flex items-baseline flex-wrap gap-x-2">
+                <strong className="text-[15px] font-semibold">{own ? (snap?.display_name || "You") : nameOf(m.from_userid)}</strong>
+                <span className="text-[11px] text-[#8a8a8a]">{fmtTime(m.ts)}</span>
+                {m.edited && <span className="text-[11px] text-[#8a8a8a]">edited</span>}
+              </span>
+            )}
+            {fwdLabel}
+            {replyQuote}
+            {m.file && <div className="max-w-[560px]">{fileBlock}</div>}
+            {bodyP}
+            {ticks && <span className="inline-flex items-center gap-1 text-[11px] text-[#8a8a8a] mt-0.5">{ticks}</span>}
+            {reactionChips(conv, m, true)}
+          </div>
+          {hoverBar("right-2")}
+          {reactPop("right-0")}
+        </div>
+      );
+    }
     return (
       <div className={`group/msg relative max-w-[68%] ${own ? "self-end" : "self-start"}`} onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, kind: "msg", conv, msg: m }); }}>
         <div className={`px-3.5 py-2 bubble-pad shadow-sm ${own ? "bg-[#3d3d3d] rounded-md rounded-br-md" : "bg-[#262626] rounded-md rounded-bl-md"}`}>
-          {m.forward_from && <span className="block text-xs font-semibold text-[#d4d4d4] mb-0.5">Forwarded from {nameOf(m.forward_from)}</span>}
-          {m.reply_body && (
-            <div className="border-l-2 border-[#d4d4d4] pl-2 mb-1.5 opacity-90">
-              <span className="block text-xs font-bold text-[#d4d4d4]">{nameOf(m.reply_from)}</span>
-              <span className="block text-[13px] text-[#a3a3a3] truncate">{m.reply_body}</span>
-            </div>
-          )}
+          {fwdLabel}
+          {replyQuote}
           {selGroup && !own && <span className="block text-xs font-bold text-[#d4d4d4] mb-0.5">{nameOf(m.from_userid)}</span>}
-          {m.file && (
-            <div className="mb-1.5">
-              {m.file.mime.startsWith("image/") ? (
-                <img src={`data:${m.file.mime};base64,${m.file.data_b64}`} alt={m.file.name} className="rounded-md max-w-full max-h-80 object-contain cursor-pointer" onClick={() => setLightbox({ src: `data:${m.file!.mime};base64,${m.file!.data_b64}`, name: m.file!.name, size: m.file!.size, conv, msgId: m.id })} />
-              ) : (
-                <button className="flex items-center gap-3 w-full text-left bg-white/[0.07] hover:bg-white/[0.12] rounded-md px-3 py-2.5 transition-colors" onClick={() => void act(async () => { await call("download_attachment", { conv, msgId: m.id }); }, "Saved to Downloads")}>
-                  <span className="w-10 h-10 rounded-md bg-[#e5e5e5] flex items-center justify-center shrink-0"><FiFileText size={18} /></span>
-                  <span className="flex flex-col min-w-0 flex-1">
-                    <strong className="text-sm truncate">{m.file.name}</strong>
-                    <span className="text-xs text-[#a3a3a3]">{fmtBytes(m.file.size)}</span>
-                  </span>
-                  <FiDownload size={17} className="text-[#d4d4d4] shrink-0" />
-                </button>
-              )}
-            </div>
-          )}
-          {m.body && <p className="m-0 text-[15px] leading-relaxed whitespace-pre-wrap break-words">{m.body}</p>}
+          {fileBlock}
+          {bodyP}
           <span className={`flex items-center justify-end gap-1 text-[11px] mt-1 ${own ? "text-white/60" : "text-[#8a8a8a]"}`}>
             {m.edited && <span>edited</span>}
             <span>{fmtTime(m.ts)}</span>
-            {own && showStatus && (m.read ? <span className="text-[#3dd68c] font-bold tracking-[-3px]">✓✓</span> : m.delivered ? <span className="font-bold tracking-[-3px]">✓✓</span> : m.sent ? <span className="font-bold">✓</span> : <span>Queued</span>)}
+            {ticks}
           </span>
           {reactionChips(conv, m)}
         </div>
-
-        <div className={`absolute -top-3.5 ${own ? "right-2" : "left-2"} hidden group-hover/msg:flex items-center gap-0.5 bg-[#262626] rounded-md px-1.5 py-1 shadow-xl z-20`}>
-          <button className="icon-btn !w-7 !h-7" title="React" onClick={() => setReactFor(reactFor === m.id ? null : m.id)}><FiSmile size={15} /></button>
-          <button className="icon-btn !w-7 !h-7" title="Reply" onClick={() => { setReplyMsg(m); setEditMsg(null); composerRef.current?.focus(); }}><FiCornerUpLeft size={15} /></button>
-          <button className="icon-btn !w-7 !h-7" title="Forward" onClick={() => { setForwardSrc({ conv, id: m.id }); setModal("forward"); }}><FiShare2 size={15} /></button>
-          <button className="icon-btn !w-7 !h-7" title="Copy" onClick={() => { void navigator.clipboard.writeText(m.body); showToast("Copied"); }}><FiCopy size={15} /></button>
-          {own && !m.file && <button className="icon-btn !w-7 !h-7" title="Edit" onClick={() => { setEditMsg(m); setReplyMsg(null); setComposer(m.body); }}><FiEdit2 size={15} /></button>}
-          {own && <button className="icon-btn !w-7 !h-7 hover:!text-red-300" title="Delete" onClick={() => void act(async () => { await call("send_delete_msg", { conv, targetId: m.id }); }, "Message deleted")}><FiTrash2 size={15} /></button>}
-        </div>
-        {reactFor === m.id && (
-          <div className={`absolute -top-11 ${own ? "right-0" : "left-0"} flex gap-1 bg-[#262626] rounded-md px-2 py-1.5 shadow-2xl z-30`}>
-            {REACTIONS.map((em) => (
-              <button key={em} className="text-xl hover:scale-125 transition-transform px-0.5" onClick={() => void toggleReaction(conv, m, em)}>{em}</button>
-            ))}
-          </div>
-        )}
+        {hoverBar(own ? "right-2" : "left-2")}
+        {reactPop(own ? "right-0" : "left-0")}
       </div>
     );
   }
@@ -916,6 +1250,13 @@ export default function App() {
   const infoGroup = infoConv.startsWith("group:") ? groups.find((g) => g.group_id === infoConv.slice(6)) : undefined;
   const infoContact = contacts.find((c) => c.userid === infoConv);
   const memberCandidates = infoGroup ? contacts.filter((c) => !infoGroup.members.includes(c.userid)) : [];
+  const profileContact = profileUser ? contacts.find((c) => c.userid === profileUser) : undefined;
+  const profileReq = profileUser ? (snap.friend_requests ?? []).find((r) => r.userid === profileUser) : undefined;
+  const profileDetail = profileUser ? groups.flatMap((g) => g.members_detail ?? []).find((m) => m.userid === profileUser) : undefined;
+  const profileGroups = profileUser ? groups.filter((g) => g.members.includes(profileUser)) : [];
+  const profileName = profileUser ? (profileContact?.name || profileReq?.name || nameOf(profileUser)) : "";
+  const profileRecipKey = profileContact?.recipient_key_id ?? profileReq?.recipient_key_id ?? profileDetail?.recipient_key_id;
+  const profileSenderKey = profileContact?.sender_key_id ?? profileReq?.sender_key_id ?? profileDetail?.sender_key_id;
 
   return (
     <div className={`h-screen w-screen bg-[#1a1a1a] flex overflow-hidden ${densityCompact ? "compact-ui" : ""} ${theme === "light" ? "theme-light" : ""}`}
@@ -974,6 +1315,32 @@ export default function App() {
         </div>
         )}
         <div className="flex-1 overflow-y-auto px-2 pb-2 flex flex-col gap-0.5 min-h-0">
+          {(snap.friend_requests?.length ?? 0) > 0 && (
+            <>
+              <button className={`flex items-center gap-3 px-3 py-2.5 rounded-md hover:bg-[#222222] text-left w-full ${sidebarCollapsed ? "justify-center px-2" : ""}`} onClick={() => { if (sidebarCollapsed) { setSidebarWidth(340); sidebarWidthRef.current = 340; try { localStorage.setItem("roat_sidebar_width", "340"); } catch {} setShowRequests(true); } else setShowRequests((v) => !v); }}>
+                <span className="relative w-[46px] h-[46px] rounded-md bg-[#262626] flex items-center justify-center text-[#8a8a8a] shrink-0"><FiUserPlus size={19} />{sidebarCollapsed && <span className="absolute -bottom-1 -right-1 min-w-5 h-5 px-1 rounded bg-[#3dd68c] text-black text-[11px] font-bold flex items-center justify-center ring-2 ring-[#1a1a1a]">{snap.friend_requests!.length}</span>}</span>
+                {!sidebarCollapsed && (<>
+                <span className="flex-1 text-[15px] font-medium">Friend requests</span>
+                <span className="min-w-5 h-5 px-1.5 rounded bg-[#3dd68c] text-black text-[11px] font-bold flex items-center justify-center">{snap.friend_requests!.length}</span>
+                </>)}
+              </button>
+              {showRequests && !sidebarCollapsed && (snap.friend_requests ?? []).map((r) => (
+                <div key={r.userid} className="px-3 py-2.5 rounded-md bg-white/[0.03] flex flex-col gap-2 mb-1">
+                  <button className="flex items-center gap-3 text-left w-full min-w-0" onClick={() => { setProfileUser(r.userid); setModal("profile"); }}>
+                    <Avatar name={r.name || shortId(r.userid)} userid={r.userid} size={40} />
+                    <span className="flex flex-col min-w-0 flex-1">
+                      <strong className="text-sm font-semibold truncate">{r.name || shortId(r.userid)}</strong>
+                      <span className="text-[11px] text-[#8a8a8a]">{fmtListTime(r.ts)} · wants to connect</span>
+                    </span>
+                  </button>
+                  <div className="flex gap-2">
+                    <button className="btn-primary flex-1 !py-1.5 !text-sm justify-center" onClick={() => void act(async () => { await call("accept_friend_request", { userid: r.userid }); }, "Friend added")}>Accept</button>
+                    <button className="btn flex-1 justify-center !py-1.5 !text-sm" onClick={() => void act(async () => { await call("decline_friend_request", { userid: r.userid }); })}>Decline</button>
+                  </div>
+                </div>
+              ))}
+            </>
+          )}
           {archivedEntries.length > 0 && (
             <>
               <button className={`flex items-center gap-3 px-3 py-2.5 rounded-md hover:bg-[#222222] text-left w-full ${sidebarCollapsed ? "justify-center px-2" : ""}`} onClick={() => setShowArchived((v) => !v)}>
@@ -1027,6 +1394,8 @@ export default function App() {
                         <span className="typing-dot" style={{ animationDelay: "0.15s" }}>.</span>
                         <span className="typing-dot" style={{ animationDelay: "0.3s" }}>.</span>
                       </span>
+                    ) : selContact?.pending ? (
+                      <span className="text-[#d4d4d4]">Friend request sent</span>
                     ) : selGroup ? (
                       <span className="text-[#8a8a8a]">{selGroup.members.length} members</span>
                     ) : (
@@ -1062,16 +1431,20 @@ export default function App() {
             )}
 
             <div
+              ref={msgScrollRef}
+              onScroll={(e) => { const el = e.currentTarget; stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 180; }}
               className="flex-1 overflow-y-auto px-5 py-4 flex flex-col gap-1.5 min-h-0"
               style={wallpaper ? { backgroundImage: "radial-gradient(rgba(255,255,255,0.035) 1px, transparent 1px)", backgroundSize: "22px 22px" } : undefined}
             >
+              <div className="flex flex-col gap-1.5 mt-auto">
               {history.map((m, i) => {
                 const prev = history[i - 1];
                 const showDay = !prev || dayLabel(prev.ts) !== dayLabel(m.ts);
+                const grouped = chatLayout === "oneway" && !!prev && !showDay && prev.from_userid === m.from_userid && prev.dir === m.dir && !prev.deleted && !m.deleted && m.ts - prev.ts < 5 * 60 * 1000;
                 return (
                   <div key={m.id} className="flex flex-col gap-1.5">
                     {showDay && <div className="self-center bg-[#262626]/85 text-[#a3a3a3] text-xs font-semibold rounded-full px-3 py-1 my-2 sticky top-0 z-10">{dayLabel(m.ts)}</div>}
-                    <div className={`flex ${m.dir === "out" ? "justify-end" : "justify-start"}`}>{renderMsg(selected, m)}</div>
+                    {chatLayout === "oneway" ? renderMsg(selected, m, grouped) : <div className={`flex ${m.dir === "out" ? "justify-end" : "justify-start"}`}>{renderMsg(selected, m)}</div>}
                   </div>
                 );
               })}
@@ -1083,12 +1456,13 @@ export default function App() {
                 </div>
               )}
               {history.length === 0 && (
-                <div className="flex-1 flex flex-col items-center justify-center gap-3 py-10">
+                <div className="flex flex-col items-center justify-center gap-3 py-10">
                   <Rings small />
                   <p className="text-white font-semibold m-0">No messages yet</p>
                   <p className="text-[#8a8a8a] text-[13px] m-0">Messages are sealed with xsro before they reach a relay mailbox.</p>
                 </div>
               )}
+              </div>
             </div>
 
             <div className="px-4 pb-3.5 pt-1.5 relative">
@@ -1113,6 +1487,19 @@ export default function App() {
                   <button className="icon-btn !w-7 !h-7 shrink-0" onClick={() => setPendingFiles((v) => v.filter((_, i) => i !== pfIndex))}><FiX size={15} /></button>
                 </div>
               ))}
+
+              {mentionToken !== null && mentionFiltered.length > 0 && (
+                <div className="absolute bottom-full left-4 mb-2 w-80 max-w-[90vw] bg-[#262626] rounded-md p-1.5 shadow-2xl z-40 fade-up flex flex-col">
+                  <p className="text-[11px] font-bold text-[#8a8a8a] px-2 pt-1 pb-1.5 m-0">Mention</p>
+                  {mentionFiltered.slice(0, 8).map((c, i) => (
+                    <button key={c.userid} onMouseDown={(e) => { e.preventDefault(); acceptMention(c); }} onMouseEnter={() => setMentionIdx(i)} className={`flex items-center gap-2.5 px-2 py-1.5 rounded-md text-left w-full ${i === mentionIdx ? "bg-white/10" : ""}`}>
+                      <Avatar name={c.name} userid={c.userid} size={28} />
+                      <span className="text-sm font-medium truncate flex-1">{c.name}</span>
+                      <span className="text-[11px] font-mono text-[#737373]">{shortId(c.userid)}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {showEmoji && (
                 <div className="absolute bottom-full left-4 mb-2 w-[340px] bg-[#262626] rounded-md p-3 shadow-2xl z-30 fade-up flex flex-col gap-2">
@@ -1148,12 +1535,19 @@ export default function App() {
                   placeholder={selGroup && !selGroup.accepted ? "Join the group to message it" : "Message"}
                   value={composer}
                   disabled={!!(selGroup && !selGroup.accepted)}
-                  onChange={(e) => onComposerChange(e.target.value)}
-                  onPaste={(e) => { const imgs = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/")); if (imgs.length) { e.preventDefault(); void addFiles(imgs); } }}
-                  onKeyDown={(e) => { if (e.key === "Enter") void send(); }}
+                  onChange={(e) => { onComposerChange(e.target.value); syncMention(e.target.value, e.target.selectionStart ?? e.target.value.length); }}
+                  onKeyDown={(e) => {
+                    if (mentionToken !== null && mentionFiltered.length > 0) {
+                      if (e.key === "ArrowDown") { e.preventDefault(); setMentionIdx((i) => (i + 1) % mentionFiltered.length); return; }
+                      if (e.key === "ArrowUp") { e.preventDefault(); setMentionIdx((i) => (i - 1 + mentionFiltered.length) % mentionFiltered.length); return; }
+                      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); acceptMention(mentionFiltered[Math.min(mentionIdx, mentionFiltered.length - 1)]); return; }
+                      if (e.key === "Escape") { setMentionToken(null); return; }
+                    }
+                    if (e.key === "Enter") void send();
+                  }}
                 />
                 <input ref={fileInputRef} type="file" multiple className="hidden" onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
-                <button className="icon-btn shrink-0" title="Attach files (images compressed to 700 KB)" onClick={() => fileInputRef.current?.click()}><FiPaperclip size={20} /></button>
+                <button className="icon-btn shrink-0" title="Attach files (images compressed to 512 KB)" onClick={() => fileInputRef.current?.click()}><FiPaperclip size={20} /></button>
                 <button
                   className="shrink-0 w-11 h-11 rounded-md flex items-center justify-center text-black shadow-lg transition-all disabled:opacity-40"
                   style={{ background: "#e5e5e5" }}
@@ -1190,7 +1584,7 @@ export default function App() {
                 <div className="flex flex-col items-center gap-2 py-2">
                   <Avatar name={infoGroup.name} userid={infoGroup.group_id} size={84} />
                   <h4 className="font-display font-bold text-[20px] m-0">{infoGroup.name}</h4>
-                  <span className="text-[#8a8a8a] text-[13px]">{infoGroup.members.length} members - revision {infoGroup.revision}</span>
+                  <span className="text-[#8a8a8a] text-[13px]">{infoGroup.members.length} members · owner {nameOf(infoGroup.owner_userid)}{infoGroup.owner_userid === snap.userid ? " (you)" : ""} · revision {infoGroup.revision}</span>
                 </div>
                 {infoGroup.owner_userid === snap.userid && (
                   <>
@@ -1201,30 +1595,39 @@ export default function App() {
                     </div>
                     {memberCandidates.length > 0 && (
                       <>
-                        <label className="text-[13px] font-bold text-[#d4d4d4]">Add member</label>
-                        <div className="flex gap-2">
-                          <select className="field flex-1" value={addMemberSel} onChange={(e) => setAddMemberSel(e.target.value)}>
-                            {memberCandidates.map((c) => (<option key={c.userid} value={c.userid}>{c.name || shortId(c.userid)}</option>))}
-                          </select>
-                          <button className="btn" disabled={!addMemberSel} onClick={() => void act(async () => { await call("add_group_member", { groupId: infoGroup.group_id, userid: addMemberSel }); }, "Member added")}>Add</button>
+                        <label className="text-[13px] font-bold text-[#d4d4d4]">Add members</label>
+                        <div className="flex flex-col gap-0.5 max-h-44 overflow-y-auto">
+                          {memberCandidates.map((c) => (
+                            <label key={c.userid} className="flex items-center gap-3 px-2 py-2 rounded-md hover:bg-white/[0.04] cursor-pointer select-none">
+                              <input type="checkbox" checked={addMembersSel.includes(c.userid)} className="w-4 h-4 accent-neutral-300 shrink-0" onChange={(e) => setAddMembersSel((v) => e.target.checked ? [...v, c.userid] : v.filter((x) => x !== c.userid))} />
+                              <Avatar name={c.name} userid={c.userid} size={34} />
+                              <span className="text-sm font-medium truncate">{c.name || shortId(c.userid)}</span>
+                            </label>
+                          ))}
                         </div>
+                        <button className="btn self-start" disabled={!addMembersSel.length} onClick={() => void act(async () => { const ids = [...addMembersSel]; for (const id of ids) await call("add_group_member", { groupId: infoGroup.group_id, userid: id }); setAddMembersSel([]); }, "Member(s) added")}>Add selected{addMembersSel.length ? ` (${addMembersSel.length})` : ""}</button>
                       </>
                     )}
+                    <label className="text-[13px] font-bold text-[#d4d4d4]">Add by contact card</label>
+                    <textarea className="field font-mono !text-xs" rows={3} placeholder="Paste a contact card to add someone new" value={groupCardText} onChange={(e) => setGroupCardText(e.target.value)} />
+                    <button className="btn self-start" disabled={!groupCardText.trim()} onClick={() => void (async () => { try { setBusy(true); const r = await call<{ userid: string }>("add_contact", { card: groupCardText, name: "" }); await call("add_group_member", { groupId: infoGroup.group_id, userid: r.userid }); setGroupCardText(""); await refresh(); showToast("Member added"); } catch (e) { setError(String(e)); } finally { setBusy(false); } })()}>Add from card</button>
                   </>
                 )}
                 <label className="text-[13px] font-bold text-[#d4d4d4] mt-1">Members</label>
                 <div className="flex flex-col gap-0.5">
                   {infoGroup.members.map((uid) => (
-                    <div key={uid} className="flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-white/[0.04]">
+                    <div key={uid} className="flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-white/[0.04] cursor-pointer" onClick={() => { setProfileUser(uid); setModal("profile"); }}>
                       <Avatar name={nameOf(uid)} userid={uid} size={38} />
                       <span className="flex flex-col min-w-0 flex-1">
                         <strong className="text-sm font-semibold truncate">{nameOf(uid)}{uid === snap.userid ? " (you)" : ""}</strong>
                         <span className="text-xs text-[#737373] font-mono truncate">{shortId(uid)}</span>
                       </span>
-                      {uid === infoGroup.owner_userid && <span className="text-xs text-[#d4d4d4] font-semibold">owner</span>}
-                      {infoGroup.owner_userid === snap.userid && uid !== snap.userid && (
-                        <button className="icon-btn !w-8 !h-8 hover:!text-red-300" title="Remove member" onClick={() => void act(async () => { await call("remove_group_member", { groupId: infoGroup.group_id, userid: uid }); }, "Member removed")}><FiX size={15} /></button>
-                      )}
+                      {uid === infoGroup.owner_userid && <span className="text-[11px] font-bold bg-white/10 rounded px-1.5 py-0.5 shrink-0">owner</span>}
+                      {infoGroup.owner_userid === snap.userid && uid !== snap.userid && (removeFor === uid ? (
+                        <button className="btn !py-1 !px-2.5 !text-xs !bg-[#5c2323] !text-[#ffb4a8] shrink-0" title="Tap again to confirm removal" onClick={(ev) => { ev.stopPropagation(); void act(async () => { await call("remove_group_member", { groupId: infoGroup.group_id, userid: uid }); setRemoveFor(null); }, "Member removed"); }}>Remove?</button>
+                      ) : (
+                        <button className="icon-btn !w-8 !h-8 hover:!text-red-300 shrink-0" title="Remove member" onClick={(ev) => { ev.stopPropagation(); setRemoveFor(uid); }}><FiX size={15} /></button>
+                      ))}
                     </div>
                   ))}
                 </div>
@@ -1264,6 +1667,11 @@ export default function App() {
                   <p className="font-mono text-xs text-[#8a8a8a] m-0 break-all">Signer key<br /><span className="text-[#e8e5e0]">{infoContact.sender_key_id}</span></p>
                   <p className="text-[#737373] text-xs m-0 leading-relaxed">Only these keys can send you messages. Compare out-of-band to verify identity.</p>
                 </div>
+                {infoContact.pending && <p className="text-xs bg-[#262626] rounded-md px-3 py-2 m-0 leading-relaxed">Friend request sent — waiting for them to accept. They become a normal contact once they do.</p>}
+                <div className="flex gap-2">
+                  <button className="btn flex-1 justify-center" onClick={() => { setProfileUser(infoContact.userid); setModal("profile"); }}><FiUser size={15} /> View profile</button>
+                  {infoContact.pending && <button className="btn flex-1 justify-center" onClick={() => void act(async () => { await call("send_friend_request", { toUserid: infoContact.userid }); }, "Friend request sent")}>Resend request</button>}
+                </div>
                 <div className="flex gap-2">
                   <button className="btn flex-1 justify-center" onClick={() => void act(async () => { await call("set_pinned", { conv: infoConv, pinned: !(snap.pinned ?? []).includes(infoConv) }); })}>
                     {(snap.pinned ?? []).includes(infoConv) ? "Unpin" : "Pin"} chat
@@ -1284,7 +1692,7 @@ export default function App() {
           <div className={`${modal === "settings" ? "w-[900px] h-[660px]" : "w-[480px]"} max-w-[96vw] max-h-[94vh] overflow-y-auto rounded-md bg-[#1a1a1a] p-6 shadow-2xl ring-1 ring-white/[0.06] flex flex-col gap-3 fade-up`} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-[19px] m-0">
-                {modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "forward" ? "Forward message" : modal === "info" ? "Info" : modal === "group" ? "Create group" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : "Settings"}
+                {modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "forward" ? "Forward message" : modal === "info" ? "Info" : modal === "group" ? "Create group" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : modal === "profile" ? "Profile" : "Settings"}
               </h3>
               <button className="icon-btn" onClick={() => setModal(null)} aria-label="Close"><FiX size={19} /></button>
             </div>
@@ -1321,6 +1729,67 @@ export default function App() {
                     Copy user ID
                   </button>
                 </div>
+              </>
+            )}
+
+            {modal === "profile" && profileUser && (
+              <>
+                <div className="flex flex-col items-center gap-2 py-2">
+                  <Avatar name={profileName} userid={profileUser} size={92} />
+                  <h4 className="font-display font-bold text-[22px] m-0 text-center">{profileName}</h4>
+                  {profileContact?.pending && <span className="text-[11px] font-bold bg-white/10 rounded px-2 py-0.5">friend request sent · pending</span>}
+                  {!profileContact && <span className="text-[11px] font-bold bg-white/10 rounded px-2 py-0.5">not in your contacts yet</span>}
+                  <span className="text-[#737373] text-xs font-mono break-all text-center px-4">{profileUser}</span>
+                </div>
+                <div className="flex gap-2 justify-center flex-wrap">
+                  {profileContact ? (
+                    <>
+                      <button className="btn-primary" onClick={() => { setModal(null); void openConv(profileUser); }}>Message</button>
+                      {profileContact.pending && <button className="btn" onClick={() => void act(async () => { await call("send_friend_request", { toUserid: profileUser }); }, "Friend request sent")}>Resend friend request</button>}
+                    </>
+                  ) : profileDetail || profileReq ? (
+                    <button className="btn-primary" onClick={() => void act(async () => { await call("send_friend_request", { toUserid: profileUser }); }, "Friend request sent")}>Send friend request</button>
+                  ) : (
+                    <button className="btn-primary" onClick={() => { void navigator.clipboard.writeText(profileUser); showToast("User ID copied"); }}>Copy user ID</button>
+                  )}
+                  <button className="btn" onClick={() => { void navigator.clipboard.writeText(profileUser); showToast("User ID copied"); }}><FiCopy size={15} /> Copy ID</button>
+                </div>
+                {profileReq && (
+                  <div className="bg-[#111111] rounded-md p-4 flex flex-col gap-2">
+                    <p className="font-bold text-sm m-0">Friend request</p>
+                    <p className="text-[#8a8a8a] text-xs m-0 leading-relaxed">They sent you their contact card. Accept to pin their keys and add them as a contact.</p>
+                    <div className="flex gap-2">
+                      <button className="btn-primary flex-1 justify-center !py-2" onClick={() => void act(async () => { await call("accept_friend_request", { userid: profileUser }); setModal(null); }, "Friend added")}>Accept request</button>
+                      <button className="btn flex-1 justify-center" onClick={() => void act(async () => { await call("decline_friend_request", { userid: profileUser }); setModal(null); })}>Decline</button>
+                    </div>
+                  </div>
+                )}
+                {(profileRecipKey || profileSenderKey) && (
+                  <div className="bg-[#111111] rounded-md p-4 flex flex-col gap-2">
+                    <p className="flex items-center gap-2 font-bold text-sm m-0 text-[#d4d4d4]"><FiShield size={16} /> Fingerprints</p>
+                    {profileRecipKey && <p className="font-mono text-xs text-[#8a8a8a] m-0 break-all">Recipient key<br /><span className="text-[#e8e5e0]">{profileRecipKey}</span></p>}
+                    {profileSenderKey && <p className="font-mono text-xs text-[#8a8a8a] m-0 break-all">Signer key<br /><span className="text-[#e8e5e0]">{profileSenderKey}</span></p>}
+                    <p className="text-[#737373] text-xs m-0 leading-relaxed">Compare these out-of-band to verify this is the right person.</p>
+                  </div>
+                )}
+                {profileGroups.length > 0 && (
+                  <div className="flex flex-col gap-1.5">
+                    <p className="text-[13px] font-bold text-[#d4d4d4] m-0">Shared groups</p>
+                    {profileGroups.map((g) => (
+                      <button key={g.group_id} className="flex items-center gap-3 px-2 py-2 rounded-md hover:bg-white/[0.04] text-left w-full" onClick={() => { setModal(null); void openConv(`group:${g.group_id}`); }}>
+                        <Avatar name={g.name} userid={g.group_id} size={36} />
+                        <span className="text-sm font-medium truncate flex-1">{g.name}</span>
+                        <span className="text-[11px] text-[#8a8a8a]">{g.members.length} members</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {profileContact && (
+                  <div className="flex gap-2">
+                    <button className="btn flex-1 justify-center" onClick={() => void act(async () => { await call("set_pinned", { conv: profileUser, pinned: !(snap.pinned ?? []).includes(profileUser) }); })}>{(snap.pinned ?? []).includes(profileUser) ? "Unpin chat" : "Pin chat"}</button>
+                    <button className="btn flex-1 justify-center" onClick={() => void act(async () => { await call("set_archived", { conv: profileUser, archived: !(snap.archived ?? []).includes(profileUser) }); setModal(null); })}>{(snap.archived ?? []).includes(profileUser) ? "Unarchive chat" : "Archive chat"}</button>
+                  </div>
+                )}
               </>
             )}
 
@@ -1520,6 +1989,28 @@ export default function App() {
                     ))}
                   </div>
                 </div>
+                <div className="h-px bg-white/[0.06]" />
+                <div className="flex items-center justify-between gap-4 py-1">
+                  <div><p className="text-sm font-semibold m-0">Chat layout</p><p className="text-[#737373] text-xs m-0 mt-0.5">Normal bubbles, or one-way Discord-style list</p></div>
+                  <div className="flex bg-[#1a1a1a] rounded-md p-0.5 shrink-0">
+                    {([["normal", "Normal"], ["oneway", "One-way"]] as const).map(([v, l]) => (
+                      <button key={v} onClick={() => setChatLayout(v)} className={`px-3.5 py-1.5 rounded text-sm font-semibold transition-colors ${chatLayout === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
+                    ))}
+                  </div>
+                </div>
+                </>)}
+                {settingsTab === "notifications" && (<>
+                <div className="flex items-center justify-between gap-4 py-1">
+                  <div><p className="text-sm font-semibold m-0">Enable notifications</p><p className="text-[#737373] text-xs m-0 mt-0.5">Desktop alerts for incoming messages and friend requests</p></div>
+                  <Toggle on={notifEnabled} onChange={setNotifEnabled} />
+                </div>
+                <div className="h-px bg-white/[0.06]" />
+                <div className="flex items-center justify-between gap-4 py-1">
+                  <div><p className="text-sm font-semibold m-0">Show message previews</p><p className="text-[#737373] text-xs m-0 mt-0.5">Include message text in alerts (off = generic “New message”)</p></div>
+                  <Toggle on={notifPreview} onChange={setNotifPreview} />
+                </div>
+                <p className="text-[#737373] text-xs m-0 leading-relaxed">Notifications are skipped while you're viewing that chat with roat focused. @mentions are flagged in the alert.</p>
+                <button className="btn self-start" onClick={() => void fireNotify("roat", "Notifications are working")}>Send test notification</button>
                 </>)}
                 {settingsTab === "chats" && (<>
                 <div className="flex items-center justify-between gap-4 py-1">
@@ -1596,9 +2087,31 @@ export default function App() {
                 <div className="flex flex-col items-center gap-3 py-4">
                   <img src="/logo.png" alt="roat logo" className="w-20 h-20 rounded-md shadow-lg select-none" />
                   <p className="font-display font-bold text-[26px] m-0">roat</p>
-                  <p className="text-[#8a8a8a] text-sm text-center m-0 max-w-[340px] leading-relaxed">Seed-only decentralized messenger with xsro-sealed messages and relay mailboxes. Version 0.1.0</p>
+                  <p className="text-[#8a8a8a] text-sm text-center m-0 max-w-[340px] leading-relaxed">Seed-only decentralized messenger with xsro-sealed messages and relay mailboxes. Version {appVersion || "0.1.0"}</p>
                   <p className="text-[#666666] text-[11px] m-0">Interface designed with LavUIX</p>
                 </div>
+                </>)}
+                {settingsTab === "updates" && (<>
+                <div className="flex items-center justify-between gap-4 py-1">
+                  <div><p className="text-sm font-semibold m-0">Automatic update checks</p><p className="text-[#737373] text-xs m-0 mt-0.5">Check GitHub releases when roat starts and tell you about a new version</p></div>
+                  <Toggle on={autoUpdate} onChange={setAutoUpdate} />
+                </div>
+                <div className="h-px bg-white/[0.06]" />
+                <p className="text-sm m-0">Current version <span className="font-mono font-semibold">{appVersion || "..."}</span></p>
+                <div className="flex gap-2 items-center">
+                  <button className="btn" disabled={updChecking} onClick={() => void runUpdateCheck(true)}><FiRefreshCw size={15} /> {updChecking ? "Checking..." : "Check now"}</button>
+                  {updCurrent && !updInfo && <span className="text-xs text-[#3dd68c] font-semibold">You're on the latest version</span>}
+                </div>
+                {updError && <p className="text-[#ff8a7a] text-sm m-0">{updError}</p>}
+                {updInfo && (
+                  <div className="bg-[#1a1a1a] rounded-md p-4 flex items-center gap-3">
+                    <div className="flex-1 min-w-0">
+                      <p className="font-bold text-sm m-0">Version {updInfo.tag} is available</p>
+                      <p className="text-[#737373] text-xs m-0 mt-0.5">Download the new build from GitHub releases.</p>
+                    </div>
+                    <button className="btn-primary shrink-0" style={{ padding: "8px 14px" }} onClick={() => void call("open_external", { url: updInfo.url }).catch(() => undefined)}>Download</button>
+                  </div>
+                )}
                 </>)}
                 {settingsTab === "security" && (<>
                 <div className="bg-[#111111] rounded-md p-4 mt-2 flex flex-col gap-2">
@@ -1636,7 +2149,7 @@ export default function App() {
           <div className="fixed inset-0 z-40" onClick={() => setCtxMenu(null)} onContextMenu={(e) => { e.preventDefault(); setCtxMenu(null); }} />
           <div className="fixed z-50 w-[224px] bg-[#242424] rounded-md shadow-2xl ring-1 ring-white/10 p-1.5 flex flex-col" style={{ left: Math.min(ctxMenu.x, window.innerWidth - 236), top: Math.min(ctxMenu.y, window.innerHeight - 360) }}>
             {ctxMenu.kind === "msg" && ctxMenu.msg && (<>
-              <div className="flex items-center justify-center gap-1 py-1.5 border-b border-white/[0.06] mb-1">
+              <div className="flex flex-wrap items-center justify-center gap-1 py-1.5 border-b border-white/[0.06] mb-1">
                 {REACTIONS.map((em) => (
                   <button key={em} className="text-xl hover:scale-125 transition-transform px-1" onClick={() => { void toggleReaction(ctxMenu.conv, ctxMenu.msg!, em); setCtxMenu(null); }}>{em}</button>
                 ))}
@@ -1671,7 +2184,7 @@ export default function App() {
         <div className="fixed inset-0 z-[70] bg-black/70 flex items-center justify-center pointer-events-none">
           <div className="border-2 border-dashed border-white/40 rounded-md px-10 py-8 text-center">
             <p className="text-lg font-semibold m-0">Drop to send</p>
-            <p className="text-sm text-[#8a8a8a] m-0 mt-1">Images are compressed if needed (max 700 KB)</p>
+            <p className="text-sm text-[#8a8a8a] m-0 mt-1">Images are compressed if needed (max 512 KB)</p>
           </div>
         </div>
       )}

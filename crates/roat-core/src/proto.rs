@@ -130,7 +130,60 @@ pub async fn read_frame<R: tokio::io::AsyncRead + Unpin>(
 
 pub type BoxResult<T> = Result<T, String>;
 
+/// Relay endpoint URL for an http(s) node address: a bare origin
+/// (`https://host.workers.dev`) gets the `/relay` path appended; an address
+/// that already carries a path is used as-is.
+pub fn http_relay_url(node_addr: &str) -> String {
+    let trimmed = node_addr.trim_end_matches('/');
+    let after_scheme = trimmed.split_once("://").map(|(_, rest)| rest).unwrap_or(trimmed);
+    if after_scheme.contains('/') {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}/relay")
+    }
+}
+
+fn http_client() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            // Cloudflare edge answers some library-default UAs with error 1010
+            // before the request reaches the Worker (seen with python-urllib).
+            .user_agent(concat!("roat/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .expect("reqwest client")
+    })
+}
+
+/// Same ClientReq/RelayResp JSON as the TCP path, over HTTP(S). The Worker
+/// answers relay errors as `{"kind":"err",...}` JSON (HTTP 200), so the body
+/// is parsed as a RelayResp regardless of status; the 2 MiB frame cap is
+/// enforced on the response bytes, mirroring read_frame.
+async fn send_req_http(node_addr: &str, req: &ClientReq) -> BoxResult<RelayResp> {
+    let url = http_relay_url(node_addr);
+    let resp = http_client()
+        .post(&url)
+        .json(req)
+        .send()
+        .await
+        .map_err(|e| format!("connect {node_addr}: {e}"))?;
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("connect {node_addr}: {e}"))?;
+    if bytes.len() > MAX_FRAME {
+        return Err("frame too large".to_string());
+    }
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+}
+
 pub async fn send_req(node_addr: &str, req: &ClientReq) -> BoxResult<RelayResp> {
+    // Worker nodes (Cloudflare et al.) cannot accept raw TCP — they are
+    // addressed by URL and speak the same JSON over HTTP(S) instead.
+    if node_addr.starts_with("http://") || node_addr.starts_with("https://") {
+        return send_req_http(node_addr, req).await;
+    }
     let mut stream = TcpStream::connect(node_addr)
         .await
         .map_err(|e| format!("connect {node_addr}: {e}"))?;
@@ -305,4 +358,34 @@ pub fn save_hubs_file(path: &str, hubs: &[HubConfig]) -> Result<(), String> {
     std::fs::write(path, serde_json::to_vec(&v).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::http_relay_url;
+
+    #[test]
+    fn http_relay_url_appends_relay_to_bare_origin() {
+        assert_eq!(
+            http_relay_url("https://roat-cf.example.workers.dev"),
+            "https://roat-cf.example.workers.dev/relay"
+        );
+        assert_eq!(
+            http_relay_url("https://roat-cf.example.workers.dev/"),
+            "https://roat-cf.example.workers.dev/relay"
+        );
+        assert_eq!(http_relay_url("http://127.0.0.1:8787"), "http://127.0.0.1:8787/relay");
+    }
+
+    #[test]
+    fn http_relay_url_keeps_explicit_path() {
+        assert_eq!(
+            http_relay_url("https://roat-cf.example.workers.dev/relay"),
+            "https://roat-cf.example.workers.dev/relay"
+        );
+        assert_eq!(
+            http_relay_url("https://example.com/custom"),
+            "https://example.com/custom"
+        );
+    }
 }

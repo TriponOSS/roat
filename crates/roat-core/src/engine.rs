@@ -73,17 +73,98 @@ fn hist(id: String, dir: &str, from: Option<String>, body: String) -> HistoryMsg
     }
 }
 
+/// Last known reachability of a relay node (from the register/poll round),
+/// in-memory only. Drives the status dot on the node card in the UI.
+#[derive(Clone, Debug)]
+pub struct NodeStatus {
+    pub ok: bool,
+    pub error: Option<String>,
+    pub at_ms: u64,
+}
+
+/// Snapshot view of a node's status: "ok" | "err" | "unknown" (never checked).
+#[derive(Clone, Debug, Serialize)]
+pub struct NodeStatusView {
+    pub addr: String,
+    pub state: &'static str,
+    pub error: Option<String>,
+    pub at_ms: u64,
+}
+
 pub struct Core {
     pub identity: Identity,
     pub state: AppState,
     pub nodes: Vec<RelayNode>,
     /// userid -> typing-indicator expiry (epoch ms), in-memory only
     pub typing: HashMap<String, u64>,
+    /// addr -> last register/poll outcome, in-memory only
+    pub node_status: HashMap<String, NodeStatus>,
 }
 
 impl Core {
     pub fn new(identity: Identity, state: AppState, nodes: Vec<RelayNode>) -> Self {
-        Self { identity, state, nodes, typing: HashMap::new() }
+        Self { identity, state, nodes, typing: HashMap::new(), node_status: HashMap::new() }
+    }
+
+    fn set_node_ok(&mut self, addr: &str) {
+        self.node_status.insert(addr.to_string(), NodeStatus { ok: true, error: None, at_ms: now_ms() });
+    }
+
+    fn set_node_err(&mut self, addr: &str, error: String) {
+        self.node_status.insert(addr.to_string(), NodeStatus { ok: false, error: Some(error), at_ms: now_ms() });
+    }
+
+    /// Per-node status in configured-node order; nodes never checked report "unknown".
+    pub fn node_statuses(&self) -> Vec<NodeStatusView> {
+        self.nodes
+            .iter()
+            .map(|n| match self.node_status.get(&n.addr) {
+                Some(s) => NodeStatusView {
+                    addr: n.addr.clone(),
+                    state: if s.ok { "ok" } else { "err" },
+                    error: s.error.clone(),
+                    at_ms: s.at_ms,
+                },
+                None => NodeStatusView { addr: n.addr.clone(), state: "unknown", error: None, at_ms: 0 },
+            })
+            .collect()
+    }
+
+    /// Relay node a 1:1 chat with `userid` deposits to (the placement rule in
+    /// relay_for), and that node's last known state. "err" also covers "no
+    /// nodes configured" — such a chat cannot send or receive.
+    pub fn peer_relay(&self, userid: &str) -> (Option<String>, &'static str) {
+        if self.nodes.is_empty() {
+            return (None, "err");
+        }
+        match self.relay_for(userid) {
+            Ok(n) => {
+                let state = match self.node_status.get(&n.addr) {
+                    Some(s) => if s.ok { "ok" } else { "err" },
+                    None => "unknown",
+                };
+                (Some(n.addr), state)
+            }
+            Err(_) => (None, "err"),
+        }
+    }
+
+    /// Group mail arrives via your own mailbox as polled on every configured
+    /// node, so a group is unreachable only when every node is err (or none
+    /// are configured).
+    pub fn any_node_state(&self) -> &'static str {
+        if self.nodes.is_empty() {
+            return "err";
+        }
+        let mut any_err = false;
+        for n in &self.nodes {
+            match self.node_status.get(&n.addr) {
+                Some(s) if s.ok => return "ok",
+                Some(_) => any_err = true,
+                None => {}
+            }
+        }
+        if any_err { "err" } else { "unknown" }
     }
 
     pub fn my_card_json(&self) -> String {
@@ -144,12 +225,7 @@ impl Core {
         }
     }
 
-    async fn register_all(&self) -> Result<()> {
-        for n in &self.nodes {
-            self.register_on(n).await?;
-        }
-        Ok(())
-    }
+
 
     fn encrypt_inner(&self, to: &Contact, inner: &Inner) -> Result<EnvelopeV3> {
         let plain = serde_json::to_vec(inner).map_err(|e| e.to_string())?;
@@ -433,7 +509,20 @@ impl Core {
     }
 
     pub async fn poll_all(&mut self) -> Result<usize> {
-        self.register_all().await?;
+        // Per-node: one bad node must not block the others (its status goes
+        // red instead). The first error is still returned at the end.
+        let mut first_err: Option<String> = None;
+        for node in self.nodes.clone() {
+            match self.register_on(&node).await {
+                Ok(()) => self.set_node_ok(&node.addr),
+                Err(e) => {
+                    self.set_node_err(&node.addr, e.clone());
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
+                }
+            }
+        }
         let _ = self.retry_outbox().await;
         let mut processed = 0usize;
         for node in self.nodes.clone() {
@@ -444,10 +533,33 @@ impl Core {
                 ts,
                 sig_b64: xsro_rs::b64u_encode(&sig),
             };
-            let messages = match send_req(&node.addr, &req).await? {
-                RelayResp::OkPoll { messages } => messages,
-                RelayResp::Err { error } => return Err(error),
-                _ => return Err("unexpected relay response".into()),
+            let messages = match send_req(&node.addr, &req).await {
+                Ok(RelayResp::OkPoll { messages }) => {
+                    self.set_node_ok(&node.addr);
+                    messages
+                }
+                Ok(RelayResp::Err { error }) => {
+                    self.set_node_err(&node.addr, error.clone());
+                    if first_err.is_none() {
+                        first_err = Some(error);
+                    }
+                    continue;
+                }
+                Ok(_) => {
+                    let e = "unexpected relay response".to_string();
+                    self.set_node_err(&node.addr, e.clone());
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
+                    continue;
+                }
+                Err(e) => {
+                    self.set_node_err(&node.addr, e.clone());
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
+                    continue;
+                }
             };
             let mut delete_ids: Vec<String> = Vec::new();
             for stored in messages {
@@ -489,6 +601,9 @@ impl Core {
             }
         }
         let _ = self.retry_outbox().await;
+        if let Some(e) = first_err {
+            return Err(e);
+        }
         Ok(processed)
     }
 

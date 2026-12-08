@@ -2121,6 +2121,16 @@ async fn set_profile_pic(
 }
 
 pub fn run() {
+    // WebKitGTK's DMA-BUF renderer paints a fully black window on some
+    // Linux GPU/driver combos (notably old Intel i965): the process runs
+    // and the frontend loads, but the webview surface never appears.
+    // Force the non-DMA-BUF path unless the user set it explicitly;
+    // correctness over a marginal GPU-blit win. Must be set before the
+    // builder creates any webview.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--node") {
         return; // handled in main.rs

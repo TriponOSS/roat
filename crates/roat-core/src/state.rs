@@ -232,6 +232,70 @@ pub struct RackState {
     pub accepted: bool,
 }
 
+/// A pasteable group/rack invitation: the (pic-stripped, owner-signed)
+/// descriptor plus the relay node addresses the inviter uses, so redeeming
+/// bootstraps a fresh install that shares no node with the group yet.
+/// Personal by design: the descriptor must already list the redeemer as a
+/// member, which `Core::redeem_invite` verifies before trusting anything.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct InviteCode {
+    pub v: u32,
+    /// "group" or "rack".
+    pub kind: String,
+    /// Relay addresses (`host:port` or `https://...`) to add on redeem.
+    pub nodes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub descriptor: Option<GroupDescriptor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rack: Option<RackDescriptor>,
+}
+
+pub const MAX_INVITE_NODES: usize = 8;
+pub const MAX_INVITE_LEN: usize = 2 * 1024 * 1024;
+
+impl InviteCode {
+    pub fn encode(&self) -> String {
+        let json = serde_json::to_vec(self).expect("invite json");
+        xsro_rs::b64u_encode(&json)
+    }
+
+    pub fn decode(encoded: &str) -> Result<Self, String> {
+        let trimmed = encoded.trim();
+        if trimmed.len() > MAX_INVITE_LEN {
+            return Err("invite code too large".into());
+        }
+        let raw = xsro_rs::b64u_decode_strict(trimmed).map_err(|e| e.to_string())?;
+        let code: InviteCode = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+        if code.v != 1 {
+            return Err("unsupported invite version".into());
+        }
+        match code.kind.as_str() {
+            "group" => {
+                if code.descriptor.is_none() || code.rack.is_some() {
+                    return Err("group invite missing its descriptor".into());
+                }
+            }
+            "rack" => {
+                if code.rack.is_none() || code.descriptor.is_some() {
+                    return Err("server invite missing its descriptor".into());
+                }
+            }
+            _ => return Err("unknown invite kind".into()),
+        }
+        if code.nodes.len() > MAX_INVITE_NODES {
+            return Err("invite carries too many nodes".into());
+        }
+        if code
+            .nodes
+            .iter()
+            .any(|n| n.trim().is_empty() || n.len() > 253)
+        {
+            return Err("invite carries an invalid node address".into());
+        }
+        Ok(code)
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct AppState {
     pub version: u32,

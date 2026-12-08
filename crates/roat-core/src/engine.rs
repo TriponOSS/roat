@@ -7,7 +7,7 @@ use crate::identity::{derive_userid, now_ms, signer_mailbox_token, ContactCard, 
 use crate::proto::{send_req, ClientReq, RelayNode, RelayResp};
 use crate::state::{
     new_local_id, AppState, Contact, FileData, FriendRequest, GroupDescriptor, GroupMember,
-    GroupState, HistoryMsg, OutboxEntry,
+    GroupState, HistoryMsg, InviteCode, OutboxEntry, MAX_INVITE_NODES,
 };
 
 /// Exponential backoff after a failed delivery: 8s * 2^attempts capped at
@@ -109,6 +109,27 @@ pub struct NodeStatus {
     pub ok: bool,
     pub error: Option<String>,
     pub at_ms: u64,
+}
+
+/// Parsed+verified view of a pasted invite code, shown before redeeming.
+#[derive(Clone, Debug, Serialize)]
+pub struct InvitePreview {
+    pub kind: String,
+    pub id: String,
+    pub name: String,
+    pub owner_userid: String,
+    pub owner_name: String,
+    pub nodes: Vec<String>,
+    pub member_count: usize,
+    pub revision: u64,
+    pub already_known: bool,
+    pub accepted: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct InviteRedeem {
+    pub preview: InvitePreview,
+    pub nodes_added: Vec<String>,
 }
 
 /// Snapshot view of a node's status: "ok" | "err" | "unknown" (never checked).
@@ -1866,6 +1887,282 @@ impl Core {
         let g = self.state.groups.get_mut(group_id).ok_or("unknown group")?;
         g.accepted = true;
         Ok(())
+    }
+
+    fn invite_nodes(&self) -> Vec<String> {
+        self.nodes
+            .iter()
+            .take(MAX_INVITE_NODES)
+            .map(|n| n.addr.clone())
+            .collect()
+    }
+
+    /// Owner-side: mint a pasteable invite for a group this device owns.
+    /// Pics are stripped (the signature excludes them, so it still
+    /// verifies) to keep the code copyable.
+    pub fn make_invite_group(&self, group_id: &str) -> Result<String> {
+        let mut desc = self.own_group_desc(group_id)?;
+        for m in desc.members.iter_mut() {
+            m.pic_b64.clear();
+        }
+        Ok(InviteCode {
+            v: 1,
+            kind: "group".to_string(),
+            nodes: self.invite_nodes(),
+            descriptor: Some(desc),
+            rack: None,
+        }
+        .encode())
+    }
+
+    /// Owner-side: mint a pasteable invite for a rack this device owns.
+    /// Unsigned fields (pic, description, default channel, categories)
+    /// are stripped too: a pasted code has no envelope sender to vouch
+    /// for them, and the owner re-syncs them on the next rack update.
+    pub fn make_invite_rack(&self, rack_id: &str) -> Result<String> {
+        let mut desc = self.own_rack_desc(rack_id)?;
+        for m in desc.members.iter_mut() {
+            m.pic_b64.clear();
+        }
+        desc.pic_b64.clear();
+        desc.description.clear();
+        desc.default_group_id.clear();
+        for g in desc.groups.iter_mut() {
+            g.category.clear();
+        }
+        Ok(InviteCode {
+            v: 1,
+            kind: "rack".to_string(),
+            nodes: self.invite_nodes(),
+            descriptor: None,
+            rack: Some(desc),
+        }
+        .encode())
+    }
+
+    /// Verify an invite's claimed owner without an envelope sender: the
+    /// owner's member entry must carry the claimed signer key and that
+    /// key pair must derive the owner userid (same binding as
+    /// `owner_bound`, minus the pinned-contact half a pasted code
+    /// cannot have).
+    fn verify_invite_owner(
+        owner_userid: &str,
+        owner_signer: &SignerPublic,
+        members: &[GroupMember],
+    ) -> Result<()> {
+        let Some(owner) = members.iter().find(|m| m.userid == owner_userid) else {
+            return Err("invite owner is not a member".into());
+        };
+        if owner.signer_public != *owner_signer
+            || derive_userid(&owner.signer_public, &owner.recipient_public) != owner_userid
+        {
+            return Err("invite owner keys do not match the owner".into());
+        }
+        if !members_sane(members) {
+            return Err("invite member list is invalid".into());
+        }
+        Ok(())
+    }
+
+    fn verify_invite_sig(
+        owner_signer: &SignerPublic,
+        signing_bytes: &[u8],
+        sig_ed_b64: &str,
+        sig_pq_b64: &str,
+    ) -> Result<()> {
+        let ed_sig = xsro_rs::b64u_decode_strict(sig_ed_b64).unwrap_or_default();
+        let pq_sig = xsro_rs::b64u_decode_strict(sig_pq_b64).unwrap_or_default();
+        xsro_rs::verify_bytes(owner_signer, signing_bytes, &ed_sig, &pq_sig)
+            .map_err(|_| "invite signature does not verify".to_string())
+    }
+
+    /// Parse-free validation shared by preview and redeem. Never trusts
+    /// the code until signature, owner binding, membership of *me*, and
+    /// owner-pin/revision monotonicity (vs known state) all pass.
+    fn validate_invite(&self, code: &InviteCode) -> Result<InvitePreview> {
+        let my = &self.identity.userid;
+        let owner_name = |uid: &str| {
+            self.state
+                .contacts
+                .get(uid)
+                .map(|c| c.name.clone())
+                .unwrap_or_default()
+        };
+        match code.kind.as_str() {
+            "group" => {
+                let desc = code
+                    .descriptor
+                    .as_ref()
+                    .ok_or("group invite missing descriptor")?;
+                if desc.owner_userid == *my {
+                    return Err("this invite is for a group you own".into());
+                }
+                Self::verify_invite_owner(
+                    &desc.owner_userid,
+                    &desc.owner_signer_public,
+                    &desc.members,
+                )?;
+                Self::verify_invite_sig(
+                    &desc.owner_signer_public,
+                    &desc.signing_bytes(),
+                    &desc.sig_ed_b64,
+                    &desc.sig_pq_b64,
+                )?;
+                if desc.member(my).is_none() {
+                    return Err(
+                        "this invite does not list you as a member — ask the owner to add you first"
+                            .into(),
+                    );
+                }
+                let (known, accepted) = match self.state.groups.get(&desc.group_id) {
+                    Some(g) => {
+                        if g.descriptor.owner_userid != desc.owner_userid {
+                            return Err("invite claims a different group owner".into());
+                        }
+                        if desc.revision < g.descriptor.revision {
+                            return Err("this invite is stale".into());
+                        }
+                        (true, g.accepted)
+                    }
+                    None => (false, false),
+                };
+                Ok(InvitePreview {
+                    kind: "group".to_string(),
+                    id: desc.group_id.clone(),
+                    name: desc.name.clone(),
+                    owner_userid: desc.owner_userid.clone(),
+                    owner_name: owner_name(&desc.owner_userid),
+                    nodes: code.nodes.clone(),
+                    member_count: desc.members.len(),
+                    revision: desc.revision,
+                    already_known: known,
+                    accepted,
+                })
+            }
+            "rack" => {
+                let desc = code.rack.as_ref().ok_or("rack invite missing descriptor")?;
+                if desc.owner_userid == *my {
+                    return Err("this invite is for a server you own".into());
+                }
+                Self::verify_invite_owner(
+                    &desc.owner_userid,
+                    &desc.owner_signer_public,
+                    &desc.members,
+                )?;
+                Self::verify_invite_sig(
+                    &desc.owner_signer_public,
+                    &desc.signing_bytes(),
+                    &desc.sig_ed_b64,
+                    &desc.sig_pq_b64,
+                )?;
+                if desc.member(my).is_none() {
+                    return Err(
+                        "this invite does not list you as a member — ask the owner to add you first"
+                            .into(),
+                    );
+                }
+                let (known, accepted) = match self.state.racks.get(&desc.rack_id) {
+                    Some(r) => {
+                        if r.descriptor.owner_userid != desc.owner_userid {
+                            return Err("invite claims a different server owner".into());
+                        }
+                        if desc.revision < r.descriptor.revision {
+                            return Err("this invite is stale".into());
+                        }
+                        (true, r.accepted)
+                    }
+                    None => (false, false),
+                };
+                Ok(InvitePreview {
+                    kind: "rack".to_string(),
+                    id: desc.rack_id.clone(),
+                    name: desc.name.clone(),
+                    owner_userid: desc.owner_userid.clone(),
+                    owner_name: owner_name(&desc.owner_userid),
+                    nodes: code.nodes.clone(),
+                    member_count: desc.members.len(),
+                    revision: desc.revision,
+                    already_known: known,
+                    accepted,
+                })
+            }
+            _ => Err("unknown invite kind".into()),
+        }
+    }
+
+    pub fn preview_invite(&self, encoded: &str) -> Result<InvitePreview> {
+        let code = InviteCode::decode(encoded)?;
+        self.validate_invite(&code)
+    }
+
+    /// Redeem a pasted invite: verify, seed every member as a pending
+    /// contact (group fan-out encrypts per member contact, and a fresh
+    /// install has none), store the group/rack as a pending invite, and
+    /// merge the carried node addresses into this device's relay list.
+    /// Returns the preview plus the node addresses newly added (the
+    /// backend persists those to nodes.json). Joining itself stays the
+    /// existing accept flow, so a rack redeem still tells the owner via
+    /// `rack_accepted` on accept and the owner re-syncs channels.
+    pub fn redeem_invite(&mut self, encoded: &str) -> Result<InviteRedeem> {
+        let code = InviteCode::decode(encoded)?;
+        let preview = self.validate_invite(&code)?;
+        match code.kind.as_str() {
+            "group" => {
+                let desc = code.descriptor.clone().expect("validated");
+                let my_userid = self.identity.userid.clone();
+                for m in desc.members.iter().filter(|m| m.userid != my_userid) {
+                    self.ensure_member_contact(m);
+                }
+                let accepted = self
+                    .state
+                    .groups
+                    .get(&desc.group_id)
+                    .map(|g| g.accepted)
+                    .unwrap_or(false);
+                self.state.groups.insert(
+                    desc.group_id.clone(),
+                    GroupState {
+                        descriptor: desc,
+                        accepted,
+                    },
+                );
+            }
+            "rack" => {
+                let desc = code.rack.clone().expect("validated");
+                let my_userid = self.identity.userid.clone();
+                for m in desc.members.iter().filter(|m| m.userid != my_userid) {
+                    self.ensure_member_contact(m);
+                }
+                let accepted = self
+                    .state
+                    .racks
+                    .get(&desc.rack_id)
+                    .map(|r| r.accepted)
+                    .unwrap_or(false);
+                self.state.racks.insert(
+                    desc.rack_id.clone(),
+                    crate::state::RackState {
+                        descriptor: desc,
+                        accepted,
+                    },
+                );
+            }
+            _ => unreachable!("validate_invite rejects other kinds"),
+        }
+        let mut nodes_added = Vec::new();
+        for addr in &code.nodes {
+            if !self.nodes.iter().any(|n| n.addr == *addr) {
+                self.nodes.push(RelayNode {
+                    id: addr.clone(),
+                    addr: addr.clone(),
+                });
+                nodes_added.push(addr.clone());
+            }
+        }
+        Ok(InviteRedeem {
+            preview,
+            nodes_added,
+        })
     }
 
     pub async fn add_member(&mut self, group_id: &str, userid: &str) -> Result<()> {

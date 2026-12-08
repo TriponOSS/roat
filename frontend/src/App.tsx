@@ -122,6 +122,7 @@ interface Contact { userid: string; name: string; pending?: boolean; pic_b64?: s
 interface GroupMemberDetail { userid: string; recipient_key_id: string; sender_key_id: string; pic_b64?: string }
 interface Group { group_id: string; name: string; accepted: boolean; members: string[]; members_detail?: GroupMemberDetail[]; owner_userid: string; revision: number; relay_state?: string }
 interface Rack { rack_id: string; name: string; owner_userid: string; revision: number; accepted: boolean; members: string[]; members_detail?: { userid: string; pic_b64?: string }[]; groups: { group_id: string; name: string; category?: string }[]; pic_b64?: string; description?: string; default_group_id?: string; created_ms?: number }
+interface InvitePreview { kind: string; id: string; name: string; owner_userid: string; owner_name: string; nodes: string[]; member_count: number; revision: number; already_known: boolean; accepted: boolean }
 interface FriendRequest { userid: string; name: string; ts: number; pic_b64?: string; recipient_key_id?: string; sender_key_id?: string }
 interface GifItem { preview: string; full: string; title: string }
 interface FileData { name: string; mime: string; size: number; data_b64: string }
@@ -505,7 +506,7 @@ function Rings({ small = false }: { small?: boolean }) {
 }
 
 
-type Modal = "card" | "add" | "settings" | "info" | "forward" | "group" | "addnode" | "addhub" | "profile" | "rack" | null;
+type Modal = "card" | "add" | "settings" | "info" | "forward" | "group" | "addnode" | "addhub" | "profile" | "rack" | "invite" | null;
 type SettingsTab = "general" | "appearance" | "chats" | "notifications" | "gifs" | "lock" | "network" | "security" | "advanced" | "updates" | "about";
 type CtxMenu = { x: number; y: number; kind: "msg" | "chat"; conv: string; msg?: Msg } | null;
 const REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "😡", "🔥", "👏", "💀", "💯"];
@@ -585,6 +586,8 @@ export default function App() {
   const [nodeAddrInput, setNodeAddrInput] = useState("");
   const [hubAddrInput, setHubAddrInput] = useState("");
   const [hubFpInput, setHubFpInput] = useState("");
+  const [inviteText, setInviteText] = useState("");
+  const [invitePreview, setInvitePreview] = useState<InvitePreview | null>(null);
   const [nameDraft, setNameDraft] = useState("");
   const [groupName, setGroupName] = useState("");
   const [groupMembers, setGroupMembers] = useState<string[]>([]);
@@ -2698,6 +2701,7 @@ export default function App() {
             <img src="/logo.png" alt="roat logo" title="roat" className="w-10 h-10 rounded-md select-none mb-1" />
             <button className="icon-btn" title="Add person" onClick={() => setModal("add")}><FiUserPlus size={18} /></button>
             <button className="icon-btn" title="Create group" onClick={() => setModal("group")}><FiUsers size={17} /></button>
+            <button className="icon-btn" title="Join by invite" onClick={() => { setInviteText(""); setInvitePreview(null); setModal("invite"); }}><FiPlus size={18} /></button>
             <button className="icon-btn" title="Refresh mailbox" onClick={() => void act(async () => { await call("poll_now"); }, "Mailbox checked")}><FiRefreshCw size={16} /></button>
             <button className="icon-btn" title="Settings" onClick={() => setModal("settings")}><FiSettings size={19} /></button>
             {mainEntries.slice(0, 14).map((e) => (
@@ -2726,6 +2730,7 @@ export default function App() {
                       <div className="absolute right-0 top-11 z-40 w-48 bg-[#242424] rounded-md shadow-2xl ring-1 ring-white/10 p-1.5 flex flex-col">
                         <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setShowTopMenu(false); setModal("add"); }}><FiUserPlus size={15} /> Add person</button>
                         <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setShowTopMenu(false); setModal("group"); }}><FiUsers size={15} /> Create group</button>
+                        <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setShowTopMenu(false); setInviteText(""); setInvitePreview(null); setModal("invite"); }}><FiPlus size={15} /> Join by invite</button>
                         <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setShowTopMenu(false); void act(async () => { await call("poll_now"); }, "Mailbox checked"); }}><FiRefreshCw size={15} /> Refresh mailbox</button>
                       </div>
                     </>
@@ -2737,6 +2742,7 @@ export default function App() {
                 <span className="font-display font-bold text-[19px] flex-1">roat</span>
                 <button className="icon-btn" title="Add person" onClick={() => setModal("add")}><FiUserPlus size={18} /></button>
                 <button className="icon-btn" title="Create group" onClick={() => setModal("group")}><FiUsers size={17} /></button>
+                <button className="icon-btn" title="Join by invite" onClick={() => { setInviteText(""); setInvitePreview(null); setModal("invite"); }}><FiPlus size={18} /></button>
                 <button className="icon-btn" title="Refresh mailbox" onClick={() => void act(async () => { await call("poll_now"); }, "Mailbox checked")}><FiRefreshCw size={16} /></button>
               </>
             )}
@@ -3268,6 +3274,7 @@ export default function App() {
                     <label className="text-[13px] font-bold text-[#d4d4d4]">Add by contact card</label>
                     <textarea className="field font-mono !text-xs" rows={3} placeholder="Paste a contact card to add someone new" value={groupCardText} onChange={(e) => setGroupCardText(e.target.value)} onPaste={pasteCardHandler(setGroupCardText)} />
                     <button className="btn self-start" disabled={!groupCardText.trim() || busy} onClick={() => void (async () => { try { setBusy(true); const r = await call<{ userid: string }>("add_contact", { card: groupCardText, name: "" }); await call("add_group_member", { groupId: infoGroup.group_id, userid: r.userid }); setGroupCardText(""); await refresh(); showToast("Member added"); } catch (e) { setError(String(e)); } finally { setBusy(false); } })()}>Add from card</button>
+                    <button className="btn self-start" disabled={busy} onClick={() => void act(async () => { const code = await call<string>("export_invite", { kind: "group", id: infoGroup.group_id }); await copyText(code, "Group invite copied"); })}>Copy invite</button>
                   </>
                 )}
                 <label className="text-[13px] font-bold text-[#d4d4d4] mt-1">Members</label>
@@ -3615,6 +3622,7 @@ export default function App() {
                 <label className="text-[13px] font-bold text-[#d4d4d4]">Invite by contact card</label>
                 <textarea className="field font-mono !text-xs" rows={3} placeholder="Paste a contact card to invite someone new" value={rackCardText} onChange={(e) => setRackCardText(e.target.value)} onPaste={pasteCardHandler(setRackCardText)} />
                 <button className="btn self-start" disabled={!rackCardText.trim() || busy} onClick={() => void (async () => { try { setBusy(true); const r = await call<{ userid: string }>("add_contact", { card: rackCardText, name: "" }); await call("add_rack_member", { rackId: infoRackState.rack_id, userid: r.userid }); setRackCardText(""); await refresh(); showToast("Member invited"); } catch (e) { setError(String(e)); } finally { setBusy(false); } })()}>Invite from card</button>
+                <button className="btn self-start" disabled={busy} onClick={() => void act(async () => { const code = await call<string>("export_invite", { kind: "rack", id: infoRackState.rack_id }); await copyText(code, "Server invite copied"); })}>Copy invite</button>
               </>
             )}
             <button
@@ -3646,10 +3654,10 @@ export default function App() {
 
       {modal && (
         <div className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => { setModal(null); setGroupForRack(null); }}>
-          <div role="dialog" aria-modal="true" aria-label={modal === "settings" ? "Settings" : modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "group" ? "Create group" : modal === "forward" ? "Forward message" : modal === "profile" ? "Profile" : modal === "rack" ? "New server" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : "Dialog"} className={`${modal === "settings" ? "w-[1080px] h-[760px] overflow-hidden roat-settings" : "w-[480px] overflow-y-auto"} max-w-[96vw] max-h-[94vh] rounded-xl bg-[#1a1a1a] panel-grad p-6 shadow-2xl ring-1 ring-white/[0.06] flex flex-col gap-3 fade-in`} onClick={(e) => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-label={modal === "settings" ? "Settings" : modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "group" ? "Create group" : modal === "forward" ? "Forward message" : modal === "profile" ? "Profile" : modal === "rack" ? "New server" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : modal === "invite" ? "Join by invite" : "Dialog"} className={`${modal === "settings" ? "w-[1080px] h-[760px] overflow-hidden roat-settings" : "w-[480px] overflow-y-auto"} max-w-[96vw] max-h-[94vh] rounded-xl bg-[#1a1a1a] panel-grad p-6 shadow-2xl ring-1 ring-white/[0.06] flex flex-col gap-3 fade-in`} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-[19px] m-0">
-                {modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "forward" ? "Forward message" : modal === "info" ? "Info" : modal === "group" ? "Create group" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : modal === "profile" ? "Profile" : modal === "rack" ? "New server" : "Settings"}
+                {modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "forward" ? "Forward message" : modal === "info" ? "Info" : modal === "group" ? "Create group" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : modal === "invite" ? "Join by invite" : modal === "profile" ? "Profile" : modal === "rack" ? "New server" : "Settings"}
               </h3>
               <button className="icon-btn" onClick={() => { setModal(null); setGroupForRack(null); }} aria-label="Close"><FiX size={19} /></button>
             </div>
@@ -3819,6 +3827,39 @@ export default function App() {
                 </div>
                 <button className="btn-primary" disabled={!groupName.trim() || groupMembers.length === 0 || busy} onClick={() => void act(async () => { const r = await call<{ group_id: string }>("create_group", { name: groupName, memberUserids: groupMembers }); if (groupForRack) { try { await call("add_group_to_rack", { rackId: groupForRack, groupId: r.group_id }); } catch { /* ignore */ } } setGroupName(""); setGroupMembers([]); setGroupForRack(null); setModal(null); }, "Group created")}>Create group</button>
                 {contacts.length > 0 && groupMembers.length === 0 && <p className="text-[#a3a3a3] text-xs m-0">Pick at least one member.</p>}
+              </>
+            )}
+
+            {modal === "invite" && (
+              <>
+                <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Paste a group or server invite someone shared with you. It carries the owner-signed invite plus relay nodes — joining adds those nodes to your roat and joins you. This only works if the owner already added you as a member.</p>
+                <textarea aria-label="Invite code" className="field font-mono !text-xs" rows={6} placeholder="Paste group or server invite code" value={inviteText} onChange={(e) => { setInviteText(e.target.value); setInvitePreview(null); }} autoFocus />
+                {invitePreview && (
+                  <div className="bg-[#111111] rounded-md p-4 flex flex-col gap-1.5">
+                    <div className="flex items-center gap-2.5">
+                      <Avatar userid={invitePreview.id} size={36} />
+                      <div className="min-w-0">
+                        <strong className="text-sm block truncate">{invitePreview.name}</strong>
+                        <span className="text-xs text-[#a3a3a3]">{invitePreview.kind === "rack" ? "Server" : "Group"} · {invitePreview.member_count} members · owner {invitePreview.owner_name || shortId(invitePreview.owner_userid)}</span>
+                      </div>
+                    </div>
+                    {invitePreview.nodes.length > 0 && (
+                      <p className="text-xs text-[#a3a3a3] m-0 break-all">Nodes added: {invitePreview.nodes.join(", ")}</p>
+                    )}
+                    {invitePreview.accepted && <p className="text-xs text-[#a3a3a3] m-0">You already joined this {invitePreview.kind === "rack" ? "server" : "group"}.</p>}
+                  </div>
+                )}
+                {!invitePreview && (
+                  <button className="btn-primary" disabled={!inviteText.trim() || busy} onClick={() => void act(async () => { setInvitePreview(await call<InvitePreview>("preview_invite", { code: inviteText.trim() })); })}>Preview invite</button>
+                )}
+                {invitePreview && (
+                  <button className="btn-primary" disabled={busy} onClick={() => void act(async () => {
+                    const r = await call<{ preview: InvitePreview; nodes_added: string[] }>("redeem_invite", { code: inviteText.trim() });
+                    if (r.preview.kind === "rack") await call("accept_rack", { rackId: r.preview.id });
+                    else await call("accept_group", { groupId: r.preview.id });
+                    setInviteText(""); setInvitePreview(null); setModal(null);
+                  }, invitePreview.kind === "rack" ? "Joined server" : "Joined group")}>Join{invitePreview.nodes.length ? " and add nodes" : ""}</button>
+                )}
               </>
             )}
 

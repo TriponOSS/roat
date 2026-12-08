@@ -1220,6 +1220,76 @@ async fn accept_group(
     Ok(())
 }
 
+/// Owner-side: mint a pasteable invite code for a group ("group") or
+/// server ("rack") this device owns. Carries the signed descriptor plus
+/// this device's relay node addresses.
+#[tauri::command]
+async fn export_invite(
+    state: tauri::State<'_, SharedState>,
+    kind: String,
+    id: String,
+) -> Result<String, String> {
+    let inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_ref().ok_or("locked")?;
+    match kind.as_str() {
+        "group" => core.make_invite_group(&id).map_err(|e| e.to_string()),
+        "rack" => core.make_invite_rack(&id).map_err(|e| e.to_string()),
+        _ => Err("unknown invite kind".into()),
+    }
+}
+
+/// Parse + fully verify a pasted invite code without mutating anything,
+/// so the UI can show what will be joined before the user confirms.
+#[tauri::command]
+async fn preview_invite(
+    state: tauri::State<'_, SharedState>,
+    code: String,
+) -> Result<Value, String> {
+    let inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let core = inner.core.as_ref().ok_or("locked")?;
+    let preview = core.preview_invite(&code).map_err(|e| e.to_string())?;
+    Ok(serde_json::to_value(&preview).map_err(|e| e.to_string())?)
+}
+
+/// Redeem a pasted invite: stores the group/server as a pending invite
+/// and merges any carried node addresses into nodes.json (same write as
+/// `set_relays`), then polls so queued mail flows immediately.
+#[tauri::command]
+async fn redeem_invite(
+    state: tauri::State<'_, SharedState>,
+    code: String,
+) -> Result<Value, String> {
+    let mut inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    let config_dir = inner.config_dir.clone();
+    let (preview, nodes_added, all_nodes) = {
+        let core = inner.core.as_mut().ok_or("locked")?;
+        let r = core.redeem_invite(&code).map_err(|e| e.to_string())?;
+        let all = core
+            .nodes
+            .iter()
+            .map(|n| n.addr.clone())
+            .collect::<Vec<_>>();
+        (r.preview, r.nodes_added, all)
+    };
+    if !nodes_added.is_empty() {
+        let file = json!(all_nodes);
+        let path = config_dir.join("nodes.json");
+        let s = serde_json::to_string(&file).map_err(|e| e.to_string())?;
+        roat_core::proto::write_atomic(&path, s.as_bytes()).map_err(|e| e.to_string())?;
+        if let Some(core) = &mut inner.core {
+            let _ = core.poll_all().await;
+        }
+    }
+    state.persist(&mut inner).await.map_err(|e| e.to_string())?;
+    Ok(json!({
+        "preview": serde_json::to_value(&preview).map_err(|e| e.to_string())?,
+        "nodes_added": nodes_added,
+    }))
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn send_group(
@@ -2096,6 +2166,9 @@ pub fn run() {
             read_conversation,
             create_group,
             accept_group,
+            export_invite,
+            preview_invite,
+            redeem_invite,
             send_group,
             add_group_member,
             remove_group_member,

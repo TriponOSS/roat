@@ -39,6 +39,7 @@ async fn invite_redeem_group_and_rack() {
         let card = Identity::encode_card(&o.card(None));
         alice.add_contact(&card, "peer").unwrap();
     }
+    alice.poll_all().await.unwrap(); // register alice's mailbox
     let mut bob = Core::new(bob_id.clone(), AppState::default(), Vec::new());
     let mut carol = Core::new(carol_id.clone(), AppState::default(), Vec::new());
 
@@ -97,6 +98,9 @@ async fn invite_redeem_group_and_rack() {
         !bob.state.contacts.contains_key(&bu),
         "no contact seeded for self"
     );
+    // Register bob's mailbox on the invite-carried node before alice
+    // sends: the relay rejects deposits to unregistered mailboxes.
+    bob.poll_all().await.unwrap();
 
     bob.accept_group(&gid).unwrap();
     alice.send_group(&gid, "via invite").await.unwrap();
@@ -144,6 +148,7 @@ async fn invite_redeem_group_and_rack() {
             .unwrap_or(false),
         "rack pending until Join"
     );
+    carol.poll_all().await.unwrap(); // register carol's mailbox (see above)
     carol.accept_rack(&rid).await.unwrap();
     alice.poll_all().await.unwrap(); // rack_accepted -> owner syncs channels
     carol.poll_all().await.unwrap();

@@ -18,18 +18,12 @@ async fn poll_all_register_is_concurrent() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
         tokio::spawn(async move {
-            loop {
-                match listener.accept().await {
-                    Ok((mut stream, _)) => {
-                        tokio::spawn(async move {
-                            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                            let mut buf = [0u8; 64];
-                            let _ = stream.read(&mut buf).await;
-                            drop(stream);
-                        });
-                    }
-                    Err(_) => break,
-                }
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    let mut buf = [0u8; 64];
+                    let _ = stream.read(&mut buf).await;
+                });
             }
         });
         nodes.push(RelayNode {

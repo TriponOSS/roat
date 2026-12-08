@@ -1277,7 +1277,7 @@ async fn preview_invite(
     ensure_ui_unlocked(&inner)?;
     let core = inner.core.as_ref().ok_or("locked")?;
     let preview = core.preview_invite(&code).map_err(|e| e.to_string())?;
-    Ok(serde_json::to_value(&preview).map_err(|e| e.to_string())?)
+    serde_json::to_value(&preview).map_err(|e| e.to_string())
 }
 
 /// Redeem a pasted invite: stores the group/server as a pending invite

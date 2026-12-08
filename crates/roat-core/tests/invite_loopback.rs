@@ -148,7 +148,7 @@ async fn invite_redeem_group_and_rack() {
     alice.poll_all().await.unwrap(); // rack_accepted -> owner syncs channels
     carol.poll_all().await.unwrap();
     assert!(
-        carol.state.groups.get(&chid).is_some(),
+        carol.state.groups.contains_key(&chid),
         "channel invite delivered after rack accept"
     );
     carol.accept_group(&chid).unwrap();

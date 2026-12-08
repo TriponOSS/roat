@@ -909,6 +909,7 @@ export default function App() {
     }
   }, [appVersion, showToast, autoUpdate]);
 
+  const refreshRef = useRef<() => Promise<void>>(async () => undefined);
   const refresh = useCallback(async () => {
     try {
       const s = await call<Snapshot>("get_snapshot");
@@ -918,12 +919,21 @@ export default function App() {
       if (s.drafts && !draftsLoadedRef.current) { draftsLoadedRef.current = true; setDrafts(s.drafts); }
       setError("");
     } catch (e) {
+      if (String(e) === "core_busy") {
+        // Boot/poll window: the backend poll loop briefly holds the core
+        // while syncing in the background. Keep the current snapshot (or
+        // the loading skeleton on first paint) and retry shortly instead
+        // of flashing the lock screen.
+        window.setTimeout(() => { void refreshRef.current(); }, 700);
+        return;
+      }
       try {
         const st = await call<Snapshot>("get_status");
         setSnap(st);
       } catch { setError(String(e)); }
     }
   }, []);
+  refreshRef.current = refresh;
 
   useEffect(() => {
     // Persistent login: if this device has a saved session, unlock silently.
@@ -1318,6 +1328,7 @@ export default function App() {
       const raw = String(e);
       setError(
         raw === "locked" ? "roat is locked — unlock and try again."
+        : raw === "core_busy" ? "Syncing mailboxes — try again in a moment."
         : raw.includes("invalid recovery phrase") || raw.includes("wrong passphrase") || raw.includes("wrong recovery phrase") ? "That recovery phrase doesn't unlock this account."
         : raw.includes("card userid does not match") ? "This card doesn't match its user ID — ask them to resend it."
         : raw.includes("unknown contact") ? "You don't have this person's keys yet — exchange contact cards first."

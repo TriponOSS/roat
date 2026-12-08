@@ -520,7 +520,7 @@ pub async fn send_req(node_addr: &str, req: &ClientReq) -> BoxResult<RelayResp> 
         return send_req_http(node_addr, req).await;
     }
     let mut stream = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
+        std::time::Duration::from_secs(5),
         TcpStream::connect(node_addr),
     )
     .await

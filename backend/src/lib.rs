@@ -356,27 +356,52 @@ async fn refresh_directory_inner(
     }
     let mut discovered: Vec<String> = Vec::new();
     let mut all_records: Vec<DescriptorRecord> = Vec::new();
-    for hub in hubs {
-        match tokio::time::timeout(std::time::Duration::from_secs(6), fetch_directory(hub)).await {
-            Ok(Ok(records)) => {
-                for rec in records {
-                    if !all_records
-                        .iter()
-                        .any(|r| r.descriptor.node_id == rec.descriptor.node_id)
-                    {
-                        all_records.push(rec.clone());
-                    }
-                    if rec.descriptor.node_type == "node" {
-                        for a in rec.descriptor.addrs {
-                            if !discovered.contains(&a) {
-                                discovered.push(a);
-                            }
+    // Fetch all hubs concurrently: N hubs cost one timeout, not N.
+    let mut joinset = tokio::task::JoinSet::new();
+    for (idx, hub) in hubs.iter().enumerate() {
+        let hub = hub.clone();
+        joinset.spawn(async move {
+            let res =
+                tokio::time::timeout(std::time::Duration::from_secs(6), fetch_directory(&hub))
+                    .await;
+            (idx, hub.addr, res)
+        });
+    }
+    let mut outcomes: Vec<(usize, Option<Vec<DescriptorRecord>>)> = Vec::new();
+    while let Some(joined) = joinset.join_next().await {
+        if let Ok((idx, addr, res)) = joined {
+            let outcome = match res {
+                Ok(Ok(records)) => Some(records),
+                Ok(Err(e)) => {
+                    eprintln!("[hub] fetch {} failed: {}", addr, e);
+                    None
+                }
+                Err(_) => {
+                    eprintln!("[hub] fetch {} timed out", addr);
+                    None
+                }
+            };
+            outcomes.push((idx, outcome));
+        }
+    }
+    outcomes.sort_by_key(|(idx, _)| *idx);
+    for (_, outcome) in outcomes {
+        if let Some(records) = outcome {
+            for rec in records {
+                if !all_records
+                    .iter()
+                    .any(|r| r.descriptor.node_id == rec.descriptor.node_id)
+                {
+                    all_records.push(rec.clone());
+                }
+                if rec.descriptor.node_type == "node" {
+                    for a in rec.descriptor.addrs {
+                        if !discovered.contains(&a) {
+                            discovered.push(a);
                         }
                     }
                 }
             }
-            Ok(Err(e)) => eprintln!("[hub] fetch {} failed: {}", hub.addr, e),
-            Err(_) => eprintln!("[hub] fetch {} timed out", hub.addr),
         }
     }
     let manual_len = core.nodes.len();
@@ -404,20 +429,29 @@ fn spawn_poll(app: AppHandle, shared: SharedState) {
     tauri::async_runtime::spawn(async move {
         let gen = inner_arc.lock().await.gen;
         let mut tick: u32 = 0;
+        // First tick runs immediately: unlock installs the core and
+        // returns without waiting on the network, and this loop's first
+        // pass does the initial directory refresh + poll in the
+        // background, then emits state-changed so the UI picks up any
+        // new mail/discovered nodes.
+        let mut first = true;
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+            if !first {
+                tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+            }
             // Take the core out so network IO (refresh/poll) never runs while
             // holding the Inner mutex. While the core is out, other commands
-            // observe "locked" briefly; if the generation changed meanwhile
-            // (account switched/locked), the taken core is dropped instead
-            // of being put back over the newer state.
+            // observe "core_busy" briefly (distinct from a real lock; see
+            // get_snapshot); if the generation changed meanwhile (account
+            // switched/locked), the taken core is dropped instead of being
+            // put back over the newer state.
             let (mut core, needs_refresh, hubs_snap, cfg_str) = {
                 let mut inner = inner_arc.lock().await;
                 if inner.gen != gen || inner.core.is_none() {
                     break;
                 }
                 tick += 1;
-                let needs_refresh = tick.is_multiple_of(10);
+                let needs_refresh = first || tick.is_multiple_of(10);
                 let (hubs_snap, cfg_str) = if needs_refresh {
                     (
                         inner.hubs.clone(),
@@ -433,8 +467,11 @@ fn spawn_poll(app: AppHandle, shared: SharedState) {
                     cfg_str,
                 )
             };
+            first = false;
+            let mut directory_records = None;
             if needs_refresh {
-                let _ = refresh_directory_inner(&mut core, &hubs_snap, &cfg_str).await;
+                directory_records =
+                    Some(refresh_directory_inner(&mut core, &hubs_snap, &cfg_str).await);
             }
             let processed = core.poll_all().await.unwrap_or(0);
             let processed = {
@@ -443,6 +480,9 @@ fn spawn_poll(app: AppHandle, shared: SharedState) {
                     break; // drop taken core; a newer session owns Inner now
                 }
                 inner.core = Some(core);
+                if let Some(records) = directory_records {
+                    inner.directory = records;
+                }
                 // Persist only when something changed: sealing runs Argon2
                 // derivation unless cached, and poll ticks every few seconds.
                 if processed > 0 {
@@ -455,7 +495,7 @@ fn spawn_poll(app: AppHandle, shared: SharedState) {
                 }
                 processed
             };
-            if processed > 0 {
+            if processed > 0 || needs_refresh {
                 let _ = app.emit("state-changed", ());
             }
         }
@@ -473,6 +513,10 @@ async fn get_snapshot(state: tauri::State<'_, SharedState>) -> Result<Value, Str
     ensure_ui_unlocked(&inner)?;
     match &inner.core {
         Some(core) => Ok(snapshot(core, &inner.hubs, &inner.directory)),
+        // Core is briefly out of Inner while the poll loop syncs in the
+        // background (boot first tick included). That is not a lock: the
+        // session exists (state_key set), the frontend just retries.
+        None if inner.state_key.is_some() => Err("core_busy".into()),
         None => Err("locked".into()),
     }
 }
@@ -491,19 +535,16 @@ async fn init_identity(
     display_name: String,
 ) -> Result<Value, String> {
     let mode = "seed+device";
-    let (nodes, hubs_snap, cfg_str) = {
+    let nodes = {
         let inner = state.inner.lock().await;
-        (
-            load_nodes(&inner.config_dir.to_string_lossy()),
-            inner.hubs.clone(),
-            inner.config_dir.to_string_lossy().to_string(),
-        )
+        load_nodes(&inner.config_dir.to_string_lossy())
     };
+    // No directory refresh/poll here: the core is installed below and
+    // spawn_poll's first tick does both in the background, so identity
+    // creation returns immediately instead of waiting on the network.
     let mut core = Core::new(identity, roat_core::state::AppState::default(), nodes);
-    let directory_records = refresh_directory_inner(&mut core, &hubs_snap, &cfg_str).await;
     core.state.display_name = display_name;
     let userid = core.identity.userid.clone();
-    let _ = core.poll_all().await;
     let device_key = {
         let inner = state.inner.lock().await;
         state.load_or_create_device_key(&inner)?
@@ -513,7 +554,7 @@ async fn init_identity(
         let mut inner = state.inner.lock().await;
         inner.core = Some(core);
         inner.auth_mode = Some(mode.to_string());
-        inner.directory = directory_records;
+        inner.directory = Vec::new();
         inner.state_key = Some(state_key);
         inner.device_key_bytes = Some(device_key);
         inner.gen += 1;
@@ -591,21 +632,14 @@ async fn unlock(
         xsro_rs::b64u_decode_strict(&state_data.identity_entropy_b64).map_err(|e| e.to_string())?;
     let identity = Identity::from_entropy(&entropy).map_err(|e| e.to_string())?;
     let nodes = load_nodes(&config_dir.to_string_lossy());
-    let mut core = Core::new(identity, state_data, nodes);
-    let (hubs_snap, cfg_str) = {
-        let inner = state.inner.lock().await;
-        (
-            inner.hubs.clone(),
-            inner.config_dir.to_string_lossy().to_string(),
-        )
-    };
-    let directory_records = refresh_directory_inner(&mut core, &hubs_snap, &cfg_str).await;
-    let _ = core.poll_all().await;
+    // Installed below without waiting on the network; spawn_poll's first
+    // tick refreshes the directory and polls in the background.
+    let core = Core::new(identity, state_data, nodes);
     {
         let mut inner = state.inner.lock().await;
         inner.core = Some(core);
         inner.auth_mode = Some("seed+device".to_string());
-        inner.directory = directory_records.clone();
+        inner.directory = Vec::new();
         inner.state_key = Some(state_key);
         inner.device_key_bytes = Some(device_key);
         inner.gen += 1;
@@ -644,21 +678,14 @@ async fn unlock_auto(
         xsro_rs::b64u_decode_strict(&state_data.identity_entropy_b64).map_err(|e| e.to_string())?;
     let identity = Identity::from_entropy(&entropy).map_err(|e| e.to_string())?;
     let nodes = load_nodes(&config_dir.to_string_lossy());
-    let mut core = Core::new(identity, state_data, nodes);
-    let (hubs_snap, cfg_str) = {
-        let inner = state.inner.lock().await;
-        (
-            inner.hubs.clone(),
-            inner.config_dir.to_string_lossy().to_string(),
-        )
-    };
-    let directory_records = refresh_directory_inner(&mut core, &hubs_snap, &cfg_str).await;
-    let _ = core.poll_all().await;
+    // Installed below without waiting on the network; spawn_poll's first
+    // tick refreshes the directory and polls in the background.
+    let core = Core::new(identity, state_data, nodes);
     {
         let mut inner = state.inner.lock().await;
         inner.core = Some(core);
         inner.auth_mode = Some("seed+device".to_string());
-        inner.directory = directory_records.clone();
+        inner.directory = Vec::new();
         inner.state_key = Some(state_key);
         inner.device_key_bytes = Some(device_key);
         inner.gen += 1;

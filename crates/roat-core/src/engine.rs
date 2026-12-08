@@ -289,27 +289,6 @@ impl Core {
         Ok(self.nodes[idx].clone())
     }
 
-    async fn register_on(&self, node: &RelayNode) -> Result<()> {
-        let ts = now_ms();
-        let sig = self.identity.ed_sign(&crate::proto::register_sig_msg(
-            &self.identity.mailbox_token,
-            ts,
-        ));
-        let req = ClientReq::Register {
-            token: self.identity.mailbox_token.clone(),
-            userid: self.identity.signer_userid(),
-            signer_ed_b64: self.identity.ed_public_b64(),
-            signer_pq_b64: self.identity.pq_public_b64(),
-            ts,
-            sig_b64: xsro_rs::b64u_encode(&sig),
-        };
-        match send_req(&node.addr, &req).await? {
-            RelayResp::OkRegister => Ok(()),
-            RelayResp::Err { error } => Err(error),
-            _ => Err("unexpected relay response".into()),
-        }
-    }
-
     fn encrypt_inner(&self, to: &Contact, inner: &Inner) -> Result<EnvelopeV3> {
         let plain = serde_json::to_vec(inner).map_err(|e| e.to_string())?;
         xsro_rs::encrypt(&to.recipient_public, &plain, &self.identity.signer.secret)
@@ -705,20 +684,62 @@ impl Core {
         self.typing.retain(|_, expiry| *expiry > now_ms());
         // Per-node: one bad node must not block the others (its status goes
         // red instead). The first error is still returned at the end.
+        // Registration runs concurrently (one shared signature): a dead
+        // node costs one connect timeout total, not one per node paid in
+        // sequence — this runs on the boot path before first paint.
         let mut first_err: Option<String> = None;
+        let reg_ts = now_ms();
+        let reg_sig = xsro_rs::b64u_encode(&self.identity.ed_sign(
+            &crate::proto::register_sig_msg(&self.identity.mailbox_token, reg_ts),
+        ));
+        let reg_token = self.identity.mailbox_token.clone();
+        let reg_userid = self.identity.signer_userid();
+        let reg_ed = self.identity.ed_public_b64();
+        let reg_pq = self.identity.pq_public_b64();
+        let mut reg_join = tokio::task::JoinSet::new();
         for node in self.nodes.clone() {
             if self.registered_nodes.contains(&node.addr) {
                 continue;
             }
-            match self.register_on(&node).await {
-                Ok(()) => {
-                    self.registered_nodes.insert(node.addr.clone());
-                    self.set_node_ok(&node.addr);
-                }
-                Err(e) => {
-                    self.set_node_err(&node.addr, e.clone());
-                    if first_err.is_none() {
-                        first_err = Some(e);
+            let req = ClientReq::Register {
+                token: reg_token.clone(),
+                userid: reg_userid.clone(),
+                signer_ed_b64: reg_ed.clone(),
+                signer_pq_b64: reg_pq.clone(),
+                ts: reg_ts,
+                sig_b64: reg_sig.clone(),
+            };
+            let addr = node.addr.clone();
+            reg_join.spawn(async move {
+                let resp = send_req(&addr, &req).await;
+                (addr, resp)
+            });
+        }
+        while let Some(joined) = reg_join.join_next().await {
+            if let Ok((addr, resp)) = joined {
+                match resp {
+                    Ok(RelayResp::OkRegister) => {
+                        self.registered_nodes.insert(addr.clone());
+                        self.set_node_ok(&addr);
+                    }
+                    Ok(RelayResp::Err { error }) => {
+                        self.set_node_err(&addr, error.clone());
+                        if first_err.is_none() {
+                            first_err = Some(error);
+                        }
+                    }
+                    Ok(_) => {
+                        let e = "unexpected relay response".to_string();
+                        self.set_node_err(&addr, e.clone());
+                        if first_err.is_none() {
+                            first_err = Some(e);
+                        }
+                    }
+                    Err(e) => {
+                        self.set_node_err(&addr, e.clone());
+                        if first_err.is_none() {
+                            first_err = Some(e);
+                        }
                     }
                 }
             }

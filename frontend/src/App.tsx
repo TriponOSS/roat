@@ -1873,6 +1873,11 @@ export default function App() {
     ];
   }, [snap, selected]);
 
+  // Hoisted above the skeleton/onboarding early returns: hooks after a
+  // conditional return change count between renders (React error #310,
+  // whole tree unmounts to a black screen on first snapshot).
+  const starredMsgs = useMemo(() => Object.entries(snap?.history ?? {}).flatMap(([conv, msgs]) => msgs.filter((m) => m.starred).map((m) => ({ conv, m }))).sort((a, b) => b.m.ts - a.m.ts).slice(0, 50), [snap]);
+
   const resetButton = (
     <button
       className="btn-ghost justify-center !text-[#ff8a7a]"
@@ -2162,7 +2167,6 @@ export default function App() {
   const mainEntries = sortEntries(entries.filter((e) => !e.archived && matchesQ(e) && (chatFilter === "all" || (chatFilter === "unread" ? e.unread > 0 : e.isGroup)) && !(e.isGroup && sidebarWidth >= 120 && rackedGroupIds.has(e.group!.group_id))));
   quickJumpRef.current = (n: number) => { const c = mainEntries[n]; if (c) void openConv(c.conv); };
   const archivedEntries = sortEntries(entries.filter((e) => e.archived && matchesQ(e)));
-  const starredMsgs = useMemo(() => Object.entries(snap?.history ?? {}).flatMap(([conv, msgs]) => msgs.filter((m) => m.starred).map((m) => ({ conv, m }))).sort((a, b) => b.m.ts - a.m.ts).slice(0, 50), [snap]);
   const sidebarCollapsed = sidebarWidth < 120;
   const nodeCount = snap.nodes?.length ?? 0;
 

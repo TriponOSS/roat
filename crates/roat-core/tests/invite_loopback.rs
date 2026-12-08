@@ -149,8 +149,16 @@ async fn invite_redeem_group_and_rack() {
         "rack pending until Join"
     );
     carol.poll_all().await.unwrap(); // register carol's mailbox (see above)
+                                     // Alice's channel invite to carol was queued in her outbox with
+                                     // exponential backoff while carol had no registered mailbox (she
+                                     // syncs channels at add time, before carol's redeem registers
+                                     // her). Simulate the retry timer expiring; production delivers on
+                                     // the next poll after the backoff.
+    for entry in alice.state.outbox.iter_mut() {
+        entry.next_attempt_ms = 0;
+    }
     carol.accept_rack(&rid).await.unwrap();
-    alice.poll_all().await.unwrap(); // rack_accepted -> owner syncs channels
+    alice.poll_all().await.unwrap(); // delivers queued invites; rack_accepted sync is a no-op
     carol.poll_all().await.unwrap();
     assert!(
         carol.state.groups.contains_key(&chid),

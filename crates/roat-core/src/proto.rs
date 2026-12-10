@@ -357,7 +357,7 @@ pub async fn fetch_latest_release() -> BoxResult<LatestRelease> {
         .await
         .map_err(|e| format!("connect github.com: {e}"))?;
     if !status.is_success() {
-        return Err(format!("github releases: HTTP {status}").into());
+        return Err(format!("github releases: HTTP {status}"));
     }
     let v: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     select_latest_release(&v).ok_or_else(|| "no published release found".into())

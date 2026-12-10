@@ -1722,8 +1722,7 @@ fn install_update(
                 let _ = std::fs::remove_file(dest);
                 return Err(format!(
                     "install failed ({prog} exited nonzero) — try the manual download in Settings > Updates"
-                )
-                .into());
+                ));
             }
             let _ = std::process::Command::new("roat").spawn();
         } else {

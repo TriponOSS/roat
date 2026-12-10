@@ -884,14 +884,9 @@ mod tests {
             rel("v0.6.5", false, false),
             rel("v0.6.4", false, false),
         ]);
-        assert_eq!(
-            select_latest_release(&list).expect("picked").tag,
-            "v0.6.5"
-        );
+        assert_eq!(select_latest_release(&list).expect("picked").tag, "v0.6.5");
         assert!(select_latest_release(&serde_json::json!([])).is_none());
-        assert!(
-            select_latest_release(&serde_json::json!([rel("v1.0.0", true, false)])).is_none()
-        );
+        assert!(select_latest_release(&serde_json::json!([rel("v1.0.0", true, false)])).is_none());
     }
 
     #[test]

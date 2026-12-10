@@ -52,9 +52,9 @@ const FiCheck = makeIcon(CheckIcon);
 const FiMessage = makeIcon(Message01Icon);
 const FiMoreHorizontal = makeIcon(MoreHorizontalIcon);
 
-function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
+function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label?: string }) {
   return (
-    <button role="switch" aria-checked={on} onClick={() => onChange(!on)} className={`w-11 h-6 rounded-full p-0.5 shrink-0 transition-colors ${on ? "toggle-on" : "bg-white/15"}`}>
+    <button role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)} className={`w-11 h-6 rounded-full p-0.5 shrink-0 transition-colors ${on ? "toggle-on" : "bg-white/15"}`}>
       <span className={`block w-5 h-5 rounded-full shadow transition-transform ${on ? "translate-x-5" : "bg-white"}`} style={on ? { background: "var(--accent-ink)" } : undefined} />
     </button>
   );
@@ -884,10 +884,20 @@ export default function App() {
   }
 
   const runUpdateCheck = useCallback(async (manual: boolean) => {
+    // Throttle automatic checks: the unauthenticated GitHub API allows
+    // 60 requests/hour/IP, and a check on every launch burns that budget
+    // (failures then look like "no update"). Manual checks always run.
+    if (!manual) {
+      try {
+        const last = Number(localStorage.getItem("roat_last_update_check") || 0);
+        if (last && Date.now() - last < 12 * 3600 * 1000) return;
+      } catch { /* storage unavailable: check anyway */ }
+    }
     setUpdChecking(true);
     setUpdError("");
     try {
       const r = await call<{ tag: string; url: string; current?: string }>("check_updates");
+      try { localStorage.setItem("roat_last_update_check", String(Date.now())); } catch { /* ignore */ }
       const latest = r.tag.replace(/^v/, "");
       const current = (r.current || appVersion || "0.1.0").replace(/^v/, "");
       if (isNewerVersion(latest, current)) {
@@ -1120,6 +1130,14 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  // Esc closes the image lightbox and the sidebar top menu too.
+  useEffect(() => {
+    if (!lightbox && !showTopMenu) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.isComposing) { setLightbox(null); setShowTopMenu(false); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [lightbox, showTopMenu]);
 
   // Reopen the last-opened chat on launch.
   useEffect(() => {
@@ -1972,9 +1990,9 @@ export default function App() {
               <label className="text-[13px] font-semibold text-[#d4d4d4]">Accent color</label>
               <div className="flex items-center gap-2.5 flex-wrap">
                 {ACCENT_PRESETS.map((p) => (
-                  <button key={p.id} title={p.name} onClick={() => { setAccentPresetId(p.id); setAccentCustom(""); }} className={`w-9 h-9 rounded-full ${!accentCustom && accentPresetId === p.id ? "ring-2 ring-white/80 ring-offset-2 ring-offset-[#1a1a1a]" : ""}`} style={{ background: p.accent }} />
+                  <button key={p.id} title={p.name} aria-label={p.name} onClick={() => { setAccentPresetId(p.id); setAccentCustom(""); }} className={`w-9 h-9 rounded-full ${!accentCustom && accentPresetId === p.id ? "ring-2 ring-white/80 ring-offset-2 ring-offset-[#1a1a1a]" : ""}`} style={{ background: p.accent }} />
                 ))}
-                <label className="flex items-center gap-2 text-sm cursor-pointer ml-1"><input type="color" title="Custom accent" value={accentCustom || "#38bdf8"} onChange={(e) => setAccentCustom(e.target.value)} className="w-9 h-9 rounded-full cursor-pointer bg-transparent border border-white/20 p-0.5" /> Custom</label>
+                <label className="flex items-center gap-2 text-sm cursor-pointer ml-1"><input type="color" title="Custom accent" aria-label="Custom accent" value={accentCustom || "#38bdf8"} onChange={(e) => setAccentCustom(e.target.value)} className="w-9 h-9 rounded-full cursor-pointer bg-transparent border border-white/20 p-0.5" /> Custom</label>
               </div>
               <label className="text-[13px] font-semibold text-[#d4d4d4]">Chat wallpaper</label>
               <div className="flex bg-[#111111] rounded-md p-0.5 self-start flex-wrap">
@@ -1990,10 +2008,10 @@ export default function App() {
               <h2 className="font-display font-semibold text-[22px] m-0">Connect to the network</h2>
               <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Relay nodes store your sealed mailboxes; hubs list live nodes. Both are optional now — add or change them anytime in Settings &gt; Network.</p>
               <label className="text-[13px] font-semibold text-[#d4d4d4]">Relay node (optional)</label>
-              <input className="field font-mono !text-[13px]" placeholder="host:port or https://relay.example.workers.dev" value={wizardNode} onChange={(e) => setWizardNode(e.target.value)} />
+              <input className="field font-mono !text-[13px]" aria-label="Relay node address" placeholder="host:port or https://relay.example.workers.dev" value={wizardNode} onChange={(e) => setWizardNode(e.target.value)} />
               <label className="text-[13px] font-semibold text-[#d4d4d4]">Hub directory (optional)</label>
-              <input className="field font-mono !text-[13px]" placeholder="hub.example:4002" value={wizardHubAddr} onChange={(e) => setWizardHubAddr(e.target.value)} />
-              <input className="field font-mono !text-[13px]" placeholder="Hub fingerprint (recommended)" value={wizardHubFp} onChange={(e) => setWizardHubFp(e.target.value)} />
+              <input className="field font-mono !text-[13px]" aria-label="Hub address" placeholder="hub.example:4002" value={wizardHubAddr} onChange={(e) => setWizardHubAddr(e.target.value)} />
+              <input className="field font-mono !text-[13px]" aria-label="Hub fingerprint (recommended)" placeholder="Hub fingerprint (recommended)" value={wizardHubFp} onChange={(e) => setWizardHubFp(e.target.value)} />
               <div className="flex gap-2 items-center">
                 <button className="btn-ghost" onClick={() => setSetupStage(0)}>Back</button>
                 <span className="flex-1" />
@@ -2006,9 +2024,9 @@ export default function App() {
             <>
               <h2 className="font-display font-semibold text-[22px] m-0">Restore your identity</h2>
               <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Paste the 24-word recovery phrase you saved when you created this identity. It becomes the key to your identity from now on.</p>
-              <textarea className="field font-mono !text-sm" rows={4} placeholder="word1 word2 word3 ..." value={restorePhrase} onChange={(e) => setRestorePhrase(e.target.value)} autoFocus />
+              <textarea className="field font-mono !text-sm" rows={4} aria-label="Recovery phrase" placeholder="word1 word2 word3 ..." value={restorePhrase} onChange={(e) => setRestorePhrase(e.target.value)} autoFocus />
               <p className="text-[#a3a3a3] text-xs m-0">{restorePhrase.trim() ? restorePhrase.trim().split(/\s+/).length : 0}/24 words</p>
-              <input className="field" placeholder="Display name (optional)" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+              <input className="field" aria-label="Display name (optional)" placeholder="Display name (optional)" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
               <div className="flex gap-2">
                 <button className="btn-ghost" onClick={() => { setWizardRestore(false); setRestorePhrase(""); }}>Back</button>
                 <button className="btn-primary flex-1" disabled={busy || !restorePhrase.trim()} onClick={() => void createFromPhrase(restorePhrase)}>
@@ -2029,11 +2047,11 @@ export default function App() {
                   <p className="m-0"><strong className="block text-[15px]">You are the account</strong><span className="text-[#8a8a8a] text-sm">Your identity is a keypair generated here. A recovery phrase restores it on any device.</span></p>
                 </div>
               </div>
-              <input className="field" placeholder="Display name (optional)" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+              <input className="field" aria-label="Display name (optional)" placeholder="Display name (optional)" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
               <button className="btn-primary w-full" style={{ padding: "13px 18px", fontSize: 16 }} disabled={busy} onClick={() => void generatePhrase()}>
                 {busy ? "Generating..." : "Create my identity"}
               </button>
-              <p className="text-[#6b6b6b] text-xs text-center m-0">A 24-word recovery phrase will be generated for you automatically. It is the only key to your identity.</p>
+              <p className="text-[#8a8a8a] text-xs text-center m-0">A 24-word recovery phrase will be generated for you automatically. It is the only key to your identity.</p>
               <button className="btn-ghost justify-center" onClick={() => setWizardRestore(true)}>I already have a recovery phrase</button>
             </>
           )}
@@ -2199,7 +2217,7 @@ export default function App() {
     } else insertEmoji(out);
   };
   const emojiBtn = (em: string, nm: string) => (
-    <button key={em + nm} title={nm} disabled={reactionBusy} className="text-[21px] p-1 rounded hover:bg-white/10 transition-colors" onMouseEnter={() => setPreviewEmoji({ em: withTone(em, skinTone), nm })} onClick={() => chooseEmoji(em, nm)}>{withTone(em, skinTone)}</button>
+    <button key={em + nm} title={nm} aria-label={nm} disabled={reactionBusy} className="text-[21px] p-1 rounded hover:bg-white/10 transition-colors" onMouseEnter={() => setPreviewEmoji({ em: withTone(em, skinTone), nm })} onClick={() => chooseEmoji(em, nm)}>{withTone(em, skinTone)}</button>
   );
   const switcherQ = switcherQuery.trim().toLowerCase();
   const switcherChats = sortEntries(switcherQ ? entries.filter((e) => e.title.toLowerCase().includes(switcherQ) || e.conv.toLowerCase().includes(switcherQ)) : [...entries]);
@@ -2572,16 +2590,16 @@ export default function App() {
     }
     const hoverBar = (side: string) => (
       <div className={`absolute -top-3.5 ${side} hidden group-hover/msg:flex group-focus-within/msg:flex items-center gap-0.5 bg-[#262626] rounded-md px-1.5 py-1 shadow-xl z-20`}>
-        <button className="icon-btn !w-9 !h-9" title="React" onClick={() => setReactFor(reactFor === m.id ? null : m.id)}><FiSmile size={15} /></button>
-        <button className="icon-btn !w-9 !h-9" title="Reply" onClick={() => { setReplyMsg(m); setEditMsg(null); composerRef.current?.focus(); }}><FiCornerUpLeft size={15} /></button>
-        <button className="icon-btn !w-9 !h-9" title="Forward" onClick={() => { setForwardSrc({ conv, id: m.id }); setModal("forward"); }}><FiShare2 size={15} /></button>
-        <button className="icon-btn !w-9 !h-9" title="Copy" onClick={() => { void copyText(m.body, "Copied"); }}><FiCopy size={15} /></button>
+        <button className="icon-btn !w-9 !h-9" title="React" aria-label="React" onClick={() => setReactFor(reactFor === m.id ? null : m.id)}><FiSmile size={15} /></button>
+        <button className="icon-btn !w-9 !h-9" title="Reply" aria-label="Reply" onClick={() => { setReplyMsg(m); setEditMsg(null); composerRef.current?.focus(); }}><FiCornerUpLeft size={15} /></button>
+        <button className="icon-btn !w-9 !h-9" title="Forward" aria-label="Forward" onClick={() => { setForwardSrc({ conv, id: m.id }); setModal("forward"); }}><FiShare2 size={15} /></button>
+        <button className="icon-btn !w-9 !h-9" title="Copy" aria-label="Copy" onClick={() => { void copyText(m.body, "Copied"); }}><FiCopy size={15} /></button>
         <button className="icon-btn !w-9 !h-9" title={m.starred ? "Unstar message" : "Star message"} aria-label={m.starred ? "Unstar message" : "Star message"} style={m.starred ? { color: "var(--accent)" } : undefined} onClick={() => void act(async () => { await call("set_starred", { conv, msgId: m.id, starred: !m.starred }); })}>★</button>
-        {own && <button className="icon-btn !w-9 !h-9" title="Edit" onClick={() => { setEditMsg(m); setReplyMsg(null); setComposer(m.body); }}><FiEdit2 size={15} /></button>}
+        {own && <button className="icon-btn !w-9 !h-9" title="Edit" aria-label="Edit" onClick={() => { setEditMsg(m); setReplyMsg(null); setComposer(m.body); }}><FiEdit2 size={15} /></button>}
         {own && (deleteArmId === m.id ? (
           <button className="btn !py-1 !px-2 !text-xs !bg-[#5c2323] !text-[#ffb4a8] h-9" title="Tap again to delete for everyone" onClick={() => { setDeleteArmId(null); void act(async () => { await call("send_delete_msg", { conv, targetId: m.id }); }, "Message deleted"); }}>Delete?</button>
         ) : (
-          <button className="icon-btn !w-9 !h-9 hover:!text-red-300" title="Delete" onClick={() => { setDeleteArmId(m.id); showToast("Tap Delete again to delete for everyone"); }}>{/* delete icon via trash */}<FiTrash2 size={15} /></button>
+          <button className="icon-btn !w-9 !h-9 hover:!text-red-300" title="Delete" aria-label="Delete" onClick={() => { setDeleteArmId(m.id); showToast("Tap Delete again to delete for everyone"); }}>{/* delete icon via trash */}<FiTrash2 size={15} /></button>
         ))}
       </div>
     );
@@ -2713,11 +2731,11 @@ export default function App() {
         {sidebarCollapsed ? (
           <div className="flex flex-col items-center gap-1.5 px-2 pt-3">
             <img src="/logo.png" alt="roat logo" title="roat" className="w-10 h-10 rounded-md select-none mb-1" />
-            <button className="icon-btn" title="Add person" onClick={() => setModal("add")}><FiUserPlus size={18} /></button>
-            <button className="icon-btn" title="Create group" onClick={() => setModal("group")}><FiUsers size={17} /></button>
-            <button className="icon-btn" title="Join by invite" onClick={() => { setInviteText(""); setInvitePreview(null); setModal("invite"); }}><FiPlus size={18} /></button>
-            <button className="icon-btn" title="Refresh mailbox" onClick={() => void act(async () => { await call("poll_now"); }, "Mailbox checked")}><FiRefreshCw size={16} /></button>
-            <button className="icon-btn" title="Settings" onClick={() => setModal("settings")}><FiSettings size={19} /></button>
+            <button className="icon-btn" title="Add person" aria-label="Add person" onClick={() => setModal("add")}><FiUserPlus size={18} /></button>
+            <button className="icon-btn" title="Create group" aria-label="Create group" onClick={() => setModal("group")}><FiUsers size={17} /></button>
+            <button className="icon-btn" title="Join by invite" aria-label="Join by invite" onClick={() => { setInviteText(""); setInvitePreview(null); setModal("invite"); }}><FiPlus size={18} /></button>
+            <button className="icon-btn" title="Refresh mailbox" aria-label="Refresh mailbox" onClick={() => void act(async () => { await call("poll_now"); }, "Mailbox checked")}><FiRefreshCw size={16} /></button>
+            <button className="icon-btn" title="Settings" aria-label="Settings" onClick={() => setModal("settings")}><FiSettings size={19} /></button>
             {mainEntries.slice(0, 14).map((e) => (
               <button key={e.conv} title={e.title} aria-label={e.title} className="relative rounded-md hover:opacity-80 transition-opacity" onClick={() => void openConv(e.conv)}>
                 <Avatar userid={e.avatarId} size={40} picB64={picFor(e.avatarId)} />
@@ -2737,10 +2755,10 @@ export default function App() {
               <>
                 <span className="font-display font-semibold text-[19px] flex-1 min-w-0 truncate">roat</span>
                 <div className="relative shrink-0">
-                  <button className="icon-btn" title="More actions" onClick={() => setShowTopMenu((v) => !v)}><FiMoreHorizontal size={18} /></button>
+                  <button className="icon-btn" title="More actions" aria-label="More actions" onClick={() => setShowTopMenu((v) => !v)}><FiMoreHorizontal size={18} /></button>
                   {showTopMenu && (
                     <>
-                      <div className="fixed inset-0 z-30" onClick={() => setShowTopMenu(false)} />
+                      <div aria-hidden="true" className="fixed inset-0 z-30" onClick={() => setShowTopMenu(false)} />
                       <div className="absolute right-0 top-11 z-40 w-48 bg-[#242424] rounded-md shadow-2xl ring-1 ring-white/10 p-1.5 flex flex-col">
                         <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setShowTopMenu(false); setModal("add"); }}><FiUserPlus size={15} /> Add person</button>
                         <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setShowTopMenu(false); setModal("group"); }}><FiUsers size={15} /> Create group</button>
@@ -2754,13 +2772,13 @@ export default function App() {
             ) : (
               <>
                 <span className="font-display font-semibold text-[19px] flex-1">roat</span>
-                <button className="icon-btn" title="Add person" onClick={() => setModal("add")}><FiUserPlus size={18} /></button>
-                <button className="icon-btn" title="Create group" onClick={() => setModal("group")}><FiUsers size={17} /></button>
-                <button className="icon-btn" title="Join by invite" onClick={() => { setInviteText(""); setInvitePreview(null); setModal("invite"); }}><FiPlus size={18} /></button>
-                <button className="icon-btn" title="Refresh mailbox" onClick={() => void act(async () => { await call("poll_now"); }, "Mailbox checked")}><FiRefreshCw size={16} /></button>
+                <button className="icon-btn" title="Add person" aria-label="Add person" onClick={() => setModal("add")}><FiUserPlus size={18} /></button>
+                <button className="icon-btn" title="Create group" aria-label="Create group" onClick={() => setModal("group")}><FiUsers size={17} /></button>
+                <button className="icon-btn" title="Join by invite" aria-label="Join by invite" onClick={() => { setInviteText(""); setInvitePreview(null); setModal("invite"); }}><FiPlus size={18} /></button>
+                <button className="icon-btn" title="Refresh mailbox" aria-label="Refresh mailbox" onClick={() => void act(async () => { await call("poll_now"); }, "Mailbox checked")}><FiRefreshCw size={16} /></button>
               </>
             )}
-            <button className="icon-btn" title="Settings" onClick={() => setModal("settings")}><FiSettings size={19} /></button>
+            <button className="icon-btn" title="Settings" aria-label="Settings" onClick={() => setModal("settings")}><FiSettings size={19} /></button>
           </div>
         )}
         {!sidebarCollapsed && (
@@ -2784,7 +2802,7 @@ export default function App() {
             <>
               <div className="flex items-center gap-2 px-3 pt-2 pb-1">
                 <span className="text-[11px] font-semibold text-[#a3a3a3] flex-1">Servers</span>
-                <button className="icon-btn !w-7 !h-7" title="New server" onClick={() => { setRackName(""); setRackMembers([]); setRackGroupsSel([]); setModal("rack"); }}><FiPlus size={15} /></button>
+                <button className="icon-btn !w-8 !h-8" title="New server" aria-label="New server" onClick={() => { setRackName(""); setRackMembers([]); setRackGroupsSel([]); setModal("rack"); }}><FiPlus size={15} /></button>
               </div>
               {racksSorted.map((rack) => {
                 const expanded = expandedRacks[rack.rack_id] !== false;
@@ -2801,7 +2819,7 @@ export default function App() {
                       {!rack.accepted && rack.members.includes(snap.userid ?? "") && (
                         <button className="btn-primary !py-0.5 !px-2.5 !text-[11px] shrink-0" disabled={busy} onClick={() => void act(async () => { await call("accept_rack", { rackId: rack.rack_id }); }, "Joined server")}>Join</button>
                       )}
-                      <button className="icon-btn !w-7 !h-7 shrink-0" title="Server info" onClick={() => openRackInfo(rack.rack_id)}><FiInfo size={15} /></button>
+                      <button className="icon-btn !w-8 !h-8 shrink-0" title="Server info" aria-label="Server info" onClick={() => openRackInfo(rack.rack_id)}><FiInfo size={15} /></button>
                     </div>
                     {expanded && rack.groups.map((rg, gi) => {
                       const known = groups.find((g) => g.group_id === rg.group_id);
@@ -2904,7 +2922,7 @@ export default function App() {
               <span className="text-[13px] font-semibold leading-tight truncate">{snap.display_name || "You"}</span>
               <button type="button" className="text-left text-[11px] text-[#a3a3a3] truncate hover:text-white transition-colors" title={nodeCount === 0 ? "Open Settings > Network to add a relay" : "Network settings"} onClick={() => openSettings("network")}>{nodeCount > 0 ? `${nodeCount} relay${nodeCount > 1 ? "s" : ""} configured` : "No relay configured — tap to add one"}{snap.outbox_len ? ` - ${snap.outbox_len} queued` : ""}</button>
             </div>
-            <button className="icon-btn" title="Share my card" onClick={() => void act(async () => { setCardText(await call<string>("export_card")); setModal("card"); })}><FiCopy size={16} /></button>
+            <button className="icon-btn" title="Share my card" aria-label="Share my card" onClick={() => void act(async () => { setCardText(await call<string>("export_card")); setModal("card"); })}><FiCopy size={16} /></button>
           </div>
         )}
 
@@ -2930,8 +2948,8 @@ export default function App() {
                 </span>
               </button>
               <span className="flex-1" />
-              <button className={`icon-btn ${showInfoPane ? "!bg-[#262626] !text-white" : ""}`} title="Toggle profile pane" onClick={() => { setInfoConv(selected); setShowInfoPane((v) => !v); setShowRackInfo(false); }}><FiUser size={18} /></button>
-              <button className="icon-btn" title="Search in conversation" onClick={() => setShowChatSearch((v) => !v)}><FiSearch size={18} /></button>
+              <button className={`icon-btn ${showInfoPane ? "!bg-[#262626] !text-white" : ""}`} title="Toggle profile pane" aria-label="Toggle profile pane" onClick={() => { setInfoConv(selected); setShowInfoPane((v) => !v); setShowRackInfo(false); }}><FiUser size={18} /></button>
+              <button className="icon-btn" title="Search in conversation" aria-label="Search in conversation" onClick={() => setShowChatSearch((v) => !v)}><FiSearch size={18} /></button>
               {selGroup && !selGroup.accepted && (
                 <button className="btn-primary" style={{ padding: "7px 14px" }} disabled={busy} onClick={() => void act(async () => { await call("accept_group", { groupId: selGroup.group_id }); }, "Joined group")}>Join group</button>
               )}
@@ -2964,8 +2982,8 @@ export default function App() {
                   <input aria-label="Search messages" className="field !bg-[#262626]" style={{ paddingLeft: 38 }} placeholder="Search messages" value={chatQuery} onChange={(e) => { setChatQuery(e.target.value); setChatSearchIdx(0); }} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); jumpToMatch(e.shiftKey ? -1 : 1); } else if (e.key === "Escape") { setShowChatSearch(false); setChatQuery(""); } }} autoFocus />
                 </div>
                 <span className="text-xs text-[#8a8a8a]">{chatQ ? (history.length ? `${chatSearchIdx + 1}/${history.length}` : "0/0") : ""}</span>
-                <button className="icon-btn !w-8 !h-8 text-sm" title="Previous match" disabled={!chatQ || history.length === 0} onClick={() => jumpToMatch(-1)}>↑</button>
-                <button className="icon-btn !w-8 !h-8 text-sm" title="Next match" disabled={!chatQ || history.length === 0} onClick={() => jumpToMatch(1)}>↓</button>
+                <button className="icon-btn !w-8 !h-8 text-sm" title="Previous match" aria-label="Previous match" disabled={!chatQ || history.length === 0} onClick={() => jumpToMatch(-1)}>↑</button>
+                <button className="icon-btn !w-8 !h-8 text-sm" title="Next match" aria-label="Next match" disabled={!chatQ || history.length === 0} onClick={() => jumpToMatch(1)}>↓</button>
                 <button type="button" aria-label="Close search" title="Close search" className="icon-btn" onClick={() => { setShowChatSearch(false); setChatQuery(""); }}><FiX size={17} /></button>
               </div>
             )}
@@ -3024,7 +3042,7 @@ export default function App() {
               {editMsg && (
                 <div className="flex items-center justify-between bg-[#1a1a1a] rounded-t-xl px-3.5 py-2 text-sm mb-0 border-b border-white/[0.04]">
                   <span className="text-[#d4d4d4] font-semibold">Edit message</span>
-                  <button type="button" aria-label="Cancel edit" title="Cancel edit" className="icon-btn !w-7 !h-7" onClick={() => { setEditMsg(null); setComposer(""); }}><FiX size={15} /></button>
+                  <button type="button" aria-label="Cancel edit" title="Cancel edit" className="icon-btn !w-8 !h-8" onClick={() => { setEditMsg(null); setComposer(""); }}><FiX size={15} /></button>
                 </div>
               )}
               {!editMsg && replyMsg && (
@@ -3033,13 +3051,13 @@ export default function App() {
                     <span className="block text-xs font-semibold text-[#d4d4d4]">{nameOf(replyMsg.from_userid)}</span>
                     <span className="block text-[13px] text-[#a3a3a3] truncate">{replyMsg.body || (replyMsg.file ? replyMsg.file.name : "")}</span>
                   </span>
-                  <button type="button" aria-label="Cancel reply" title="Cancel reply" className="icon-btn !w-7 !h-7 shrink-0" onClick={() => setReplyMsg(null)}><FiX size={15} /></button>
+                  <button type="button" aria-label="Cancel reply" title="Cancel reply" className="icon-btn !w-8 !h-8 shrink-0" onClick={() => setReplyMsg(null)}><FiX size={15} /></button>
                 </div>
               )}
               {pendingFiles.map((pf, pfIndex) => (
                 <div key={pfIndex} className="flex items-center justify-between bg-[#1a1a1a] rounded-t-xl px-3.5 py-2 mb-0 border-b border-white/[0.04]">
                   <span className="flex items-center gap-2 text-sm min-w-0">{pf.mime.startsWith("image/") ? <img src={dataUrl(pf.mime, pf.data_b64)} alt={pf.name} className="w-9 h-9 rounded object-cover shrink-0" /> : <FiFileText size={16} className="text-[#d4d4d4] shrink-0" />}<span className="truncate">{pf.name}</span><span className="text-[#8a8a8a] text-xs shrink-0">{fmtBytes(pf.size)}</span></span>
-                  <button type="button" aria-label="Remove attachment" title="Remove attachment" className="icon-btn !w-7 !h-7 shrink-0" onClick={() => setPendingFiles((v) => v.filter((_, i) => i !== pfIndex))}><FiX size={15} /></button>
+                  <button type="button" aria-label="Remove attachment" title="Remove attachment" className="icon-btn !w-8 !h-8 shrink-0" onClick={() => setPendingFiles((v) => v.filter((_, i) => i !== pfIndex))}><FiX size={15} /></button>
                 </div>
               ))}
 
@@ -3169,7 +3187,7 @@ export default function App() {
                     <span className="text-sm font-medium truncate flex-1">{previewEmoji ? `:${previewEmoji.nm.replace(/\s+/g, "_").toLowerCase()}:` : "Pick an emoji"}</span>
                     <div className="flex items-center gap-0.5 shrink-0">
                       {SKIN_TONES.map((t) => (
-                        <button key={t || "default"} title={t ? "Skin tone" : "Default skin tone"} onClick={() => { setSkinTone(t); try { localStorage.setItem("roat_skin_tone", t); } catch {} }} className={`w-6 h-6 rounded-full text-[14px] flex items-center justify-center transition-opacity hover:opacity-100 ${skinTone === t ? "ring-2 ring-white/70" : "opacity-60 hover:opacity-100"}`}>{"👋" + t}</button>
+                        <button key={t || "default"} title={t ? "Skin tone" : "Default skin tone"} aria-label={t ? "Skin tone" : "Default skin tone"} onClick={() => { setSkinTone(t); try { localStorage.setItem("roat_skin_tone", t); } catch {} }} className={`w-7 h-7 rounded-full text-[14px] flex items-center justify-center transition-opacity hover:opacity-100 ${skinTone === t ? "ring-2 ring-white/70" : "opacity-60 hover:opacity-100"}`}>{"👋" + t}</button>
                       ))}
                     </div>
                   </div>
@@ -3186,7 +3204,7 @@ export default function App() {
                 </div>
               ) : (
               <div className="flex items-end gap-1.5 bg-[#1a1a1a] rounded-md px-2 py-1.5 relative">
-                <button className="icon-btn shrink-0" title="Emoji" disabled={sending} onClick={() => { setShowEmoji((v) => !v); setShowGif(false); }}><FiSmile size={21} /></button>
+                <button className="icon-btn shrink-0" title="Emoji" aria-label="Emoji" disabled={sending} onClick={() => { setShowEmoji((v) => !v); setShowGif(false); }}><FiSmile size={21} /></button>
                 {gifEnabled && <button className="shrink-0 h-9 px-2 rounded-md text-[11px] font-semibold tracking-wide border border-white/25 text-[#a3a3a3] hover:text-white hover:border-white/50 transition-colors" title="GIFs" disabled={sending} onClick={() => { setShowGif((v) => !v); setShowEmoji(false); }}>GIF</button>}
                 <textarea
                   aria-label="Message"
@@ -3222,7 +3240,7 @@ export default function App() {
                   }}
                 />
                 <input ref={fileInputRef} type="file" multiple accept="image/*,audio/*,video/*,application/pdf,text/*,.zip,.gz" aria-label="Attach files" className="hidden" onChange={(e) => { void addFiles(e.target.files); e.target.value = ""; }} />
-                <button className="icon-btn shrink-0" title="Attach files (images compressed to 512 KB)" disabled={sending} onClick={() => fileInputRef.current?.click()}><FiPaperclip size={20} /></button>
+                <button className="icon-btn shrink-0" title="Attach files (images compressed to 512 KB)" aria-label="Attach files (images compressed to 512 KB)" disabled={sending} onClick={() => fileInputRef.current?.click()}><FiPaperclip size={20} /></button>
                 <button className="icon-btn shrink-0" title="Record voice note" aria-label="Record voice note" disabled={sending} onClick={() => void startRecording()}><FiMic size={19} /></button>
                 <button
                   className="send-btn shrink-0 w-11 h-11 rounded-md flex items-center justify-center transition-colors disabled:opacity-40"
@@ -3249,7 +3267,7 @@ export default function App() {
         )}
       </main>
       {showInfoPane && (infoGroup || infoContact) && (
-        <div className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => setShowInfoPane(false)}>
+        <div aria-hidden="true" className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => setShowInfoPane(false)}>
         <aside role="dialog" aria-modal="true" aria-label="Chat info" className="w-[520px] max-w-[96vw] max-h-[88vh] rounded-xl bg-[#1a1a1a] shadow-2xl ring-1 ring-white/[0.06] flex flex-col min-h-0 fade-in" onClick={(e) => e.stopPropagation()}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06] shrink-0">
             <span className="font-semibold text-sm">{infoGroup ? "Group info" : "User info"}</span>
@@ -3267,7 +3285,7 @@ export default function App() {
                   <>
                     <label className="text-[13px] font-semibold text-[#d4d4d4]">Group name</label>
                     <div className="flex gap-2">
-                      <input className="field flex-1" value={renameDraft} onChange={(e) => setRenameDraft(e.target.value)} />
+                      <input aria-label="Group name" className="field flex-1" value={renameDraft} onChange={(e) => setRenameDraft(e.target.value)} />
                       <button className="btn" disabled={!renameDraft.trim() || renameDraft === infoGroup.name || busy} onClick={() => void act(async () => { await call("rename_group", { groupId: infoGroup.group_id, name: renameDraft }); }, "Group renamed")}>Save</button>
                     </div>
                     {memberCandidates.length > 0 && (
@@ -3286,7 +3304,7 @@ export default function App() {
                       </>
                     )}
                     <label className="text-[13px] font-semibold text-[#d4d4d4]">Add by contact card</label>
-                    <textarea className="field font-mono !text-xs" rows={3} placeholder="Paste a contact card to add someone new" value={groupCardText} onChange={(e) => setGroupCardText(e.target.value)} onPaste={pasteCardHandler(setGroupCardText)} />
+                    <textarea className="field font-mono !text-xs" rows={3} aria-label="Paste a contact card to add someone new" placeholder="Paste a contact card to add someone new" value={groupCardText} onChange={(e) => setGroupCardText(e.target.value)} onPaste={pasteCardHandler(setGroupCardText)} />
                     <button className="btn self-start" disabled={!groupCardText.trim() || busy} onClick={() => void (async () => { try { setBusy(true); const r = await call<{ userid: string }>("add_contact", { card: groupCardText, name: "" }); await call("add_group_member", { groupId: infoGroup.group_id, userid: r.userid }); setGroupCardText(""); await refresh(); showToast("Member added"); } catch (e) { setError(String(e)); } finally { setBusy(false); } })()}>Add from card</button>
                     <button className="btn self-start" disabled={busy} onClick={() => void act(async () => { const code = await call<string>("export_invite", { kind: "group", id: infoGroup.group_id }); await copyText(code, "Group invite copied"); })}>Copy invite</button>
                   </>
@@ -3304,7 +3322,7 @@ export default function App() {
                       {infoGroup.owner_userid === snap.userid && uid !== snap.userid && (removeFor === uid ? (
                         <button className="btn !py-1 !px-2.5 !text-xs !bg-[#5c2323] !text-[#ffb4a8] shrink-0" title="Tap again to confirm removal" onClick={(ev) => { ev.stopPropagation(); void act(async () => { await call("remove_group_member", { groupId: infoGroup.group_id, userid: uid }); setRemoveFor(null); }, "Member removed"); }}>Remove?</button>
                       ) : (
-                        <button className="icon-btn !w-8 !h-8 hover:!text-red-300 shrink-0" title="Remove member" onClick={(ev) => { ev.stopPropagation(); setRemoveFor(uid); }}><FiX size={15} /></button>
+                        <button className="icon-btn !w-8 !h-8 hover:!text-red-300 shrink-0" title="Remove member" aria-label="Remove member" onClick={(ev) => { ev.stopPropagation(); setRemoveFor(uid); }}><FiX size={15} /></button>
                       ))}
                     </div>
                   ))}
@@ -3379,7 +3397,7 @@ export default function App() {
 
 
       {showSwitcher && (
-        <div className="fixed inset-0 bg-black/70 fade-in flex items-start justify-center z-[60] p-4 pt-[10vh]" onClick={() => setShowSwitcher(false)}>
+        <div aria-hidden="true" className="fixed inset-0 bg-black/70 fade-in flex items-start justify-center z-[60] p-4 pt-[10vh]" onClick={() => setShowSwitcher(false)}>
           <div role="dialog" aria-modal="true" aria-label="Quick switcher" className="w-[560px] max-w-[94vw] bg-[#262626] rounded-xl shadow-2xl ring-1 ring-white/10 p-3 flex flex-col gap-2 fade-up" onClick={(e) => e.stopPropagation()}>
             <div className="relative">
               <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#a3a3a3] pointer-events-none"><FiSearch size={16} /></span>
@@ -3458,9 +3476,9 @@ export default function App() {
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Accent color</label>
                 <div className="flex items-center gap-2.5 flex-wrap">
                   {ACCENT_PRESETS.map((p) => (
-                    <button key={p.id} title={p.name} onClick={() => { setAccentPresetId(p.id); setAccentCustom(""); }} className={`w-9 h-9 rounded-full ${!accentCustom && accentPresetId === p.id ? "ring-2 ring-white/80 ring-offset-2 ring-offset-[#1a1a1a]" : ""}`} style={{ background: p.accent }} />
+                    <button key={p.id} title={p.name} aria-label={p.name} onClick={() => { setAccentPresetId(p.id); setAccentCustom(""); }} className={`w-9 h-9 rounded-full ${!accentCustom && accentPresetId === p.id ? "ring-2 ring-white/80 ring-offset-2 ring-offset-[#1a1a1a]" : ""}`} style={{ background: p.accent }} />
                   ))}
-                  <label className="flex items-center gap-2 text-sm cursor-pointer ml-1"><input type="color" title="Custom accent" value={accentCustom || "#38bdf8"} onChange={(e) => setAccentCustom(e.target.value)} className="w-9 h-9 rounded-full cursor-pointer bg-transparent border border-white/20 p-0.5" /> Custom</label>
+                  <label className="flex items-center gap-2 text-sm cursor-pointer ml-1"><input type="color" title="Custom accent" aria-label="Custom accent" value={accentCustom || "#38bdf8"} onChange={(e) => setAccentCustom(e.target.value)} className="w-9 h-9 rounded-full cursor-pointer bg-transparent border border-white/20 p-0.5" /> Custom</label>
                 </div>
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Chat wallpaper</label>
                 <div className="flex bg-[#111111] rounded-md p-0.5 self-start flex-wrap">
@@ -3482,10 +3500,10 @@ export default function App() {
                 <h2 className="font-display font-semibold text-[22px] m-0">Connect to the network</h2>
                 <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Relay nodes store your sealed mailboxes; hubs list live nodes. Comma-separate multiple nodes.</p>
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Relay node(s)</label>
-                <input className="field font-mono !text-[13px]" placeholder="host:port or https://relay.example.workers.dev" value={wizardNode} onChange={(e) => setWizardNode(e.target.value)} />
+                <input className="field font-mono !text-[13px]" aria-label="Relay node address" placeholder="host:port or https://relay.example.workers.dev" value={wizardNode} onChange={(e) => setWizardNode(e.target.value)} />
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Hub directory</label>
-                <input className="field font-mono !text-[13px]" placeholder="hub.example:4002" value={wizardHubAddr} onChange={(e) => setWizardHubAddr(e.target.value)} />
-                <input className="field font-mono !text-[13px]" placeholder="Hub fingerprint (recommended)" value={wizardHubFp} onChange={(e) => setWizardHubFp(e.target.value)} />
+                <input className="field font-mono !text-[13px]" aria-label="Hub address" placeholder="hub.example:4002" value={wizardHubAddr} onChange={(e) => setWizardHubAddr(e.target.value)} />
+                <input className="field font-mono !text-[13px]" aria-label="Hub fingerprint (recommended)" placeholder="Hub fingerprint (recommended)" value={wizardHubFp} onChange={(e) => setWizardHubFp(e.target.value)} />
                 <div className="flex gap-2 items-center">
                   <button className="btn-ghost" onClick={() => setSetupReplayStage(0)}>Back</button>
                   <span className="flex-1" />
@@ -3517,7 +3535,7 @@ export default function App() {
       )}
 
       {showRackInfo && infoRackState && (
-        <div className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => setShowRackInfo(false)}>
+        <div aria-hidden="true" className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => setShowRackInfo(false)}>
         <aside role="dialog" aria-modal="true" aria-label="Server info" className="w-[560px] max-w-[96vw] max-h-[88vh] rounded-xl bg-[#1a1a1a] shadow-2xl ring-1 ring-white/[0.06] flex flex-col min-h-0 fade-in" onClick={(e) => e.stopPropagation()}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06] shrink-0">
             <span className="font-semibold text-sm">Server info</span>
@@ -3540,11 +3558,11 @@ export default function App() {
               <>
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Server name</label>
                 <div className="flex gap-2">
-                  <input className="field flex-1" value={rackNameDraft} onChange={(e) => setRackNameDraft(e.target.value)} />
+                  <input aria-label="Server name" className="field flex-1" value={rackNameDraft} onChange={(e) => setRackNameDraft(e.target.value)} />
                   <button className="btn" disabled={!rackNameDraft.trim() || rackNameDraft === infoRackState.name || busy} onClick={() => void act(async () => { await call("rename_rack", { rackId: infoRackState.rack_id, name: rackNameDraft }); }, "Server renamed")}>Save</button>
                 </div>
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Description</label>
-                <textarea className="field" rows={2} placeholder="What is this server about?" value={rackDescDraft} onChange={(e) => setRackDescDraft(e.target.value)} />
+                <textarea className="field" rows={2} aria-label="Server description" placeholder="What is this server about?" value={rackDescDraft} onChange={(e) => setRackDescDraft(e.target.value)} />
                 <div className="flex items-center gap-2">
                   <button className="btn !py-1.5 !text-sm" disabled={busy} onClick={() => rackPicInputRef.current?.click()}>Upload picture</button>
                   {rackPicDraft && <span className="text-xs text-[#a3a3a3]">New picture selected</span>}
@@ -3571,14 +3589,14 @@ export default function App() {
                       {gu > 0 && <span className="badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-semibold flex items-center justify-center shrink-0">{gu}</span>}
                     </button>
                     {infoRackState.owner_userid === snap.userid && (<>
-                      <button className="icon-btn !w-7 !h-7 shrink-0" title="Move up" disabled={gi === 0 || busy} onClick={() => void act(async () => { await call("move_group_in_rack", { rackId: infoRackState.rack_id, groupId: rg.group_id, up: true }); })}>↑</button>
-                      <button className="icon-btn !w-7 !h-7 shrink-0" title="Move down" disabled={gi === infoRackState.groups.length - 1 || busy} onClick={() => void act(async () => { await call("move_group_in_rack", { rackId: infoRackState.rack_id, groupId: rg.group_id, up: false }); })}>↓</button>
+                      <button className="icon-btn !w-8 !h-8 shrink-0" title="Move up" aria-label="Move up" disabled={gi === 0 || busy} onClick={() => void act(async () => { await call("move_group_in_rack", { rackId: infoRackState.rack_id, groupId: rg.group_id, up: true }); })}>↑</button>
+                      <button className="icon-btn !w-8 !h-8 shrink-0" title="Move down" aria-label="Move down" disabled={gi === infoRackState.groups.length - 1 || busy} onClick={() => void act(async () => { await call("move_group_in_rack", { rackId: infoRackState.rack_id, groupId: rg.group_id, up: false }); })}>↓</button>
                       <input key={rg.category ?? ""} defaultValue={rg.category ?? ""} placeholder="Category" aria-label="Channel category" className="field !w-24 !py-1 !text-xs shrink-0" onBlur={(e) => { const v = e.target.value.trim(); if (v !== (rg.category ?? "")) void act(async () => { await call("set_group_category", { rackId: infoRackState.rack_id, groupId: rg.group_id, category: v }); }, "Category saved"); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
-                      <button className="icon-btn !w-7 !h-7 shrink-0" title={infoRackState.default_group_id === rg.group_id ? "Remove as default channel" : "Make default channel"} aria-label="Toggle default channel" style={infoRackState.default_group_id === rg.group_id ? { color: "var(--accent)" } : undefined} onClick={() => void act(async () => { await call("set_default_channel", { rackId: infoRackState.rack_id, groupId: infoRackState.default_group_id === rg.group_id ? "" : rg.group_id }); }, "Default channel updated")}>★</button>
+                      <button className="icon-btn !w-8 !h-8 shrink-0" title={infoRackState.default_group_id === rg.group_id ? "Remove as default channel" : "Make default channel"} aria-label="Toggle default channel" style={infoRackState.default_group_id === rg.group_id ? { color: "var(--accent)" } : undefined} onClick={() => void act(async () => { await call("set_default_channel", { rackId: infoRackState.rack_id, groupId: infoRackState.default_group_id === rg.group_id ? "" : rg.group_id }); }, "Default channel updated")}>★</button>
                       {rackRemoveArm === rg.group_id ? (
                         <button className="btn !py-1 !px-2.5 !text-xs !bg-[#5c2323] !text-[#ffb4a8] shrink-0" disabled={busy} onClick={() => void act(async () => { await call("remove_group_from_rack", { rackId: infoRackState.rack_id, groupId: rg.group_id }); setRackRemoveArm(null); }, "Channel removed from server")}>Remove?</button>
                       ) : (
-                        <button className="icon-btn !w-7 !h-7 shrink-0 hover:!text-red-300" title="Remove from rack" onClick={() => setRackRemoveArm(rg.group_id)}><FiX size={14} /></button>
+                        <button className="icon-btn !w-8 !h-8 shrink-0 hover:!text-red-300" title="Remove from rack" aria-label="Remove from rack" onClick={() => setRackRemoveArm(rg.group_id)}><FiX size={14} /></button>
                       )}
                     </>)}
                   </div>
@@ -3614,7 +3632,7 @@ export default function App() {
                   {infoRackState.owner_userid === snap.userid && uid !== snap.userid && (rackMemberRemoveArm === uid ? (
                     <button className="btn !py-1 !px-2.5 !text-xs !bg-[#5c2323] !text-[#ffb4a8] shrink-0" disabled={busy} onClick={(e) => { e.stopPropagation(); void act(async () => { await call("remove_rack_member", { rackId: infoRackState.rack_id, userid: uid }); setRackMemberRemoveArm(null); }, "Member removed"); }}>Remove?</button>
                   ) : (
-                    <button className="icon-btn !w-8 !h-8 shrink-0 hover:!text-red-300" title="Remove member" onClick={(e) => { e.stopPropagation(); setRackMemberRemoveArm(uid); }}><FiX size={15} /></button>
+                    <button className="icon-btn !w-8 !h-8 shrink-0 hover:!text-red-300" title="Remove member" aria-label="Remove member" onClick={(e) => { e.stopPropagation(); setRackMemberRemoveArm(uid); }}><FiX size={15} /></button>
                   ))}
                 </div>
               ))}
@@ -3633,7 +3651,7 @@ export default function App() {
                 </div>
                 <button className="btn self-start" disabled={!rackMemberSel.length || busy} onClick={() => void act(async () => { const ids = [...rackMemberSel]; for (const uid of ids) await call("add_rack_member", { rackId: infoRackState.rack_id, userid: uid }); setRackMemberSel([]); }, "Member(s) added")}>Add selected{rackMemberSel.length ? ` (${rackMemberSel.length})` : ""}</button>
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Invite by contact card</label>
-                <textarea className="field font-mono !text-xs" rows={3} placeholder="Paste a contact card to invite someone new" value={rackCardText} onChange={(e) => setRackCardText(e.target.value)} onPaste={pasteCardHandler(setRackCardText)} />
+                <textarea className="field font-mono !text-xs" rows={3} aria-label="Paste a contact card to invite someone new" placeholder="Paste a contact card to invite someone new" value={rackCardText} onChange={(e) => setRackCardText(e.target.value)} onPaste={pasteCardHandler(setRackCardText)} />
                 <button className="btn self-start" disabled={!rackCardText.trim() || busy} onClick={() => void (async () => { try { setBusy(true); const r = await call<{ userid: string }>("add_contact", { card: rackCardText, name: "" }); await call("add_rack_member", { rackId: infoRackState.rack_id, userid: r.userid }); setRackCardText(""); await refresh(); showToast("Member invited"); } catch (e) { setError(String(e)); } finally { setBusy(false); } })()}>Invite from card</button>
                 <button className="btn self-start" disabled={busy} onClick={() => void act(async () => { const code = await call<string>("export_invite", { kind: "rack", id: infoRackState.rack_id }); await copyText(code, "Server invite copied"); })}>Copy invite</button>
               </>
@@ -3666,7 +3684,7 @@ export default function App() {
       )}
 
       {modal && (
-        <div className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => { setModal(null); setGroupForRack(null); }}>
+        <div aria-hidden="true" className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => { setModal(null); setGroupForRack(null); }}>
           <div role="dialog" aria-modal="true" aria-label={modal === "settings" ? "Settings" : modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "group" ? "Create group" : modal === "forward" ? "Forward message" : modal === "profile" ? "Profile" : modal === "rack" ? "New server" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : modal === "invite" ? "Join by invite" : "Dialog"} className={`${modal === "settings" ? "w-[1080px] h-[760px] overflow-hidden roat-settings" : "w-[480px] overflow-y-auto"} max-w-[96vw] max-h-[94vh] rounded-xl bg-[#1a1a1a] p-6 shadow-2xl ring-1 ring-white/[0.06] flex flex-col gap-3 fade-in`} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h3 className="font-display font-semibold text-[19px] m-0">
@@ -3687,7 +3705,7 @@ export default function App() {
                   <p className="text-[#8a8a8a] text-xs m-0 leading-relaxed max-w-[240px]">Scan to compare user IDs out-of-band. The card text below carries your keys.</p>
                 </div>
                 <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Share the card and the other person adds you. The QR carries your user ID for out-of-band comparison; the card text carries your keys.</p>
-                <textarea className="field font-mono !text-xs" readOnly value={cardText} rows={6} />
+                <textarea aria-label="Your contact card" className="field font-mono !text-xs" readOnly value={cardText} rows={6} />
                 <div className="flex gap-2">
                   <button className="btn-primary flex-1" onClick={() => { void copyText(cardText, "Contact card copied"); }}>
                     <FiCopy size={15} /> Copy card
@@ -3702,7 +3720,7 @@ export default function App() {
             {modal === "rack" && (
               <>
                 <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">A server organizes your groups like channels. You're the server owner: only you edit the server, its channels list and its members.</p>
-                <input className="field" placeholder="Server name" value={rackName} onChange={(e) => setRackName(e.target.value)} autoFocus />
+                <input className="field" aria-label="Server name" placeholder="Server name" value={rackName} onChange={(e) => setRackName(e.target.value)} autoFocus />
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Members (optional)</label>
                 <div className="flex flex-col gap-0.5 max-h-40 overflow-y-auto">
                   {contacts.map((c) => (
@@ -3880,7 +3898,7 @@ export default function App() {
               <>
                 <p className="text-sm m-0 leading-relaxed text-[#8a8a8a]">Add a relay node by address. It will store sealed mailboxes for you and your contacts.</p>
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Node address (host:port or https://…)</label>
-                <input className="field font-mono !text-[13px]" placeholder="203.0.113.7:4001 or https://relay.example.workers.dev" value={nodeAddrInput} onChange={(e) => setNodeAddrInput(e.target.value)} autoFocus />
+                <input className="field font-mono !text-[13px]" aria-label="Relay node address" placeholder="203.0.113.7:4001 or https://relay.example.workers.dev" value={nodeAddrInput} onChange={(e) => setNodeAddrInput(e.target.value)} autoFocus />
                 <button className="btn-primary" disabled={!nodeAddrInput.trim() || busy} onClick={() => void act(async () => { await call("set_relays", { addrsCsv: [...(snap.nodes ?? []), nodeAddrInput.trim()].join(",") }); setNodeAddrInput(""); setModal(null); }, "Node added")}>Add node</button>
               </>
             )}
@@ -3888,9 +3906,9 @@ export default function App() {
               <>
                 <p className="text-sm m-0 leading-relaxed text-[#8a8a8a]">Add a hub directory by address and fingerprint. The hub must prove its key on every reply.</p>
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Hub address (host:port)</label>
-                <input className="field font-mono !text-[13px]" placeholder="hub.example:4002" value={hubAddrInput} onChange={(e) => setHubAddrInput(e.target.value)} autoFocus />
+                <input className="field font-mono !text-[13px]" aria-label="Hub address" placeholder="hub.example:4002" value={hubAddrInput} onChange={(e) => setHubAddrInput(e.target.value)} autoFocus />
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Fingerprint</label>
-                <input className="field font-mono !text-[13px]" placeholder="Hub pubkey fingerprint (recommended)" value={hubFpInput} onChange={(e) => setHubFpInput(e.target.value)} />
+                <input className="field font-mono !text-[13px]" aria-label="Hub pubkey fingerprint (recommended)" placeholder="Hub pubkey fingerprint (recommended)" value={hubFpInput} onChange={(e) => setHubFpInput(e.target.value)} />
                 <p className="text-[#a3a3a3] text-xs m-0">Shown as hub_id in the hub log. Leave empty to accept any hub key (less safe).</p>
                 <button className="btn-primary" disabled={!hubAddrInput.trim() || busy} onClick={() => void act(async () => { const entry = hubFpInput.trim() ? `${hubAddrInput.trim()}@${hubFpInput.trim()}` : hubAddrInput.trim(); await call("set_hubs", { csv: [...(snap.hubs ?? []), entry].join(",") }); setHubAddrInput(""); setHubFpInput(""); setModal(null); }, "Hub added, directory refreshed")}>Save hub</button>
               </>
@@ -3926,7 +3944,7 @@ export default function App() {
                 <div className="bg-[#262626] rounded-lg p-4 flex flex-col gap-3 ring-1 ring-white/[0.05]">
                 {settingsTab === "general" && (<>
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Display name</label>
-                <input className="field" value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} placeholder="Your name" />
+                <input className="field" value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} aria-label="Your name" placeholder="Your name" />
                 <button className="btn self-start" disabled={busy} onClick={() => void act(async () => { await call("set_display_name", { name: nameDraft }); }, "Name saved")}>Save name</button>
                 <div className="h-px bg-white/[0.06]" />
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Profile picture</label>
@@ -3960,11 +3978,11 @@ export default function App() {
                         <span className={`w-3 h-3 rounded-[4px] shrink-0 ${dotCls}`} title={dotTitle} aria-label={dotTitle} />
                         <span className="text-[11px] font-semibold tracking-wide bg-white/10 rounded px-1.5 py-0.5">NODE</span>
                         <span className="flex-1" />
-                        <button className="icon-btn !w-6 !h-6" title="Copy node address" onClick={() => void copyText(addr, "Node address copied")}><FiCopy size={12} /></button>
+                        <button className="icon-btn !w-6 !h-6" title="Copy node address" aria-label="Copy node address" onClick={() => void copyText(addr, "Node address copied")}><FiCopy size={12} /></button>
                         {nodeRemoveArm === addr ? (
                           <button className="btn !py-0.5 !px-2 !text-[11px] !bg-[#5c2323] !text-[#ffb4a8] shrink-0" onClick={() => { setNodeRemoveArm(null); void act(async () => { await call("set_relays", { addrsCsv: (snap.nodes ?? []).filter((a) => a !== addr).join(",") }); }); }}>Remove?</button>
                         ) : (
-                          <button className="icon-btn !w-6 !h-6" title="Remove node" onClick={() => setNodeRemoveArm(addr)}><FiX size={13} /></button>
+                          <button className="icon-btn !w-6 !h-6" title="Remove node" aria-label="Remove node" onClick={() => setNodeRemoveArm(addr)}><FiX size={13} /></button>
                         )}
                       </div>
                       <span className="font-mono text-xs break-all">{addr}</span>
@@ -3990,11 +4008,11 @@ export default function App() {
                         <div className="flex items-center gap-2">
                           <span className="text-[11px] font-semibold tracking-wide bg-white/10 rounded px-1.5 py-0.5">HUB</span>
                           <span className="flex-1" />
-                          <button className="icon-btn !w-6 !h-6" title="Copy hub address + fingerprint" onClick={() => void copyText(h, "Hub copied")}><FiCopy size={12} /></button>
+                          <button className="icon-btn !w-6 !h-6" title="Copy hub address + fingerprint" aria-label="Copy hub address + fingerprint" onClick={() => void copyText(h, "Hub copied")}><FiCopy size={12} /></button>
                           {nodeRemoveArm === `hub:${h}` ? (
                             <button className="btn !py-0.5 !px-2 !text-[11px] !bg-[#5c2323] !text-[#ffb4a8] shrink-0" onClick={() => { setNodeRemoveArm(null); void act(async () => { await call("set_hubs", { csv: (snap.hubs ?? []).filter((x) => x !== h).join(",") }); }); }}>Remove?</button>
                           ) : (
-                            <button className="icon-btn !w-6 !h-6" title="Remove hub" onClick={() => setNodeRemoveArm(`hub:${h}`)}><FiX size={13} /></button>
+                            <button className="icon-btn !w-6 !h-6" title="Remove hub" aria-label="Remove hub" onClick={() => setNodeRemoveArm(`hub:${h}`)}><FiX size={13} /></button>
                           )}
                         </div>
                         <span className="font-mono text-xs break-all">{addr}</span>
@@ -4101,16 +4119,16 @@ export default function App() {
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
                   <div><p className="text-sm font-semibold m-0">Low-end mode</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Disables animations/effects on weaker devices (auto-on for ≤2-core devices)</p></div>
-                  <Toggle on={lowEnd} onChange={setLowEnd} />
+                  <Toggle on={lowEnd} onChange={setLowEnd} label="Low-end mode" />
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
                   <div><p className="text-sm font-semibold m-0">Accent color</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Primary buttons, badges and your bubbles</p></div>
                   <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
                     {ACCENT_PRESETS.map((p) => (
-                      <button key={p.id} title={p.name} onClick={() => { setAccentPresetId(p.id); setAccentCustom(""); }} className={`w-8 h-8 rounded-full ${!accentCustom && accentPresetId === p.id ? "ring-2 ring-white/70 ring-offset-2 ring-offset-[#262626]" : ""}`} style={{ background: p.accent }} />
+                      <button key={p.id} title={p.name} aria-label={p.name} onClick={() => { setAccentPresetId(p.id); setAccentCustom(""); }} className={`w-8 h-8 rounded-full ${!accentCustom && accentPresetId === p.id ? "ring-2 ring-white/70 ring-offset-2 ring-offset-[#262626]" : ""}`} style={{ background: p.accent }} />
                     ))}
-                    <input type="color" title="Custom accent" value={accentCustom || "#38bdf8"} onChange={(e) => setAccentCustom(e.target.value)} className="w-8 h-8 rounded-full cursor-pointer bg-transparent border border-white/20 p-0.5" />
+                    <input type="color" title="Custom accent" aria-label="Custom accent" value={accentCustom || "#38bdf8"} onChange={(e) => setAccentCustom(e.target.value)} className="w-8 h-8 rounded-full cursor-pointer bg-transparent border border-white/20 p-0.5" />
                   </div>
                 </div>
                 <div className="h-px bg-white/[0.06]" />
@@ -4119,23 +4137,23 @@ export default function App() {
                 </div>
                 <div className="flex gap-2">
                   <button className="btn !py-1.5 !text-sm shrink-0" onClick={exportAppearance}>Copy code</button>
-                  <input className="field font-mono !text-xs flex-1 min-w-0" placeholder="Paste a code to import" value={appearanceCode} onChange={(e) => setAppearanceCode(e.target.value)} />
+                  <input className="field font-mono !text-xs flex-1 min-w-0" aria-label="Paste a code to import" placeholder="Paste a code to import" value={appearanceCode} onChange={(e) => setAppearanceCode(e.target.value)} />
                   <button className="btn !py-1.5 !text-sm shrink-0" disabled={!appearanceCode.trim()} onClick={importAppearance}>Import</button>
                 </div>
                 </>)}
                 {settingsTab === "notifications" && (<>
                 <div className="flex items-center justify-between gap-4 py-1">
                   <div><p className="text-sm font-semibold m-0">Enable notifications</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Desktop alerts for incoming messages and friend requests</p></div>
-                  <Toggle on={notifEnabled} onChange={setNotifEnabled} />
+                  <Toggle on={notifEnabled} onChange={setNotifEnabled} label="Enable notifications" />
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
                   <div><p className="text-sm font-semibold m-0">Show message previews</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Include message text in alerts (off = generic “New message”)</p></div>
-                  <Toggle on={notifPreview} onChange={setNotifPreview} />
+                  <Toggle on={notifPreview} onChange={setNotifPreview} label="Show message previews" />
                 </div>
                 <div className="flex items-center justify-between gap-4 py-1">
                   <div><p className="text-sm font-semibold m-0">Notification sound</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Soft pop when a message arrives</p></div>
-                  <Toggle on={notifSound} onChange={setNotifSound} />
+                  <Toggle on={notifSound} onChange={setNotifSound} label="Notification sound" />
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Notifications are skipped while you're viewing that chat with roat focused. @mentions are flagged in the alert.</p>
@@ -4144,7 +4162,7 @@ export default function App() {
                 {settingsTab === "gifs" && (<>
                 <div className="flex items-center justify-between gap-4 py-1">
                   <div><p className="text-sm font-semibold m-0">Enable GIF picker</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Adds a GIF button to the composer</p></div>
-                  <Toggle on={gifEnabled} onChange={setGifEnabled} />
+                  <Toggle on={gifEnabled} onChange={setGifEnabled} label="Enable GIF picker" />
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
@@ -4157,7 +4175,7 @@ export default function App() {
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">API key</label>
-                <input className="field font-mono !text-[13px]" type="password" autoComplete="off" placeholder={gifProvider === "klippy" ? "Klippy API key" : "GIPHY API key"} value={gifApiKey} onChange={(e) => setGifApiKey(e.target.value)} />
+                <input className="field font-mono !text-[13px]" type="password" autoComplete="off" aria-label="GIF API key" placeholder={gifProvider === "klippy" ? "Klippy API key" : "GIPHY API key"} value={gifApiKey} onChange={(e) => setGifApiKey(e.target.value)} />
                 <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">
                   Stored only on this device and sent only to {gifProvider === "klippy" ? "Klippy" : "GIPHY"} when you search. Get a free key:{" "}
                   <a href="https://developers.giphy.com" target="_blank" rel="noreferrer noopener" className="md-link">GIPHY</a>
@@ -4173,7 +4191,7 @@ export default function App() {
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Favorite GIFs</label>
                 <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Saved on this device — usable in the picker anytime, no API key needed. Star a search result to save it here, or add a direct GIF/image URL:</p>
                 <div className="flex gap-2">
-                  <input className="field font-mono !text-xs flex-1 min-w-0" placeholder="https://…/fun.gif" value={favGifUrl} onChange={(e) => setFavGifUrl(e.target.value)} />
+                  <input className="field font-mono !text-xs flex-1 min-w-0" aria-label="Favorite GIF URL" placeholder="https://…/fun.gif" value={favGifUrl} onChange={(e) => setFavGifUrl(e.target.value)} />
                   <button className="btn !py-1.5 !text-sm shrink-0" disabled={!favGifUrl.trim()} onClick={() => { const u = favGifUrl.trim(); if (mediaKind(u) !== "image") { showToast("Paste a direct GIF/image URL"); return; } toggleFavGif({ full: u, preview: u, title: "Favorite" }); setFavGifUrl(""); showToast("Saved to favorites"); }}>Add</button>
                 </div>
                 {favGifs.length > 0 && (
@@ -4200,24 +4218,24 @@ export default function App() {
                 <div className="flex items-center justify-between gap-4 py-1">
                   <div><p className="text-sm font-semibold m-0">Chat background</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Custom color behind messages (off = theme default)</p></div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <input type="color" title="Chat background color" value={chatBg || "#1a1a1a"} onChange={(e) => setChatBg(e.target.value)} className="w-9 h-9 rounded-md cursor-pointer bg-transparent border border-white/15 p-0.5" />
+                    <input type="color" title="Chat background color" aria-label="Chat background color" value={chatBg || "#1a1a1a"} onChange={(e) => setChatBg(e.target.value)} className="w-9 h-9 rounded-md cursor-pointer bg-transparent border border-white/15 p-0.5" />
                     {chatBg && <button className="btn !py-1 !px-2.5 !text-xs" onClick={() => setChatBg("")}>Reset</button>}
                   </div>
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
                   <div><p className="text-sm font-semibold m-0">Compact density</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Tighter chat list and bubbles</p></div>
-                  <Toggle on={densityCompact} onChange={setDensityCompact} />
+                  <Toggle on={densityCompact} onChange={setDensityCompact} label="Compact density" />
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
                   <div><p className="text-sm font-semibold m-0">Delivery status</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Ticks and Sent/Delivered/Read labels on your messages</p></div>
-                  <Toggle on={showStatus} onChange={setShowStatus} />
+                  <Toggle on={showStatus} onChange={setShowStatus} label="Delivery status" />
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
                   <div><p className="text-sm font-semibold m-0">Hide message previews</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Privacy: incoming previews in the chat list show “Message hidden”</p></div>
-                  <Toggle on={hidePreviews} onChange={setHidePreviews} />
+                  <Toggle on={hidePreviews} onChange={setHidePreviews} label="Hide message previews" />
                 </div>
                 </>)}
                 {settingsTab === "lock" && (<>
@@ -4225,16 +4243,16 @@ export default function App() {
                 <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Optional PIN for this device screen only. Your identity stays sealed by your recovery phrase underneath, and this device still unlocks automatically after a restart until the PIN was enabled.</p>
                 {!snap.lock_enabled ? (
                   <>
-                    <input className="field" type="password" placeholder="New PIN (4+ characters)" value={pinNew} onChange={(e) => setPinNew(e.target.value)} />
-                    <input className="field" type="password" placeholder="Repeat PIN" value={pinConfirm} onChange={(e) => setPinConfirm(e.target.value)} />
+                    <input className="field" type="password" aria-label="New PIN" placeholder="New PIN (4+ characters)" value={pinNew} onChange={(e) => setPinNew(e.target.value)} />
+                    <input className="field" type="password" aria-label="Repeat PIN" placeholder="Repeat PIN" value={pinConfirm} onChange={(e) => setPinConfirm(e.target.value)} />
                     <button className="btn self-start" disabled={busy || pinNew.length < 4 || pinNew !== pinConfirm}
                       onClick={() => void act(async () => { await call("set_lock_pin", { pin: pinNew, currentPin: null }); setPinNew(""); setPinConfirm(""); }, "App lock enabled")}>Enable app lock</button>
                   </>
                 ) : (
                   <>
-                    <input className="field" type="password" placeholder="Current PIN" value={pinCurrent} onChange={(e) => setPinCurrent(e.target.value)} />
-                    <input className="field" type="password" placeholder="New PIN (leave blank to keep)" value={pinNew} onChange={(e) => setPinNew(e.target.value)} />
-                    <input className="field" type="password" placeholder="Repeat new PIN" value={pinConfirm} onChange={(e) => setPinConfirm(e.target.value)} />
+                    <input className="field" type="password" aria-label="Current PIN" placeholder="Current PIN" value={pinCurrent} onChange={(e) => setPinCurrent(e.target.value)} />
+                    <input className="field" type="password" aria-label="New PIN" placeholder="New PIN (leave blank to keep)" value={pinNew} onChange={(e) => setPinNew(e.target.value)} />
+                    <input className="field" type="password" aria-label="Repeat new PIN" placeholder="Repeat new PIN" value={pinConfirm} onChange={(e) => setPinConfirm(e.target.value)} />
                     <div className="flex gap-2">
                       <button className="btn" disabled={busy || pinNew.length < 4 || pinNew !== pinConfirm}
                         onClick={() => void act(async () => { await call("set_lock_pin", { pin: pinNew, currentPin: pinCurrent }); setPinNew(""); setPinConfirm(""); setPinCurrent(""); }, "PIN changed")}>Change PIN</button>
@@ -4242,7 +4260,7 @@ export default function App() {
                         onClick={() => void act(async () => { await call("remove_lock_pin", { currentPin: pinCurrent }); setPinCurrent(""); }, "App lock removed")}>Remove lock</button>
                     </div>
                     <label className="text-[13px] font-semibold text-[#d4d4d4]">Auto-lock after inactivity</label>
-                    <select className="field" style={{ colorScheme: resolvedTheme === "light" ? "light" : "dark" }} value={String(snap.lock_timeout_sec ?? 0)}
+                    <select aria-label="Auto-lock after inactivity" className="field" style={{ colorScheme: resolvedTheme === "light" ? "light" : "dark" }} value={String(snap.lock_timeout_sec ?? 0)}
                       onChange={(e) => void act(async () => { await call("set_lock_timeout", { sec: Number(e.target.value) }); })}>
                       <option value="0">Never</option>
                       <option value="60">1 minute</option>
@@ -4284,15 +4302,15 @@ export default function App() {
                   <img src="/logo.png" alt="roat logo" className="w-20 h-20 rounded-md shadow-lg select-none" />
                   <p className="font-display font-semibold text-[26px] m-0">roat</p>
                   <p className="text-[#8a8a8a] text-sm text-center m-0 max-w-[340px] leading-relaxed">Seed-only decentralized messenger with xsro-sealed messages and relay mailboxes. Version {appVersion || "0.1.0"}</p>
-                  <p className="text-[#666666] text-[11px] m-0">Interface designed with LavUIX</p>
+                  <p className="text-[#8a8a8a] text-[11px] m-0">Interface designed with LavUIX</p>
                   <button className="btn !py-1.5 !text-sm" onClick={() => void copyText(diagnosticsText(), "Diagnostics copied")}>Copy diagnostics</button>
-                  <p className="text-[#666666] text-[11px] m-0 text-center max-w-[340px]">Version, relay/hub status and counts only — never your phrase, keys or messages.</p>
+                  <p className="text-[#8a8a8a] text-[11px] m-0 text-center max-w-[340px]">Version, relay/hub status and counts only — never your phrase, keys or messages.</p>
                 </div>
                 </>)}
                 {settingsTab === "updates" && (<>
                 <div className="flex items-center justify-between gap-4 py-1">
                   <div><p className="text-sm font-semibold m-0">Automatic update checks</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Check GitHub releases on launch and install new versions automatically (app restarts itself)</p></div>
-                  <Toggle on={autoUpdate} onChange={setAutoUpdate} />
+                  <Toggle on={autoUpdate} onChange={setAutoUpdate} label="Automatic update checks" />
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <p className="text-sm m-0">Current version <span className="font-mono font-semibold">{appVersion || "..."}</span></p>
@@ -4320,7 +4338,7 @@ export default function App() {
                   <p className="font-mono text-xs text-[#8a8a8a] m-0 break-all">Recipient key<br /><span className="text-[#e8e5e0]">{snap.recipient_key_id}</span></p>
                   <p className="font-mono text-xs text-[#8a8a8a] m-0 break-all">Signer key<br /><span className="text-[#e8e5e0]">{snap.sender_key_id}</span></p>
                   <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">There is no forward secrecy in the xsro envelope yet, so recorded messages decrypt if a recipient key leaks. This device stays unlocked with an encrypted device key stored only here; delete device.key in the app data folder to require the phrase again.</p>
-                  <p className="text-[#47586b] text-[11px] m-0">Interface designed with LavUIX</p>
+                  <p className="text-[#8a8a8a] text-[11px] m-0">Interface designed with LavUIX</p>
                 </div>
 
                 <button className="btn self-start !text-[#ff8a7a]" onClick={() => void act(async () => {
@@ -4347,7 +4365,7 @@ export default function App() {
 
       {ctxMenu && (
         <>
-          <div className="fixed inset-0 z-40" onClick={() => setCtxMenu(null)} onContextMenu={(e) => { e.preventDefault(); setCtxMenu(null); }} />
+          <div aria-hidden="true" className="fixed inset-0 z-40" onClick={() => setCtxMenu(null)} onContextMenu={(e) => { e.preventDefault(); setCtxMenu(null); }} />
           <div role="dialog" aria-modal="true" aria-label={ctxMenu.kind === "msg" ? "Message actions" : "Chat actions"} className="fixed z-50 w-[224px] bg-[#242424] rounded-md shadow-2xl ring-1 ring-white/10 p-1.5 flex flex-col fade-in" style={{ left: Math.min(ctxMenu.x, window.innerWidth - 236), top: Math.min(ctxMenu.y, window.innerHeight - 360) }}>
             {ctxMenu.kind === "msg" && ctxMenu.msg && (<>
               <div className="flex flex-wrap items-center justify-center gap-1 py-1.5 border-b border-white/[0.06] mb-1">

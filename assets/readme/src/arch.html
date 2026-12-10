@@ -1,0 +1,51 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+@font-face{font-family:Manrope;src:url(file://__REPO_ROOT__/frontend/node_modules/@fontsource/manrope/files/manrope-latin-400-normal.woff2);font-weight:400}
+@font-face{font-family:Manrope;src:url(file://__REPO_ROOT__/frontend/node_modules/@fontsource/manrope/files/manrope-latin-500-normal.woff2);font-weight:500}
+@font-face{font-family:Manrope;src:url(file://__REPO_ROOT__/frontend/node_modules/@fontsource/manrope/files/manrope-latin-600-normal.woff2);font-weight:600}
+@font-face{font-family:Manrope;src:url(file://__REPO_ROOT__/frontend/node_modules/@fontsource/manrope/files/manrope-latin-700-normal.woff2);font-weight:700}
+@font-face{font-family:Manrope;src:url(file://__REPO_ROOT__/frontend/node_modules/@fontsource/manrope/files/manrope-latin-800-normal.woff2);font-weight:800}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{background:#111111}
+body{font-family:Manrope,ui-sans-system,system-ui,sans-serif;color:#ffffff;width:1600px;height:900px;padding:72px 96px;-webkit-font-smoothing:antialiased}
+.kicker{font-size:15px;font-weight:700;letter-spacing:0.14em;color:#3dd68c;margin-bottom:14px}
+h1{font-size:52px;font-weight:800;letter-spacing:-0.02em;line-height:1.1;margin-bottom:16px}
+.sub{font-size:21px;font-weight:500;color:#a3a3a3;line-height:1.5;max-width:980px;margin-bottom:56px}
+.flow{display:flex;align-items:stretch;gap:0}
+.box{flex:1;background:#1a1a1a;border:1px solid rgba(255,255,255,0.09);border-radius:18px;padding:30px 30px 28px}
+.box.hot{border-color:rgba(61,214,140,0.45);background:#16211a}
+.box .t{font-size:24px;font-weight:800;margin-bottom:8px}
+.box .d{font-size:16.5px;font-weight:500;color:#a3a3a3;line-height:1.55}
+.box .tag{display:inline-block;margin-top:18px;font-size:13px;font-weight:700;color:#111111;background:#e5e5e5;border-radius:999px;padding:6px 13px}
+.box.hot .tag{background:#3dd68c}
+.arrow{width:150px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:0 6px}
+.arrow .line{font-size:26px;font-weight:800;color:#e5e5e5;line-height:1}
+.arrow .lab{font-size:13px;font-weight:600;color:#8a8a8a;text-align:center;line-height:1.45}
+.hubrow{display:flex;justify-content:center;margin-top:34px}
+.vconn{display:flex;flex-direction:column;align-items:center;gap:6px;margin-top:-2px}
+.vconn .line{font-size:22px;font-weight:800;color:#8a8a8a;line-height:1}
+.vconn .lab{font-size:13px;font-weight:600;color:#8a8a8a}
+.hub{width:760px;background:#1a1a1a;border:1px dashed rgba(255,255,255,0.22);border-radius:18px;padding:24px 30px;display:flex;align-items:center;gap:22px}
+.hub .t{font-size:21px;font-weight:800;white-space:nowrap}
+.hub .d{font-size:15.5px;font-weight:500;color:#a3a3a3;line-height:1.5}
+.foot{margin-top:44px;font-size:18px;font-weight:600;color:#d4d4d4;display:flex;align-items:center;gap:12px}
+.foot .dot{color:#3dd68c;font-size:13px}
+</style></head>
+<body>
+  <div class="kicker">HOW IT WORKS</div>
+  <h1>How a message travels</h1>
+  <div class="sub">You seal the message on your device. A volunteer relay stores the opaque envelope until your friend polls for it. They unseal it on theirs. Nobody in between can read it.</div>
+  <div class="flow">
+    <div class="box"><div class="t">You</div><div class="d">roat app on your device. Your keys and your 24-word phrase never leave it.</div><span class="tag">sealed here</span></div>
+    <div class="arrow"><div class="line">────&nbsp;→</div><div class="lab">xsro-sealed<br>envelope</div></div>
+    <div class="box hot"><div class="t">Relay mailbox</div><div class="d">Volunteer node. Stores and forwards envelopes. Cannot read, forge, or link them to their contents.</div><span class="tag">opaque to the relay</span></div>
+    <div class="arrow"><div class="line">→&nbsp;────</div><div class="lab">sealed envelope<br>delivered</div></div>
+    <div class="box"><div class="t">Your friend</div><div class="d">roat app on their device. Polls the mailbox, unseals locally, replies the same way.</div><span class="tag">unsealed here</span></div>
+  </div>
+  <div class="hubrow"><div style="display:flex;flex-direction:column;align-items:center">
+    <div class="vconn"><div class="line">↓</div><div class="lab">signed heartbeats · node discovery</div></div>
+    <div class="hub"><div class="t">Hub</div><div class="d">Optional directory that lists live relays by signed heartbeat, so apps can discover nodes without hardcoded addresses. Hubs never see messages.</div></div>
+  </div></div>
+  <div class="foot"><span class="dot">●</span>No account database. No phone number. No central server.</div>
+</body></html>

@@ -2060,8 +2060,11 @@ impl Core {
                     accepted,
                 })
             }
-            "rack" => {
-                let desc = code.rack.as_ref().ok_or("rack invite missing descriptor")?;
+            "rack" | "server" => {
+                let desc = code
+                    .rack
+                    .as_ref()
+                    .ok_or("server invite missing descriptor")?;
                 if desc.owner_userid == *my {
                     return Err("this invite is for a server you own".into());
                 }
@@ -2095,7 +2098,7 @@ impl Core {
                     None => (false, false),
                 };
                 Ok(InvitePreview {
-                    kind: "rack".to_string(),
+                    kind: "server".to_string(),
                     id: desc.rack_id.clone(),
                     name: desc.name.clone(),
                     owner_userid: desc.owner_userid.clone(),
@@ -2148,7 +2151,7 @@ impl Core {
                     },
                 );
             }
-            "rack" => {
+            "rack" | "server" => {
                 let desc = code.rack.clone().expect("validated");
                 let my_userid = self.identity.userid.clone();
                 for m in desc.members.iter().filter(|m| m.userid != my_userid) {

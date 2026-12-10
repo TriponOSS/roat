@@ -33,7 +33,7 @@ Messages travel through volunteer **relay nodes** that keep sealed mailboxes. A 
 - **Sealed by xsro** — hybrid post-quantum envelope: X25519 + ML-KEM-1024 HPKE for confidentiality, Ed25519 + ML-DSA-87 signatures for sender authenticity. Secure if either component holds.
 - **Seed-only identity** — a 24-word phrase generated automatically at signup is the only secret. No password, email, or phone. The same phrase restores your identity (and user ID) on any device.
 - **Persistent login** — after unlocking once with your phrase, the state key is also wrapped by an on-device key, so the app reopens without re-typing anything. Deleting `device.key` forces phrase unlock again.
-- **Users + groups, nothing else** — 1:1 DMs, group DMs with signed membership descriptors and revision history, sealed invites.
+- **Users + groups + servers** — 1:1 DMs, group DMs with signed membership descriptors and revision history, sealed invites, and Discord-style **servers**: named communities (owner, member list, picture/description) that organize group chats as **channels** with categories and a default channel. Standalone groups stay group DMs; a group inside a server is a channel.
 - **Messenger basics, done sealed** — replies/quotes, reactions, edit, delete-for-everyone, forward, typing indicators, read receipts (Sent ✓ / Delivered ✓✓ / Read green ✓✓), file attachments up to 1 MiB, in-chat search.
 - **Offline delivery** — outbox retries with backoff; mailboxes on relay nodes hold sealed envelopes until recipients poll.
 - **Optional app lock** — PIN lock screen with inactivity auto-lock, set from Settings. Forget-account on lock screens deletes only the local copy.

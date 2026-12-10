@@ -30,7 +30,6 @@ body {
 /* thin scrollbars */
 *::-webkit-scrollbar { width: 8px; height: 8px; }
 *::-webkit-scrollbar-thumb { background: #333333; border-radius: 8px; }
-*::-webkit-scrollbar-thumb:hover { background: #404040; }
 *::-webkit-scrollbar-track { background: transparent; }
 
 /* shared field/button language: flat surfaces, no shadows */
@@ -196,6 +195,7 @@ button:not(:disabled) { cursor: pointer; }
 body:has(.theme-light) { background: #f5f5f5; }
 .theme-light .text-\[\#3dd68c\] { color: #1f9d63 !important; }
 .theme-light .text-\[\#ff8a7a\] { color: #d92d20 !important; }
+.theme-light .text-\[\#fb923c\] { color: #c2410c !important; } /* draft preview on light rows */
 .theme-light .\!bg-\[\#5c2323\] { background-color: #ffd9d4 !important; }
 .theme-light .hover\:bg-\[\#2f3f52\]:hover { background-color: #dcdce0 !important; }
 .theme-light .bg-\[\#402020\] { background-color: #ffe3de !important; }
@@ -218,8 +218,6 @@ body:has(.theme-light) { background: #f5f5f5; }
 .theme-light .hover\:text-white:hover { color: #111111 !important; }
 
 /* Mentions, toasts, one-way rows + remaining light-mode coverage */
-.mention { background: rgba(255, 255, 255, 0.16); border-radius: 4px; padding: 0 3px; font-weight: 600; }
-.theme-light .mention { background: rgba(0, 0, 0, 0.08); }
 .theme-light .toast { background: #27272a; color: #ffffff; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2); }
 .theme-light { color-scheme: light; }
 .theme-light .bg-\[\#262626\]\/85 { background-color: rgba(231, 231, 234, 0.92) !important; }
@@ -346,7 +344,7 @@ body:has(.theme-amoled) { background: #000000; }
 .send-btn:active { transform: scale(0.92); }
 .theme-trans, .theme-trans *, .theme-trans *::before, .theme-trans *::after { transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.15s ease !important; }
 @media (prefers-reduced-motion: reduce) {
-  .fade-up, .msg-in, .fade-in, .badge-pop, .lightbox-in, .toast, .rec-dot, .msg-flash { animation: none !important; }
+  .fade-up, .msg-in, .fade-in, .badge-pop, .lightbox-in, .toast, .rec-dot, .msg-flash, .typing-dot { animation: none !important; }
   .theme-trans, .theme-trans * { transition: none !important; }
   .icon-btn:active, .btn:active, .send-btn:active { transform: none; }
 }
@@ -359,7 +357,6 @@ body:has(.theme-amoled) { background: #000000; }
   .roat-sidebar .chat-list-item { justify-content: center; padding-left: 8px; padding-right: 8px; }
   .roat-sidebar input { display: none; }
   .roat-sidebar .font-display { display: none; }
-  .roat-info { display: none !important; }
   .roat-settings-body { flex-direction: column !important; gap: 12px !important; overflow-y: auto; }
   .roat-settings-nav { width: 100% !important; max-height: 170px; flex-shrink: 0; }
   .roat-settings-content { min-width: 0; }

@@ -146,18 +146,22 @@ impl SharedState {
     }
 }
 
-fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> Value {
-    let contacts: Vec<Value> = core
-        .state
+// Snapshot serializers shared by get_snapshot (full) and get_status (light:
+// everything except history). Server objects use only the current shape
+// (server_id + channels); the frontend normalizes legacy payloads.
+fn contacts_value(core: &Core) -> Vec<Value> {
+    core.state
         .contacts
         .values()
         .map(|c| {
             let (relay_addr, relay_state) = core.peer_relay(&c.userid);
             json!({"userid": c.userid, "name": c.name, "pending": c.pending, "pic_b64": c.pic_b64, "recipient_key_id": c.recipient_key_id(), "sender_key_id": c.sender_key_id(), "relay_addr": relay_addr, "relay_state": relay_state})
         })
-        .collect();
-    let groups: Vec<Value> = core
-        .state
+        .collect()
+}
+
+fn groups_value(core: &Core) -> Vec<Value> {
+    core.state
         .groups
         .values()
         .map(|g| {
@@ -172,28 +176,44 @@ fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> 
                 "members_detail": g.descriptor.members.iter().map(|m| json!({"userid": m.userid, "recipient_key_id": m.recipient_public.key_id(), "sender_key_id": m.signer_public.key_id(), "pic_b64": m.pic_b64})).collect::<Vec<_>>(),
             })
         })
-        .collect();
-    let racks: Vec<Value> = core
-        .state
+        .collect()
+}
+
+fn servers_value(core: &Core) -> Vec<Value> {
+    core.state
         .racks
         .values()
         .map(|r| {
             json!({
-                "rack_id": r.descriptor.rack_id,
+                "server_id": r.descriptor.rack_id,
                 "name": r.descriptor.name,
                 "owner_userid": r.descriptor.owner_userid,
                 "revision": r.descriptor.revision,
                 "accepted": r.accepted,
                 "members": r.descriptor.members.iter().map(|m| m.userid.clone()).collect::<Vec<_>>(),
                 "members_detail": r.descriptor.members.iter().map(|m| json!({"userid": m.userid, "pic_b64": m.pic_b64})).collect::<Vec<_>>(),
-                "groups": r.descriptor.groups.iter().map(|g| json!({"group_id": g.group_id, "name": g.name, "category": g.category})).collect::<Vec<_>>(),
+                "channels": r.descriptor.groups.iter().map(|g| json!({"group_id": g.group_id, "name": g.name, "category": g.category})).collect::<Vec<_>>(),
                 "pic_b64": r.descriptor.pic_b64,
                 "description": r.descriptor.description,
                 "default_group_id": r.descriptor.default_group_id,
                 "created_ms": r.descriptor.created_ms,
             })
         })
-        .collect();
+        .collect()
+}
+
+fn friend_requests_value(core: &Core) -> Vec<Value> {
+    core.state
+        .friend_requests
+        .iter()
+        .map(|r| json!({"userid": r.userid, "name": r.name, "ts": r.ts, "pic_b64": r.card.pic_b64, "recipient_key_id": r.card.recipient_public.key_id(), "sender_key_id": r.card.signer_public.key_id()}))
+        .collect()
+}
+
+fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> Value {
+    let contacts = contacts_value(core);
+    let groups = groups_value(core);
+    let servers = servers_value(core);
     json!({
         "unlocked": true,
         "has_saved": true,
@@ -203,7 +223,7 @@ fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> 
         "display_name": core.state.display_name,
         "contacts": contacts,
         "groups": groups,
-        "racks": racks,
+        "servers": servers,
         "history": core.state.history,
         "outbox_len": core.state.outbox.len(),
         "nodes": core.nodes.iter().map(|n| n.addr.clone()).collect::<Vec<_>>(),
@@ -224,12 +244,13 @@ fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> 
         "lock_timeout_sec": core.state.lock_timeout_sec,
         "profile_pic_b64": core.state.profile_pic_b64,
         "drafts": core.state.drafts,
-        "friend_requests": core.state.friend_requests.iter().map(|r| json!({"userid": r.userid, "name": r.name, "ts": r.ts, "pic_b64": r.card.pic_b64, "recipient_key_id": r.card.recipient_public.key_id(), "sender_key_id": r.card.signer_public.key_id()})).collect::<Vec<_>>(),
+        "friend_requests": friend_requests_value(core),
     })
 }
 
 async fn status_value(shared: &SharedState) -> Value {
-    // Light status only (no history/contacts): get_snapshot carries the bulk.
+    // Light status: everything get_snapshot has EXCEPT history (the bulk).
+    // Lists are included so a status fallback never blanks the chat/server UI.
     let inner = shared.inner.lock().await;
     let has_saved = inner.data_dir.join("state.sealed").exists();
     let auto_available = has_saved
@@ -248,6 +269,10 @@ async fn status_value(shared: &SharedState) -> Value {
             "nodes": core.nodes.iter().map(|n| n.addr.clone()).collect::<Vec<_>>(),
             "node_status": core.node_statuses(),
             "outbox_len": core.state.outbox.len(),
+            "contacts": contacts_value(core),
+            "groups": groups_value(core),
+            "servers": servers_value(core),
+            "friend_requests": friend_requests_value(core),
         }),
         None => json!({
             "unlocked": false,
@@ -1248,7 +1273,8 @@ async fn accept_group(
 }
 
 /// Owner-side: mint a pasteable invite code for a group ("group") or
-/// server ("rack") this device owns. Carries the signed descriptor plus
+/// server ("server", legacy alias "rack") this device owns. Carries the
+/// signed descriptor plus
 /// this device's relay node addresses.
 #[tauri::command]
 async fn export_invite(
@@ -1261,7 +1287,7 @@ async fn export_invite(
     let core = inner.core.as_ref().ok_or("locked")?;
     match kind.as_str() {
         "group" => core.make_invite_group(&id).map_err(|e| e.to_string()),
-        "rack" => core.make_invite_rack(&id).map_err(|e| e.to_string()),
+        "rack" | "server" => core.make_invite_rack(&id).map_err(|e| e.to_string()),
         _ => Err("unknown invite kind".into()),
     }
 }
@@ -1805,7 +1831,7 @@ async fn create_rack(
         .await
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
-    Ok(json!({"rack_id": rid}))
+    Ok(json!({"server_id": rid}))
 }
 
 #[tauri::command]
@@ -1821,7 +1847,7 @@ async fn convert_group_to_rack(
         .await
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
-    Ok(json!({"rack_id": rid}))
+    Ok(json!({"server_id": rid}))
 }
 
 #[tauri::command]
@@ -2004,6 +2030,141 @@ async fn delete_rack(state: tauri::State<'_, SharedState>, rack_id: String) -> R
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Server aliases (Discord-style names).
+//
+// A "rack" is a server: a named container of channels (groups). The core
+// crate, sealed state, wire envelopes and invite codes still say "rack"
+// because renaming the serialized form would break stored servers and
+// outstanding invites. These commands are the public names the UI uses;
+// they delegate to the *_rack implementations above, unchanged.
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+async fn create_server(
+    state: tauri::State<'_, SharedState>,
+    name: String,
+    member_userids: Vec<String>,
+) -> Result<Value, String> {
+    create_rack(state, name, member_userids).await
+}
+
+#[tauri::command]
+async fn convert_group_to_server(
+    state: tauri::State<'_, SharedState>,
+    group_id: String,
+) -> Result<Value, String> {
+    convert_group_to_rack(state, group_id).await
+}
+
+#[tauri::command]
+async fn accept_server(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+) -> Result<(), String> {
+    accept_rack(state, server_id).await
+}
+
+#[tauri::command]
+async fn rename_server(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+    name: String,
+) -> Result<(), String> {
+    rename_rack(state, server_id, name).await
+}
+
+#[tauri::command]
+async fn add_channel_to_server(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+    group_id: String,
+) -> Result<(), String> {
+    add_group_to_rack(state, server_id, group_id).await
+}
+
+#[tauri::command]
+async fn remove_channel_from_server(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+    group_id: String,
+) -> Result<(), String> {
+    remove_group_from_rack(state, server_id, group_id).await
+}
+
+#[tauri::command]
+async fn move_channel_in_server(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+    group_id: String,
+    up: bool,
+) -> Result<(), String> {
+    move_group_in_rack(state, server_id, group_id, up).await
+}
+
+#[tauri::command]
+async fn add_server_member(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+    userid: String,
+) -> Result<(), String> {
+    add_rack_member(state, server_id, userid).await
+}
+
+#[tauri::command]
+async fn remove_server_member(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+    userid: String,
+) -> Result<(), String> {
+    remove_rack_member(state, server_id, userid).await
+}
+
+#[tauri::command]
+async fn leave_server(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+) -> Result<(), String> {
+    leave_rack(state, server_id).await
+}
+
+#[tauri::command]
+async fn set_server_profile(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+    description: String,
+    pic_b64: String,
+) -> Result<(), String> {
+    set_rack_profile(state, server_id, description, pic_b64).await
+}
+
+#[tauri::command]
+async fn set_server_channel_category(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+    group_id: String,
+    category: String,
+) -> Result<(), String> {
+    set_group_category(state, server_id, group_id, category).await
+}
+
+#[tauri::command]
+async fn set_server_default_channel(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+    group_id: String,
+) -> Result<(), String> {
+    set_default_channel(state, server_id, group_id).await
+}
+
+#[tauri::command]
+async fn delete_server(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+) -> Result<(), String> {
+    delete_rack(state, server_id).await
 }
 
 #[tauri::command]
@@ -2255,6 +2416,20 @@ pub fn run() {
             set_group_category,
             set_default_channel,
             delete_rack,
+            create_server,
+            convert_group_to_server,
+            accept_server,
+            rename_server,
+            add_channel_to_server,
+            remove_channel_from_server,
+            move_channel_in_server,
+            add_server_member,
+            remove_server_member,
+            leave_server,
+            set_server_profile,
+            set_server_channel_category,
+            set_server_default_channel,
+            delete_server,
             set_starred,
             set_muted,
             get_gif_api_key,

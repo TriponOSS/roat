@@ -275,7 +275,7 @@ impl InviteCode {
                     return Err("group invite missing its descriptor".into());
                 }
             }
-            "rack" => {
+            "rack" | "server" => {
                 if code.rack.is_none() || code.descriptor.is_some() {
                     return Err("server invite missing its descriptor".into());
                 }

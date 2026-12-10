@@ -1,64 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense, type ComponentProps, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense, type PointerEvent as ReactPointerEvent } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { HugeiconsIcon } from "@hugeicons/react";
 const QRCodeLazy = lazy(() => import("react-qr-code"));
-import {
-  Archive01Icon, ArrowTurnBackwardIcon, BellIcon, Cancel01Icon, Copy01Icon, Delete01Icon, Download01Icon,
-  CheckIcon, Edit02Icon, File01Icon, GlobeIcon, InformationCircleIcon, LockIcon, Message01Icon, Mic01Icon, MoreHorizontalIcon, PaperclipIcon, PinIcon,
-  PlusIcon, RefreshCwIcon, Search01Icon, SentIcon, Setting06Icon, Share01Icon, Shield01Icon,
-  SlidersHorizontalIcon, SmileIcon, Upload01Icon, UserAdd01Icon, UserGroupIcon, UserIcon, ViewIcon,
-} from "@hugeicons/core-free-icons";
+import { FiArchive, FiBell, FiMic, FiCopy, FiCornerUpLeft, FiDownload, FiEdit2, FiEye, FiFileText, FiGlobe, FiInfo, FiLock, FiPaperclip, FiPin, FiPlus, FiRefreshCw, FiSearch, FiSend, FiSettings, FiShare2, FiShield, FiSliders, FiSmile, FiTrash2, FiUpload, FiUser, FiUserPlus, FiUsers, FiX, FiMessage, FiMoreHorizontal } from "./icons";
+import { Toggle, Avatar, MatrixRain, IdentityCard, WindowChrome, LazyImage, Rings, dataUrl, ReactionChips, CtxMenuOverlay, LightboxOverlay } from "./components";
+import { renderMarkdown } from "./markdown";
+import { call, isServerInviteKind, normalizeSnapshot } from "./api";
+import type { InvitePreview, GifItem, Msg, Snapshot, PendingFile, Entry, Modal, SettingsTab, CtxMenu } from "./types";
+import { shortId, fmtTime, fmtListTime, fmtBytes, dayLabel, isNewerVersion, mediaKind, hexMix, inkFor } from "./utils";
+import { REACTIONS, REACTION_NAMES, EMOJI_CATS, EMOJI_CAT_ICONS, SKIN_TONES, withTone } from "./emoji";
+import { FONT_OPTIONS, ACCENT_PRESETS } from "./appearance";
 
-// Hugeicons adapters keeping the Fi* call sites (size prop) unchanged.
-type HugeIconData = ComponentProps<typeof HugeiconsIcon>["icon"];
-function makeIcon(IconData: HugeIconData) {
-  return function Icon({ size = 18, className }: { size?: number; className?: string }) {
-    const s = size <= 17 ? 16 : size <= 20 ? 18 : size;
-    return <HugeiconsIcon icon={IconData} size={s} strokeWidth={1.5} className={className} />;
-  };
-}
-const FiArchive = makeIcon(Archive01Icon);
-const FiBell = makeIcon(BellIcon);
-const FiMic = makeIcon(Mic01Icon);
-const FiCopy = makeIcon(Copy01Icon);
-const FiCornerUpLeft = makeIcon(ArrowTurnBackwardIcon);
-const FiDownload = makeIcon(Download01Icon);
-const FiEdit2 = makeIcon(Edit02Icon);
-const FiEye = makeIcon(ViewIcon);
-const FiFileText = makeIcon(File01Icon);
-const FiGlobe = makeIcon(GlobeIcon);
-const FiInfo = makeIcon(InformationCircleIcon);
-const FiLock = makeIcon(LockIcon);
-const FiPaperclip = makeIcon(PaperclipIcon);
-const FiPin = makeIcon(PinIcon);
-const FiPlus = makeIcon(PlusIcon);
-const FiRefreshCw = makeIcon(RefreshCwIcon);
-const FiSearch = makeIcon(Search01Icon);
-const FiSend = makeIcon(SentIcon);
-const FiSettings = makeIcon(Setting06Icon);
-const FiShare2 = makeIcon(Share01Icon);
-const FiShield = makeIcon(Shield01Icon);
-const FiSliders = makeIcon(SlidersHorizontalIcon);
-const FiSmile = makeIcon(SmileIcon);
-const FiTrash2 = makeIcon(Delete01Icon);
-const FiUpload = makeIcon(Upload01Icon);
-const FiUser = makeIcon(UserIcon);
-const FiUserPlus = makeIcon(UserAdd01Icon);
-const FiUsers = makeIcon(UserGroupIcon);
-const FiX = makeIcon(Cancel01Icon);
-const FiCheck = makeIcon(CheckIcon);
-const FiMessage = makeIcon(Message01Icon);
-const FiMoreHorizontal = makeIcon(MoreHorizontalIcon);
 
-function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label?: string }) {
-  return (
-    <button role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)} className={`w-11 h-6 rounded-full p-0.5 shrink-0 transition-colors ${on ? "toggle-on" : "bg-white/15"}`}>
-      <span className={`block w-5 h-5 rounded-full shadow transition-transform ${on ? "translate-x-5" : "bg-white"}`} style={on ? { background: "var(--accent-ink)" } : undefined} />
-    </button>
-  );
-}
 
 const SETTINGS_GROUPS: { label: string; items: { id: SettingsTab; label: string; icon: typeof FiUser }[] }[] = [
   { label: "Account", items: [
@@ -84,7 +36,7 @@ const SETTINGS_GROUPS: { label: string; items: { id: SettingsTab; label: string;
 
 const TAB_KEYWORDS: Record<SettingsTab, string> = {
   general: "name profile picture photo avatar",
-  appearance: "theme accent color font wallpaper bubble amoled dark light text size",
+  appearance: "theme accent color font wallpaper bubble amoled dark light text size server channel rail badge discord",
   chats: "wallpaper bubbles ticks density layout width messages reading compact",
   notifications: "alerts sound pop desktop preview mentions bell",
   gifs: "gif tenor picker sticker animated",
@@ -118,415 +70,7 @@ const SETTINGS_META: Record<SettingsTab, { title: string; desc: string }> = {
   about: { title: "About", desc: "About roat and this build." },
 };
 
-interface Contact { userid: string; name: string; pending?: boolean; pic_b64?: string; recipient_key_id?: string; sender_key_id?: string; relay_addr?: string | null; relay_state?: string }
-interface GroupMemberDetail { userid: string; recipient_key_id: string; sender_key_id: string; pic_b64?: string }
-interface Group { group_id: string; name: string; accepted: boolean; members: string[]; members_detail?: GroupMemberDetail[]; owner_userid: string; revision: number; relay_state?: string }
-interface Rack { rack_id: string; name: string; owner_userid: string; revision: number; accepted: boolean; members: string[]; members_detail?: { userid: string; pic_b64?: string }[]; groups: { group_id: string; name: string; category?: string }[]; pic_b64?: string; description?: string; default_group_id?: string; created_ms?: number }
-interface InvitePreview { kind: string; id: string; name: string; owner_userid: string; owner_name: string; nodes: string[]; member_count: number; revision: number; already_known: boolean; accepted: boolean }
-interface FriendRequest { userid: string; name: string; ts: number; pic_b64?: string; recipient_key_id?: string; sender_key_id?: string }
-interface GifItem { preview: string; full: string; title: string }
-interface FileData { name: string; mime: string; size: number; data_b64: string }
-interface Msg {
-  id: string; dir: string; from_userid?: string; ts: number; body: string;
-  delivered: boolean; sent?: boolean; read: boolean;
-  reply_to?: string; reply_from?: string; reply_body?: string; forward_from?: string;
-  file?: FileData; reactions?: Record<string, string>; edited?: boolean; deleted?: boolean; mentions?: string[]; read_by?: string[]; pending?: boolean; starred?: boolean;
-}
-interface Snapshot {
-  unlocked: boolean; has_saved: boolean; auth_mode?: string;
-  userid?: string; display_name?: string;
-  recipient_key_id?: string; sender_key_id?: string;
-  contacts?: Contact[]; groups?: Group[];
-  history?: Record<string, Msg[]>;
-  outbox_len?: number; nodes?: string[]; hubs?: string[];
-  node_status?: { addr: string; state: "ok" | "err" | "unknown"; error?: string | null; at_ms: number }[];
-  discovered?: { addr: string; type: string; capacity: number; region: string }[];
-  pinned?: string[]; archived?: string[]; muted?: string[]; typing?: string[]; auto_available?: boolean;
-  friend_requests?: FriendRequest[];
-  profile_pic_b64?: string;
-  racks?: Rack[];
-  ui_locked?: boolean; lock_enabled?: boolean; lock_timeout_sec?: number;
-  drafts?: Record<string, string>;
-}
-interface PendingFile { name: string; mime: string; size: number; data_b64: string }
-interface Entry {
-  conv: string; title: string; avatarId: string; isGroup: boolean;
-  last?: Msg; unread: number; pinned: boolean; archived: boolean; muted?: boolean;
-  group?: Group; contact?: Contact; relayState?: string;
-}
 
-async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  return invoke<T>(cmd, args);
-}
-function shortId(id: string): string {
-  return id.length > 18 ? `${id.slice(0, 10)}...${id.slice(-6)}` : id;
-}
-function fmtTime(ts: number): string {
-  return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-function fmtListTime(ts: number): string {
-  const d = new Date(ts);
-  const now = new Date();
-  if (d.toDateString() === now.toDateString()) return fmtTime(ts);
-  const yest = new Date(now); yest.setDate(now.getDate() - 1);
-  if (d.toDateString() === yest.toDateString()) return "Yesterday";
-  return d.toLocaleDateString([], { day: "2-digit", month: "short" });
-}
-function fmtBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
-function dayLabel(ts: number): string {
-  const d = new Date(ts);
-  const now = new Date();
-  if (d.toDateString() === now.toDateString()) return "Today";
-  const yest = new Date(now); yest.setDate(now.getDate() - 1);
-  if (d.toDateString() === yest.toDateString()) return "Yesterday";
-  return d.toLocaleDateString([], { day: "numeric", month: "long", year: "numeric" });
-}
-
-// Generated 12x12 profile pictures: a symmetric pixel pattern and color
-// palette derived deterministically from the user ID (same ID -> same
-// picture everywhere, no uploaded image needed).
-function seededRng(seedStr: string) {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < seedStr.length; i++) {
-    h ^= seedStr.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  h ^= h >>> 16; h = Math.imul(h, 0x45d9f3b); h ^= h >>> 16;
-  return function next(): number {
-    h = (Math.imul(h, 1664525) + 1013904223) >>> 0;
-    return h / 4294967296;
-  };
-}
-function generatedAvatar(userid: string) {
-  const rng = seededRng(userid || "?");
-  const hue = Math.floor(rng() * 360);
-  const hue2 = (hue + 120 + Math.floor(rng() * 120)) % 360;
-  const bg = `hsl(${hue} 58% 40%)`;
-  const fgA = `hsl(${hue2} 85% 68%)`;
-  const fgB = `hsl(${(hue + 180) % 360} 85% 74%)`;
-  // One SVG path per color (not one node per pixel) so long chats stay fast.
-  const pathA: string[] = [];
-  const pathB: string[] = [];
-  for (let y = 0; y < 12; y++) {
-    for (let x = 0; x < 6; x++) {
-      if (rng() < 0.44) {
-        const arr = rng() < 0.72 ? pathA : pathB;
-        arr.push(`M${x} ${y}h1v1h-1Z`, `M${11 - x} ${y}h1v1h-1Z`);
-      }
-    }
-  }
-  return { bg, paths: [{ fill: fgA, d: pathA.join("") }, { fill: fgB, d: pathB.join("") }] };
-}
-function Avatar({ userid, size = 40, picB64 }: { name?: string; userid: string; size?: number; picB64?: string }) {
-  const { bg, paths } = useMemo(() => generatedAvatar(userid), [userid]);
-  const [picLoaded, setPicLoaded] = useState(false);
-  useEffect(() => { setPicLoaded(false); }, [picB64]);
-  if (picB64) {
-    return (
-      <span className={`rounded-md overflow-hidden shrink-0 select-none inline-block ${picLoaded ? "" : "skeleton"}`} style={{ width: size, height: size }} aria-hidden="true">
-        <img src={dataUrl("image/jpeg", picB64)} alt="" loading="lazy" onLoad={() => setPicLoaded(true)} className={`object-cover block transition-opacity duration-200 ${picLoaded ? "opacity-100" : "opacity-0"}`} style={{ width: size, height: size }} />
-      </span>
-    );
-  }
-  return (
-    <span className="rounded-md overflow-hidden shrink-0 select-none inline-block" style={{ width: size, height: size }} aria-hidden="true">
-      <svg viewBox="0 0 12 12" width={size} height={size} shapeRendering="crispEdges" style={{ display: "block" }}>
-        <rect x={0} y={0} width={12} height={12} fill={bg} />
-        {paths.map((p, i) => (p.d ? (<path key={i} d={p.d} fill={p.fill} />) : null))}
-      </svg>
-    </span>
-  );
-}
-function escapeRe(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-function isNewerVersion(latest: string, current: string): boolean {
-  // Strip any -prerelease/+build suffix so "0.6.5-beta1" compares as 0.6.5
-  // (the backend does the authoritative compare before installing).
-  const core = (s: string) => s.trim().replace(/^v/, "").split(/[-+]/)[0];
-  const a = core(latest).split(".").map((n) => parseInt(n, 10) || 0);
-  const b = core(current).split(".").map((n) => parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
-  }
-  return false;
-}
-// Attachment payloads are stored base64url, but <img> data URLs need the
-// standard alphabet — WebKitGTK (Linux) rejects `-`/`_` in data URLs while
-// Chromium (Windows) accepts them. Normalize here at render time.
-function mediaKind(url: string): "image" | "video" | null {
-  try {
-    const u = new URL(url.startsWith("www.") ? `https://${url}` : url);
-    const p = u.pathname.toLowerCase();
-    if (/\.(gif|png|jpe?g|webp|avif)$/.test(p)) return "image";
-    if (/\.(mp4|webm|mov)$/.test(p)) return "video";
-  } catch { /* not a URL */ }
-  return null;
-}
-function dataUrl(mime: string, b64: string): string {
-  let s = b64.replace(/-/g, "+").replace(/_/g, "/");
-  while (s.length % 4) s += "=";
-  return `data:${mime};base64,${s}`;
-}
-const SKIN_TONES = ["", "🏻", "🏼", "🏽", "🏾", "🏿"];
-const TONE_RANGES: [number, number][] = [[0x261d, 0x261d], [0x270a, 0x270d], [0x1f385, 0x1f385], [0x1f3c3, 0x1f3c4], [0x1f3ca, 0x1f3cb], [0x1f442, 0x1f443], [0x1f446, 0x1f450], [0x1f466, 0x1f478], [0x1f47c, 0x1f47c], [0x1f481, 0x1f483], [0x1f485, 0x1f487], [0x1f4aa, 0x1f4aa], [0x1f574, 0x1f575], [0x1f57a, 0x1f57a], [0x1f590, 0x1f596], [0x1f645, 0x1f64f], [0x1f6a3, 0x1f6a3], [0x1f6b4, 0x1f6b6], [0x1f6c0, 0x1f6c0], [0x1f918, 0x1f91f], [0x1f926, 0x1f926], [0x1f92f, 0x1f932], [0x1f933, 0x1f93a], [0x1f93c, 0x1f945], [0x1f94b, 0x1f94c], [0x1f9d1, 0x1f9d1], [0x1faf3, 0x1faf6]];
-function withTone(em: string, tone: string): string {
-  if (!tone) return em;
-  const base = em.replace(/︎/g, "");
-  const cps = [...base];
-  if (cps.length !== 1) return em;
-  const cp = cps[0].codePointAt(0) ?? 0;
-  return TONE_RANGES.some(([a, b]) => cp >= a && cp <= b) ? base + tone : em;
-}
-const EMOJI_CAT_ICONS: Record<string, string> = { Smileys: "😀", Gestures: "👋", Hands: "✋", Hearts: "❤️", Animals: "🐶", Nature: "🌹", Food: "🍕", Activities: "⚽", Travel: "🚗", Objects: "📱", Symbols: "🔣", Vibes: "💀" };
-function hexRgb(hex: string): [number, number, number] {
-  const h = hex.replace("#", "");
-  const v = h.length === 3 ? h.split("").map((c) => c + c).join("") : h;
-  const n = parseInt(v.slice(0, 6), 16) || 0;
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-function hexMix(a: string, b: string, wA: number): string {
-  const [r1, g1, b1] = hexRgb(a);
-  const [r2, g2, b2] = hexRgb(b);
-  const m = (x: number, y: number) => Math.round(x * wA + y * (1 - wA));
-  return `#${[m(r1, r2), m(g1, g2), m(b1, b2)].map((n) => n.toString(16).padStart(2, "0")).join("")}`;
-}
-function inkFor(hex: string): string {
-  const [r, g, b] = hexRgb(hex);
-  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.62 ? "#111111" : "#ffffff";
-}
-interface AccentPreset { id: string; name: string; accent: string; ink: string; own: string; ownLight: string }
-const FONT_OPTIONS: { id: string; name: string; stack: string }[] = [
-  { id: "manrope", name: "Manrope", stack: '"Manrope", ui-sans-system, system-ui, sans-serif' },
-  { id: "system", name: "System", stack: 'ui-sans-system, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif' },
-  { id: "serif", name: "Serif", stack: 'Georgia, "Times New Roman", serif' },
-  { id: "mono", name: "Mono", stack: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' },
-  { id: "rounded", name: "Rounded", stack: 'ui-rounded, "SF Pro Rounded", "Segoe UI Rounded", system-ui, sans-serif' },
-];
-const ACCENT_PRESETS: AccentPreset[] = [
-  { id: "mono", name: "Mono", accent: "#e5e5e5", ink: "#111111", own: "#3d3d3d", ownLight: "#dcdce2" },
-  { id: "matrix", name: "Matrix", accent: "#2fe673", ink: "#04150a", own: "#14532d", ownLight: "#b9f5cd" },
-  { id: "violet", name: "Violet", accent: "#a78bfa", ink: "#17102b", own: "#4c3a75", ownLight: "#ddd0ff" },
-  { id: "ocean", name: "Ocean", accent: "#38bdf8", ink: "#082f49", own: "#1f4d66", ownLight: "#bfe9ff" },
-  { id: "sunset", name: "Sunset", accent: "#fb923c", ink: "#3b1503", own: "#6b3a22", ownLight: "#ffd9b8" },
-  { id: "crimson", name: "Crimson", accent: "#f87171", ink: "#330b0b", own: "#6e2b2b", ownLight: "#ffc9c9" },
-  { id: "sakura", name: "Sakura", accent: "#f472b6", ink: "#380a22", own: "#6e2a4d", ownLight: "#ffd2e8" },
-  { id: "gold", name: "Gold", accent: "#f59e0b", ink: "#3a2403", own: "#6d4c14", ownLight: "#ffe6b3" },
-  { id: "teal", name: "Teal", accent: "#2dd4bf", ink: "#04231e", own: "#134f45", ownLight: "#b5f0e6" },
-];
-
-// Canvas matrix rain (identity card + optional chat wallpaper). Pauses when
-// the tab is hidden and respects prefers-reduced-motion.
-function MatrixRain({ className = "", speed = 1, interval = 50 }: { className?: string; speed?: number; interval?: number }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const canvas = ref.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const chars = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホ01<>/#$%&ROAT";
-    let w = 0;
-    let h = 0;
-    let font = 14;
-    let cols: { y: number; s: number }[] = [];
-    let raf = 0;
-    let running = false;
-    let inView = true;
-    let last = 0;
-    let focused = document.hasFocus();
-    const onFocus = () => { focused = true; };
-    const onBlur = () => { focused = false; };
-    window.addEventListener("focus", onFocus);
-    window.addEventListener("blur", onBlur);
-    const resize = () => {
-      const r = canvas.getBoundingClientRect();
-      canvas.width = Math.max(1, Math.round(r.width));
-      canvas.height = Math.max(1, Math.round(r.height));
-      w = canvas.width;
-      h = canvas.height;
-      font = w < 340 ? 11 : 14;
-      const n = Math.max(1, Math.floor(w / (font * 0.62)));
-      cols = Array.from({ length: n }, () => ({ y: Math.random() * h, s: 0.4 + Math.random() * 0.9 }));
-    };
-    resize();
-    const ro = new ResizeObserver(resize);
-    ro.observe(canvas);
-    if ((window as unknown as { __roatLowEnd?: boolean }).__roatLowEnd || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      ctx.font = `${font}px monospace`;
-      for (let i = 0; i < cols.length; i++) {
-        for (let k = 0; k < 9; k++) {
-          ctx.fillStyle = `rgba(60,255,140,${0.5 - k * 0.05})`;
-          ctx.fillText(chars[(Math.random() * chars.length) | 0], i * font * 0.62, (cols[i].y + k * font) % Math.max(1, h));
-        }
-      }
-      return () => { ro.disconnect(); window.removeEventListener("focus", onFocus); window.removeEventListener("blur", onBlur); };
-    }
-    const tick = (t: number) => {
-      if (!running) return;
-      raf = requestAnimationFrame(tick);
-      if (!focused || document.visibilityState !== "visible" || t - last < interval) return;
-      last = t;
-      ctx.globalCompositeOperation = "destination-out";
-      ctx.fillStyle = "rgba(0,0,0,0.14)";
-      ctx.fillRect(0, 0, w, h);
-      ctx.globalCompositeOperation = "source-over";
-      ctx.font = `${font}px monospace`;
-      for (let i = 0; i < cols.length; i++) {
-        const c = cols[i];
-        const x = i * font * 0.62;
-        ctx.fillStyle = "rgba(110,255,165,0.9)";
-        ctx.fillText(chars[(Math.random() * chars.length) | 0], x, c.y);
-        ctx.fillStyle = "rgba(40,200,110,0.4)";
-        ctx.fillText(chars[(Math.random() * chars.length) | 0], x, c.y - font);
-        c.y += font * 0.9 * c.s * speed;
-        if (c.y > h && Math.random() > 0.975) c.y = 0;
-      }
-    };
-    const stop = () => { running = false; cancelAnimationFrame(raf); };
-    const start = () => { if (running || document.hidden || !inView) return; running = true; raf = requestAnimationFrame(tick); };
-    const onVis = () => { if (document.hidden) stop(); else start(); };
-    document.addEventListener("visibilitychange", onVis);
-    const io = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver((es) => { inView = es[0]?.isIntersecting ?? true; if (inView) start(); else stop(); }) : null;
-    io?.observe(canvas);
-    start();
-    return () => { stop(); ro.disconnect(); io?.disconnect(); document.removeEventListener("visibilitychange", onVis); window.removeEventListener("focus", onFocus); window.removeEventListener("blur", onBlur); };
-  }, [speed, interval]);
-  return <canvas ref={ref} className={className} aria-hidden="true" />;
-}
-
-// The identity / share card, styled like a credit card with a matrix-rain
-// background, EMV chip, contactless waves and your 12x12 generated avatar.
-function IdentityCard({ name, userid, senderKeyId, picB64 }: { name: string; userid: string; senderKeyId?: string; picB64?: string }) {
-  const num = (userid.replace(/^roat1/, "").toUpperCase().match(/.{1,4}/g) ?? []).join("   ");
-  return (
-    <div className="credit-card relative w-full max-w-[430px] aspect-[1.586] rounded-2xl overflow-hidden shadow-[0_8px_24px_rgba(0,0,0,0.4)] ring-1 ring-emerald-300/20 text-left select-none shrink-0" style={{ background: "#0a1f11" }}>
-      <MatrixRain className="absolute inset-0 w-full h-full opacity-55" />
-      <div className="absolute inset-0" style={{ background: "linear-gradient(180deg, rgba(0,0,0,0.25), transparent 35%, transparent 65%, rgba(0,0,0,0.45))" }} />
-      <div className="relative h-full flex flex-col justify-between p-5 sm:p-6 text-white">
-        <div className="flex items-start justify-between">
-          <span className="font-display font-semibold text-[20px] tracking-[0.22em] leading-none">ROAT</span>
-          <span className="flex flex-col items-end gap-1">
-            <svg width="22" height="16" viewBox="0 0 22 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" className="text-emerald-200/90"><path d="M3 3a7 7 0 010 10" /><path d="M7.5 1a11 11 0 010 14" /><path d="M12 -1a15 15 0 010 18" /></svg>
-            <span className="text-[9px] font-semibold tracking-[0.3em] text-emerald-300/90">SEALED · E2E</span>
-          </span>
-        </div>
-        <div className="flex items-end justify-between">
-          <div className="w-11 h-8 rounded-md relative overflow-hidden shrink-0" style={{ background: "linear-gradient(135deg,#f0d48a,#c9a13f)" }}>
-            <div className="absolute inset-x-0 top-1/2 h-px bg-black/30" />
-            <div className="absolute inset-y-0 left-1/2 w-px bg-black/30" />
-            <div className="absolute inset-1.5 rounded-[3px] border border-black/25" />
-          </div>
-          <div className="rounded-xl overflow-hidden ring-2 ring-emerald-200/40 shadow-lg"><Avatar name={name} userid={userid} size={44} picB64={picB64} /></div>
-        </div>
-        <div>
-          <p className="font-mono text-[12.5px] sm:text-[13.5px] leading-[1.75] tracking-[0.14em] text-emerald-50/95 break-words m-0" style={{ textShadow: "0 1px 8px rgba(0,0,0,0.7)" }}>{num || "—"}</p>
-        </div>
-        <div className="flex items-end justify-between gap-4">
-          <div className="min-w-0">
-            <p className="text-[8.5px] font-semibold tracking-[0.28em] text-emerald-200/60 m-0">CARD HOLDER</p>
-            <p className="font-display font-semibold text-[15px] tracking-wide m-0 truncate uppercase">{name.trim() || "ROAT USER"}</p>
-          </div>
-          <div className="text-right shrink-0">
-            <p className="text-[8.5px] font-semibold tracking-[0.28em] text-emerald-200/60 m-0">SIGNER KEY</p>
-            <p className="font-mono text-[11px] m-0 text-emerald-50/90">{senderKeyId ? `${senderKeyId.slice(0, 10)}…` : "—"}</p>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// Custom window chrome (decorations are off): draggable title strip with
-// minimize / maximize / close. Renders nothing outside Tauri (browser dev).
-function WindowChrome({ className = "" }: { className?: string }) {
-  const [maxed, setMaxed] = useState(false);
-  const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-  useEffect(() => {
-    if (!isTauri) return;
-    const win = getCurrentWindow();
-    let alive = true;
-    const upd = () => { void win.isMaximized().then((v) => { if (alive) setMaxed(v); }).catch(() => undefined); };
-    upd();
-    window.addEventListener("resize", upd);
-    return () => { alive = false; window.removeEventListener("resize", upd); };
-  }, [isTauri]);
-  if (!isTauri) return null;
-  const toggleMax = () => { const w = getCurrentWindow(); void w.toggleMaximize().then(() => w.isMaximized().then(setMaxed)).catch(() => undefined); };
-  return (
-    <div className={`winchrome h-9 shrink-0 flex items-center relative select-none ${className}`}>
-      <div className="flex items-center gap-2 pl-3 pr-1 pointer-events-none shrink-0">
-        <img src="/logo.png" alt="" className="w-4 h-4 rounded-[4px]" />
-        <span className="text-[12px] font-semibold tracking-wide">roat</span>
-      </div>
-      <div className="flex-1 self-stretch" data-tauri-drag-region onDoubleClick={toggleMax} />
-      <div className="flex items-stretch self-stretch shrink-0">
-        <button className="win-btn" title="Minimize" aria-label="Minimize window" onClick={() => void getCurrentWindow().minimize().catch(() => undefined)}><span className="block w-3 h-[1.5px] bg-current rounded" /></button>
-        <button className="win-btn" title={maxed ? "Restore" : "Maximize"} aria-label="Maximize window" onClick={toggleMax}><span className="block w-[11px] h-[11px] rounded-[2px] border-[1.5px] border-current" /></button>
-        <button className="win-btn win-close" title="Close" aria-label="Close window" onClick={() => void getCurrentWindow().close().catch(() => undefined)}><FiX size={15} /></button>
-      </div>
-    </div>
-  );
-}
-
-// Message image with a shimmer skeleton placeholder until it decodes.
-function LazyImage({ src, alt, onClick }: { src: string; alt: string; onClick?: () => void }) {
-  const [loaded, setLoaded] = useState(false);
-  return (
-    <span className={`relative inline-block rounded-md overflow-hidden ${loaded ? "" : "skeleton"}`} style={loaded ? undefined : { minWidth: 150, minHeight: 95 }}>
-      <img src={src} alt={alt} loading="lazy" onLoad={() => setLoaded(true)} onClick={onClick} className={`rounded-md max-w-full max-h-80 object-contain transition-opacity duration-300 ${loaded ? "opacity-100" : "opacity-0"} ${onClick ? "cursor-pointer" : ""}`} />
-    </span>
-  );
-}
-
-// Inline spoiler: blurred until clicked (Discord-style ||text||).
-function Spoiler({ children }: { children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <button
-      type="button"
-      aria-expanded={open}
-      aria-label={open ? "Hide spoiler" : "Reveal spoiler"}
-      onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
-      className={`spoiler ${open ? "spoiler-open" : ""} font-[inherit] text-inherit border-0`}
-      title={open ? "Click to hide spoiler" : "Click to reveal spoiler"}
-    >{children}</button>
-  );
-}
-
-function Rings({ small = false }: { small?: boolean }) {
-  const rings = small ? ["inset-0", "inset-3", "inset-6"] : ["inset-0", "inset-6", "inset-12", "inset-[72px]"];
-  return (
-    <div className={`relative ${small ? "w-28 h-28" : "w-72 h-72"} pointer-events-none select-none`} aria-hidden="true">
-      {rings.map((r) => (<span key={r} className={`absolute ${r} rounded-full border border-white/[0.05]`} />))}
-      <span className="absolute left-1/2 top-1/2 w-2 h-2 -ml-1 -mt-1 rounded-full bg-[#e5e5e5]" />
-    </div>
-  );
-}
-
-
-type Modal = "card" | "add" | "settings" | "info" | "forward" | "group" | "addnode" | "addhub" | "profile" | "rack" | "invite" | null;
-type SettingsTab = "general" | "appearance" | "chats" | "notifications" | "gifs" | "lock" | "network" | "security" | "advanced" | "updates" | "about";
-type CtxMenu = { x: number; y: number; kind: "msg" | "chat"; conv: string; msg?: Msg } | null;
-const REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "😡", "🔥", "👏", "💀", "💯"];
-const EMOJI_CATS: { name: string; emojis: [string, string][] }[] = [
-  { name: "Smileys", emojis: [["😀","grinning face"],["😃","grinning big eyes"],["😄","smiling face"],["😁","beaming"],["😆","laughing squint"],["😅","sweat smile"],["🤣","rofl tears"],["😂","joy tears"],["🙂","slight smile"],["🙃","upside down"],["🫠","melting"],["😉","wink"],["😊","blushing smile"],["😇","angelic"],["🥰","smiling hearts"],["😍","heart eyes"],["🤩","star struck"],["😘","blowing kiss"],["😗","kissing"],["😚","kissing closed eyes"],["😋","yum tongue"],["😛","tongue out"],["😜","winking tongue"],["🤪","zany"],["😝","squinting tongue"],["🤑","money face"],["🤗","hugs"],["🤭","hand over mouth"],["🫢","face with open eyes"],["🫣","peeking"],["🤫","shushing"],["🤔","thinking"],["🫡","saluting"],["🤨","raised eyebrow"],["😐","neutral"],["😑","expressionless"],["😶","faceless"],["😶‍🌫️","in clouds"],["😏","smirk"],["😒","unamused"],["🙄","eye roll"],["😬","grimace"],["😮‍💨","exhaling"],["😌","relieved"],["😔","pensive"],["😪","sleepy face"],["🤤","drooling"],["😴","sleep"],["😷","mask"],["🤒","thermometer"],["🤕","bandage head"],["🤢","nauseated"],["🤮","vomiting"],["🥵","hot face"],["🥶","cold face"],["🥴","woozy"],["😵","dizzy"],["😵‍💫","spiraling"],["🤯","mind blown"],["🤠","cowboy"],["🥳","party face"],["🥸","disguised"],["😎","sunglasses"],["🤓","nerd"],["🧐","monocle"],["😕","confused"],["😟","worried"],["🙁","slightly frowning"],["🫤","sideways mouth"],["😮","surprised open mouth"],["😯","hushed"],["😲","astonished"],["😳","flushed"],["🥺","pleading"],["🥹","holding tears"],["😦","frowning open"],["😧","anguished"],["😨","fearful"],["😰","anxious sweat"],["😥","sad relieved"],["😢","cry"],["😭","loudly crying"],["😱","scream"],["😖","confounded"],["😣","persevering"],["😞","disappointed"],["😓","downcast sweat"],["😩","weary"],["😫","tired"],["🥱","yawning"],["😤","triumph"],["😡","red angry"],["😠","angry"],["🤬","swearing"],["😈","smiling devil"],["👿","angry devil"],["💀","skull"],["💩","poop pile"],["🤡","clown"],["👹","ogre"],["👺","goblin"],["👻","ghost"],["👽","alien"],["🤖","robot"],["😺","smiling cat"],["😸","grinning cat"],["😹","joy cat"],["😻","heart eyes cat"],["😼","wry cat"],["😽","kissing cat"],["🙀","weary cat"],["😿","crying cat"],["😾","pouting cat"]] },
-  { name: "Gestures", emojis: [["👍","thumbs up"],["👎","thumbs down"],["👊","fist bump"],["✊","raised fist"],["🤛","left fist"],["🤜","right fist"],["👏","clap"],["🙌","hands up"],["👐","open hands"],["🤲","palms up"],["🤝","handshake"],["🙏","pray folded hands"],["✍️","writing hand"],["💅","nail polish"],["🤳","selfie"],["💪","muscle"],["🦾","mechanical arm"],["🦿","mechanical leg"],["🦵","leg"],["🦶","foot"],["👂","ear"],["🦻","ear with hearing aid"],["👃","nose"],["🧠","brain"],["🫀","anatomical heart"],["🫁","lungs"],["🦷","tooth"],["🦴","bone"],["👀","eyes"],["👁️","eye"],["👁️‍🗨️","eye in bubble speech"],["👅","tongue"],["👄","mouth"],["🫦","biting lip"],["👶","baby"],["🧒","child"],["👦","boy"],["👧","girl"],["🧑","person"],["👱","blond person"],["👨","man"],["🧔","bearded man"],["👨‍🦰","red hair man"],["👨‍🦱","curly hair man"],["👨‍🦳","white hair man"],["👨‍🦲","bald man"],["👩","woman"],["👩‍🦰","red hair woman"],["👩‍🦱","curly hair woman"],["👩‍🦳","white hair woman"],["👩‍🦲","bald woman"],["🧓","older person"],["👴","old man"],["👵","old woman"],["🙍","frowning person"],["🙎","pouting person"],["🙅","gesturing no"],["🙆","gesturing ok"],["💁","tipping hand"],["🙋","raising hand"],["🧏","deaf person"],["🙇","bowing"],["🤦","facepalm"],["🤷","shrugging"],["🧑‍⚕️","health worker"],["🧑‍🎓","student"],["🧑‍🏫","teacher"],["🧑‍🍳","cook"],["🧑‍🌾","farmer"],["🧑‍💻","technologist"],["🧑‍🎨","artist"],["🧑‍🚀","astronaut"],["🧑‍🚒","firefighter"],["👮","police officer"],["🕵️","detective"],["💂","guard"],["🥷","ninja"],["👷","construction worker"],["🫅","person with crown"],["🤴","prince"],["👸","princess"],["👳","person with turban"],["👲","person with skullcap"],["🧕","person with headscarf"],["🤵","person in tuxedo"],["👰","bride with veil"],["🤰","pregnant woman"],["🫃","pregnant man"],["🤱","breastfeeding"],["👼","angel baby"],["🎅","Santa"],["🤶","Mrs Claus"],["🦸","superhero"],["🦹","supervillain"],["🧙","mage"],["🧚","fairy"],["🧛","vampire"],["🧜","merperson"],["🧝","elf"],["🧞","genie"],["🧟","zombie"]] },
-  { name: "Hands", emojis: [["👋","wave"],["🤚","raised back of hand"],["🖐️","hand with fingers splayed"],["✋","raised hand"],["🖖","vulcan salute"],["🫰","hand with index finger and thumb crossed"],["🫱","rightwards hand"],["🫲","leftwards hand"],["🫳","palm down hand"],["🫴","palm up hand"],["🫏","donkey hands skip"],["👌","ok hand"],["🤌","pinched fingers"],["🤏","pinching hand"],["✌️","victory"],["🤞","crossed fingers"],["🫰","crossed fingers heart"],["🤟","love-you gesture"],["🤘","rock horns"],["🤙","call me hand"],["👈","backhand pointing left"],["👉","backhand pointing right"],["👆","backhand pointing up"],["🖕","middle finger"],["👇","backhand pointing down"],["☝️","index pointing up"],["🫵","index pointing at viewer"],["👍","thumb up"],["👎","thumb down"],["✊","raised fist"],["👊","oncoming fist"],["🫶","heart hands"],["👐","open hands"],["🙏","folded hands"]] },
-  { name: "Hearts", emojis: [["❤️","red heart"],["🧡","orange heart"],["💛","yellow heart"],["💚","green heart"],["💙","blue heart"],["💜","purple heart"],["🖤","black heart"],["🤍","white heart"],["🤎","brown heart"],["💔","broken heart"],["❣️","heart exclamation"],["💕","two hearts"],["💞","revolving hearts"],["💓","beating heart"],["💗","growing heart"],["💖","sparkling heart"],["💘","heart with arrow"],["💝","heart with ribbon"],["💟","heart decoration"],["♥️","heart suit"],["💯","hundred points"],["🔥","fire"],["✨","sparkles"],["⭐","star"],["💥","collision"],["💫","dizzy star"],["❤️‍🔥","heart on fire"],["❤️‍🩹","mending heart"]] },
-  { name: "Animals", emojis: [["🐶","dog face"],["🐱","cat face"],["🐭","mouse face"],["🐹","hamster face"],["🐰","rabbit face"],["🦊","fox face"],["🦝","raccoon"],["🐻","bear face"],["🐻‍❄️","polar bear"],["🐨","koala"],["🐼","panda"],["🐻‍❌","skip"],["🦥","sloth"],["🦦","otter"],["🦨","skunk"],["🦘","kangaroo"],["🦡","badger"],["🐾","paw prints"],["🦃","turkey"],["🐔","chicken"],["🐓","rooster"],["🐣","hatching chick"],["🐥","baby chick"],["🐤","front chick"],["🐦","bird"],["🐧","penguin"],["🕊️","dove"],["🦅","eagle"],["🦆","duck"],["🦢","swan"],["🦉","owl"],["🦤","dodo"],["🪶","feather"],["🦩","flamingo"],["🦚","peacock"],["🦜","parrot"],["🦢","swan alt"],["🪽","wing"],["🪿","goose"],["🐸","frog"],["🐊","crocodile"],["🐢","turtle"],["🦎","lizard"],["🐍","snake"],["🐲","dragon face"],["🐉","dragon"],["🦕","sauropod"],["🦖","T-rex"],["🦓","zebra"],["🦒","giraffe"],["🦣","mammoth"],["🦘","kangaroo alt"],["🐃","water buffalo"],["🐄","cow"],["🐂","ox"],["🐆","leopard"],["🐅","tiger"],["🐯","tiger face"],["🦁","lion"],["🐮","cow face"],["🐷","pig face"],["🐽","pig nose"],["🐖","pig"],["🐗","boar"],["🐵","monkey face"],["🐒","monkey"],["🐔","chicken alt"],["🐣","hatching alt"],["🐴","horse face"],["🦄","unicorn"],["🐝","bee"],["🪱","worm"],["🦋","butterfly"],["🐌","snail"],["🐞","ladybug"],["🐜","ant"],["🪰","fly"],["🪲","beetle"],["🪳","cockroach"],["🦟","mosquito"],["🦗","cricket"],["🕷️","spider"],["🦂","scorpion"],["🐙","octopus"],["🦑","squid"],["🦐","shrimp"],["🦞","lobster"],["🦀","crab"],["🐡","blowfish"],["🐠","tropical fish"],["🐟","fish"],["🐬","dolphin"],["🦈","shark"],["🐳","whale"],["🐋","whale alt"],["🐳","spouting whale"],["🐊","crocodile alt"],["🐅","tiger alt"],["🐆","leopard alt"],["🦓","zebra alt"],["🦍","gorilla"],["🦧","orangutan"],["🐘","elephant"],["🦣","mammoth alt"],["🦏","rhinoceros"],["🦛","hippopotamus"],["🐪","camel"],["🐫","two humps camel"],["🦙","llama"],["🦌","deer"],["🐩","poodle"],["🐕","dog"],["🦮","guide dog"],["🐕‍🦺","service dog"],["🐈","cat"],["🐈‍⬛","black cat"],["🐇","rabbit"],["🐿️","chipmunk"],["🦔","hedgehog"],["🦇","bat"],["🐻","bear"],["🐺","wolf"],["🐶","dog alt"]] },
-  { name: "Nature", emojis: [["🌹","rose"],["🌻","sunflower"],["🌸","cherry blossom"],["🌺","hibiscus"],["🌷","tulip"],["🌼","blossom"],["🌱","seedling"],["🪴","potted plant"],["🌲","evergreen tree"],["🌳","deciduous tree"],["🌴","palm tree"],["🌵","cactus"],["🌾","sheaf of rice"],["🌿","herb"],["🍀","four leaf clover"],["🍁","maple leaf"],["🍂","fallen leaf"],["🍃","leaf fluttering"],["🪺","nest with eggs"],["🪹","empty nest"],["🍄","mushroom"],["🪸","coral"],["🌍","earth europe africa"],["🌎","earth americas"],["🌏","earth asia australia"],["🌐","globe meridians"],["☀️","sun"],["🌙","crescent moon"],["⭐","star alt"],["🌟","glowing star"],["💫","dizzy alt"],["⚡","lightning"],["☄️","comet"],["🔥","flame alt"],["🌈","rainbow"],["❄️","snowflake"],["☃️","snowman"],["⛄","snowman without snow"],["🌊","wave"],["💧","droplet"],["💦","sweat droplets"],["☔","umbrella rain"],["🌧️","rain cloud"],["🌩️","lightning cloud"],["🌦️","sun behind rain cloud"],["🌤️","sun behind small cloud"],["⛅","sun behind cloud"],["🌥️","cloud behind sun"],["☁️","cloud"],["🌫️","fog"],["🌬️","wind face"],["🌪️","tornado"],["🌋","volcano"],["🏔️","snow capped mountain"],["⛰️","mountain"],["🏖️","beach umbrella"],["🏝️","desert island"],["🏜️","desert"],["🌅","sunrise"],["🌆","city dusk"],["🌇","sunset"],["🌉","bridge night"],["♨️","hot springs"],["🗻","mount fuji"]] },
-  { name: "Food", emojis: [["🍕","pizza"],["🍔","hamburger"],["🍟","french fries"],["🌭","hot dog"],["🍿","popcorn"],["🧂","salt"],["🥨","pretzel"],["🥯","bagel"],["🥞","pancakes"],["🧇","waffle"],["🧀","cheese"],["🍖","meat on bone"],["🍗","poultry leg"],["🥩","cut of meat"],["🍳","cooking egg"],["🍔","burger alt"],["🍕","pizza alt"],["🌮","taco"],["🌯","burrito"],["🥙","stuffed flatbread"],["🧆","falafel"],["🥚","egg"],["🍲","pot of food"],["🥘","shallow pan of food"],["🍛","curry rice"],["🍜","steaming bowl"],["🍝","spaghetti"],["🍠","roasted sweet potato"],["🍢","oden"],["🍣","sushi"],["🍱","bento box"],["🍘","rice cracker"],["🍙","rice ball"],["🍚","cooked rice"],["🍛","curry alt"],["🍥","fish cake swirl"],["🥠","fortune cookie"],["🥮","moon cake"],["🍡","dango"],["🍧","shaved ice"],["🍨","ice cream"],["🍦","soft ice cream"],["🥧","pie"],["🍰","shortcake"],["🎂","birthday cake"],["🍮","custard"],["🍭","lollipop"],["🍬","candy"],["🍫","chocolate bar"],["🍩","donut"],["🍪","cookie"],["🍯","honey pot"],["🍎","red apple"],["🍐","pear"],["🍊","tangerine"],["🍋","lemon"],["🍌","banana"],["🍉","watermelon"],["🍇","grapes"],["🍓","strawberry"],["🫐","blueberries"],["🍒","cherries"],["🍑","peach"],["🥭","mango"],["🍍","pineapple"],["🥥","coconut"],["🥝","kiwi"],["🍅","tomato"],["🍆","eggplant"],["🥑","avocado"],["🥦","broccoli"],["🥬","leafy green"],["🥒","cucumber"],["🌶️","hot pepper"],["🫑","bell pepper"],["🌽","ear of corn"],["🥕","carrot"],["🫒","olive"],["🧄","garlic"],["🧅","onion"],["🥔","potato"],["🍠","sweet potato alt"],["🫘","beans"],["🥜","peanuts"],["🌰","chestnut"],["🫚","ginger"],["🫛","pea pod"],["☕","coffee"],["🫖","teapot"],["🍵","teacup"],["🍶","sake"],["🍾","champagne bottle"],["🍷","wine glass"],["🍸","cocktail glass"],["🍹","tropical drink"],["🍺","beer mug"],["🍻","clinking beers"],["🥂","clinking glasses"],["🥃","tumbler glass"],["🫗","pouring liquid"],["🥤","cup with straw"],["🧋","bubble tea"],["🧃","beverage box"],["🧉","mate"],["🧊","ice"],["🥛","glass of milk"],["🍼","baby bottle"],["🫙","jar"]] },
-  { name: "Activities", emojis: [["⚽","soccer ball"],["🏀","basketball"],["🏈","american football"],["⚾","baseball"],["🥎","softball"],["🎾","tennis"],["🏐","volleyball"],["🏉","rugby football"],["🥏","flying disc"],["🎱","pool billiards"],["🪀","yo-yo"],["🏓","ping pong"],["🏸","badminton"],["🏒","ice hockey"],["🏑","field hockey"],["🥍","lacrosse"],["🏏","cricket game"],["🥏","frisbee alt"],["🪃","boomerang"],["🥅","goal net"],["⛳","flag in hole"],["🪁","kite"],["🏹","bow and arrow"],["🎣","fishing pole"],["🤿","diving mask"],["🎽","running shirt"],["🎿","skis"],["🛷","sled"],["🥌","curling stone"],["🎯","direct hit target"],["🪂","parachute"],["🏆","trophy"],["🏅","sports medal"],["🥇","first place medal"],["🥈","second place medal"],["🥉","third place medal"],["🏵️","rosette"],["🎖️","military medal"],["🎗️","reminder ribbon"],["🎫","ticket"],["🎟️","admission tickets"],["🎪","circus tent"],["🤹","juggling"],["🤺","fencing"],["🤼","wrestlers"],["🤽","water polo"],["🤾","handball"],["🏇","horse racing"],["🧖","sauna"],["🏌️","golfer"],["🏄","surfer"],["🚣","rowboat person"],["🏊","swimmer"],["⛹️","person bouncing ball"],["🏋️","weight lifter"],["🚴","bicyclist"],["🚵","mountain bicyclist"],["🤸","cartwheeling"],["🤫","shushing alt"],["🤾","handball alt"],["🎮","video game"],["🕹️","joystick"],["🎲","game die"],["♟️","pawn"],["🎰","slot machine"],["🧩","puzzle piece"]] },
-  { name: "Travel", emojis: [["🚗","automobile"],["🚕","taxi"],["🚙","sport utility vehicle"],["🚌","bus"],["🚎","trolleybus"],["🏎️","racing car"],["🚓","police car"],["🚑","ambulance"],["🚒","fire truck"],["🚐","minibus"],["🛻","pickup truck"],["🚚","delivery truck"],["🚛","articulated lorry"],["🚜","tractor"],["🏍️","motorcycle"],["🛵","motor scooter"],["🚲","bicycle"],["🛴","kick scooter"],["🛶","canoe"],["⛵","sailboat"],["🚤","speedboat"],["⛴️","ferry"],["🛳️","passenger ship"],["🚀","rocket"],["🛸","flying saucer"],["🚁","helicopter"],["✈️","airplane"],["🛩️","small airplane"],["🛫","airplane departure"],["🛬","airplane arrival"],["🪂","parachute alt"],["💺","seat"],["🚠","mountain cableway"],["🚡","aerial tramway"],["🛰️","satellite"],["🛎️","bellhop bell"],["🧳","luggage"],["⌛","hourglass done"],["⏳","hourglass not done"],["⌚","watch"],["⏰","alarm clock"],["⏱️","stopwatch"],["⏲️","timer clock"],["🕰️","mantelpiece clock"],["🕛","twelve oclock"],["🕐","one oclock"],["🕑","two oclock"],["🏠","house"],["🏡","house with garden"],["🏢","office building"],["🏣","japanese post office"],["🏤","post office"],["🏥","hospital"],["🏦","bank"],["🏨","hotel"],["🏪","convenience store"],["🏫","school"],["🏬","department store"],["🏭","factory"],["🏯","japanese castle"],["🏰","castle"],["💒","wedding chapel"],["🗼","tokyo tower"],["🗽","statue of liberty"],["⛩️","shinto shrine"],["🕌","mosque"],["🛕","hindu temple"],["🏖️","beach umbrella alt"],["🏝️","desert island alt"],["🏜️","desert alt"],["🗻","mount fuji alt"],["⛱️","umbrella ground"],["🎢","roller coaster"],["🎡","ferris wheel"],["🚂","locomotive"],["🚃","railway car"],["🚄","high speed train"],["🚅","bullet train"],["🚆","train"],["🚇","metro"],["🚈","light rail"],["🚊","tram"],["🚞","mountain railway"],["🚋","tram car"],["🚍","oncoming bus"],["🚎","oncoming trolleybus"],["🚐","oncoming bus alt"],["🚑","oncoming ambulance alt"],["🚒","oncoming fire engine alt"],["🚓","oncoming police car alt"],["🚔","police car alt"],["🚍","bus alt"]] },
-  { name: "Objects", emojis: [["⌚","watch alt"],["📱","mobile phone"],["📲","mobile phone with arrow"],["💻","laptop"],["⌨️","keyboard"],["🖥️","desktop computer"],["🖨️","printer"],["🖱️","computer mouse"],["🖲️","trackball"],["🕹️","joystick alt"],["🗜️","clamp"],["💾","floppy disk"],["💿","optical disk"],["📀","dvd"],["🧮","abacus"],["📷","camera"],["📸","camera with flash"],["📹","video camera"],["🎥","movie camera"],["📽️","film projector"],["🎞️","film frames"],["📞","telephone receiver"],["☎️","telephone"],["📟","pager"],["📠","fax machine"],["📺","television"],["📻","radio"],["🎙️","studio microphone"],["🎚️","level slider"],["🎛️","control knobs"],["🧭","compass"],["⏱️","stopwatch alt"],["⏰","alarm clock alt"],["⏳","sandglass alt"],["📡","satellite antenna"],["🔋","battery"],["🔌","electric plug"],["🔦","flashlight"],["🕯️","candle"],["🪔","diya lamp"],["🧯","fire extinguisher"],["🛢️","oil drum"],["💸","money with wings"],["💵","dollar banknote"],["💴","yen banknote"],["💶","euro banknote"],["💷","pound banknote"],["🪙","coin"],["💰","money bag"],["💳","credit card"],["💎","gem stone"],["⚖️","balance scale"],["🪜","ladder"],["🦯","probing cane"],["🦮","guide dog"],["🧯","extinguisher alt"],["🔧","wrench"],["🔨","hammer"],["⚒️","hammer and pick"],["🛠️","hammer and wrench"],["⛏️","pick"],["🪓","axe"],["🪚","saw"],["🔩","nut and bolt"],["⚙️","gear"],["🪤","mouse trap"],["🧱","brick"],["🪨","rock"],["🪵","wood"],["🛎️","bellhop bell alt"],["🧳","luggage alt"],["📮","mailbox with prolonged flags"],["📪","closed mailbox with lowered flag"],["📫","closed mailbox with raised flag"],["📬","open mailbox with raised flag"],["📭","open mailbox with lowered flag"],["📦","package"],["🏷️","label"],["🛒","shopping cart"],["📫","mailbox alt"],["📥","inbox tray"],["📤","outbox tray"],["📨","incoming envelope"],["✉️","envelope"],["📧","e-mail envelope"],["💌","love letter"],["📩","envelope with arrow"],["📨","incoming alt"],["📫","mailbox flagged"],["📪","mailbox lowered"],["📬","mailbox open"],["📭","mailbox empty"],["📮","postbox"],["📯","postal horn"],["📜","scroll"],["📃","page with curl"],["📑","bookmark tabs"],["🔖","bookmark"],["🏷️","tag"],["💰","money bag alt"],["🧧","red envelope"],["🎀","ribbon"],["🎁","wrapped gift"],["🎈","balloon"],["🎏","carp streamer"],["🎊","confetti ball"],["🎉","party popper"],["🎂","birthday cake alt"],["🍰","shortcake alt"],["🍮","custard alt"],["🍭","lollipop alt"],["💣","bomb"],["🔮","crystal ball"],["🧿","evil eye amulet"],["🔮","crystal alt"],["🪬","hamsa"],["📿","prayer beads"],["💈","barber pole"],["⚗️","alembic"],["🔬","microscope"],["🔭","telescope"],["📡","satellite dish"],["💉","syringe"],["🩸","drop of blood"],["💊","pill"],["🩹","adhesive bandage"],["🩺","stethoscope"],["🩼","crutch"],["🛎️","service bell"],["🚪","door"],["🛗","elevator"],["🪟","window"],["🛏️","bed"],["🛋️","couch and lamp"],["🪑","chair"],["🚽","toilet"],["🪠","plunger"],["🚿","shower"],["🛁","bathtub"],["🪤","trap alt"],["🪒","razor"],["🧴","lotion bottle"],["🧷","safety pin"],["🧹","broom"],["🧺","basket"],["🧻","roll toilet paper"],["🪣","bucket"],["🧼","soap"],["🫧","bubbles"],["🪥","toothbrush"]] },
-  { name: "Symbols", emojis: [["❤️","heart alt"],["💔","broken heart alt"],["💯","hundred alt"],["💢","anger symbol"],["💥","collision alt"],["💫","dizzy alt"],["💦","sweat droplets alt"],["💨","dashing away"],["🕳️","hole"],["💬","speech balloon"],["👁️‍🗨️","eye speech bubble"],["🗨️","left speech bubble"],["🗯️","right anger bubble"],["💭","thought balloon"],["💤","zzz sleep"],["👋","wave alt"],["♨️","hot springs"],["♻️","recycling symbol"],["⚜️","fleur-de-lis"],["🔱","trident emblem"],["📛","name badge"],["🔰","japanese beginner symbol"],["⭕","red circle"],["✅","check mark button"],["☑️","ballot box check"],["✔️","check mark"],["❌","cross mark"],["❎","cross mark button"],["➕","plus"],["➖","minus"],["➗","divide"],["➰","curly loop"],["➿","double curly loop"],["〽️","part alternation mark"],["✳️","eight spoked asterisk"],["✴️","eight pointed star"],["❄️","snowflake alt"],["❇️","sparkle"],["©️","copyright"],["®️","registered"],["™️","trade mark"],["🔟","keycap 10"],["🔢","input numbers"],["🔣","input symbols"],["🔤","input latin letters"],["🅰️","a button"],["🆎","ab button"],["🅱️","b button"],["🆑","cl button"],["🆘","sos button"],["🆔","id button"],["♿","wheelchair symbol"],["🚹","mens room"],["🚺","womens room"],["🚻","restroom"],["🚮","litter in bin symbol"],["🚰","potable water"],["♻️","recycle alt"],["⚠️","warning"],["🚸","children crossing"],["🔱","trident alt"],["⚛️","atom symbol"],["🈳","japanese vacant button"],["🈐","concealed"],["🈑","japanese reserved button"],["🈒","japanese bargain button"],["🈓","japanese discount button"],["🈔","japanese free of charge button"],["🈕","japanese prohibited button"],["🈖","japanese acceptable button"],["🈗","japanese application fee button"],["🈘","japanese passing grade button"],["🈙","japanese congratulations button"],["🈚","japanese secret button"],["🈛","japanese congratulations alt"],["🈜","japanese secret alt"],["🈝","japanese coral button"],["🈞","free button"],["🈟","cool button"],["🈠","new button"],["🈡","ng button"],["🈢","ok button"],["🈣","parking meter alt"],["🈤","a button katakana"],["🈥","sa button"],["🈦","u5 button"],["🈧","u7 button"],["🈨","min button"],["🈩","u55 button"],["🈪","u6 button"],["🈫","u8 button"],["🈬","u9 button"],["🈭","u10 button"],["🈮","u11 button"],["🈯","u12 button"],["🈰","u13 button"],["🈱","u14 button"],["🈲","prohibited alt"],["✅","green check alt"],["♥️","heart suit alt"],["♦️","diamond suit"],["♣️","club suit"],["♠️","spade suit"],["🃏","joker"],["🀄","mahjong red dragon"],["🎴","flower playing cards"],["🔴","red circle alt"],["🟠","orange circle"],["🟡","yellow circle"],["🟢","green circle"],["🔵","blue circle"],["🟣","purple circle"],["🟤","brown circle"],["⚫","black circle"],["⚪","white circle"],["🟥","red square"],["🟧","orange square"],["🟨","yellow square"],["🟩","green square"],["🟦","blue square"],["🟪","purple square"],["🟫","brown square"],["⬛","black large square"],["⬜","white large square"],["◼️","black medium square"],["◻️","white medium square"],["▪️","black small square"],["▫️","white small square"],["🔶","large orange diamond"],["🔷","large blue diamond"],["🔸","small orange diamond"],["🔹","small blue diamond"],["🔺","red triangle up"],["🔻","red triangle down"],["💠","flower diamond"],["🔘","radio button"],["🔳","white square button"],["🔲","black square button"]] },
-  { name: "Vibes", emojis: [["💀","skull face"],["☠️","skull and crossbones"],["👻","ghost"],["🎃","jack-o-lantern"],["👹","ogre"],["👺","goblin"],["🤡","clown"],["👽","alien"],["🛸","flying saucer"],["🖤","black heart"],["🥀","wilted flower"],["⚰️","coffin"],["🪦","headstone"],["🕸️","spider web"],["🕷️","spider"],["🦇","bat"],["🐺","wolf"],["🌑","new moon"],["🌚","new moon face"],["⚡","lightning bolt"],["🌩️","cloud with lightning"],["🔥","fire"],["🗡️","dagger"],["⚔️","crossed swords"],["🛡️","shield"],["🔪","kitchen knife"],["🧨","firecracker"],["💥","explosion"],["💣","bomb"],["🩸","blood drop"],["🔮","crystal ball"],["🧿","evil eye"],["🃏","joker card"],["♠️","spade suit"],["♥️","heart suit alt"],["♦️","diamond suit alt"],["♣️","club suit alt"],["🌀","cyclone"],["👁️","eye"],["🫣","peeking face"],["🥷","ninja"],["🦹","supervillain"],["🧛","vampire"],["🧟","zombie"],["🧞","genie"],["🧙","mage"],["🎭","performing arts masks"],["🕶️","sunglasses dark"],["🌙","crescent moon alt"],["🌌","milky way"],["☄️","comet"]] },
-];
-const MD_CACHE = new Map<string, ReactNode[]>();
 const MAX_FILE = 512 * 1024;
 
 export default function App() {
@@ -568,6 +112,10 @@ export default function App() {
   const [chatLayout, setChatLayout] = useState<"normal" | "oneway">(() => { try { return localStorage.getItem("roat_chat_layout") === "oneway" ? "oneway" : "normal"; } catch { return "normal"; } });
   const [bubbleShape, setBubbleShape] = useState<"rounded" | "sharp" | "pill">(() => { try { const v = localStorage.getItem("roat_bubble_shape"); return v === "sharp" || v === "pill" ? v : "rounded"; } catch { return "rounded"; } });
   const [chatWidth, setChatWidth] = useState<"narrow" | "default" | "wide">(() => { try { const v = localStorage.getItem("roat_chat_width"); return v === "narrow" || v === "wide" ? v : "default"; } catch { return "default"; } });
+  const [channelIcon, setChannelIcon] = useState<"hash" | "avatar">(() => { try { return localStorage.getItem("roat_channel_icon") === "avatar" ? "avatar" : "hash"; } catch { return "hash"; } });
+  const [discordRail, setDiscordRail] = useState(() => { try { return localStorage.getItem("roat_discord_rail") !== "0"; } catch { return true; } });
+  const [showServers, setShowServers] = useState(() => { try { return localStorage.getItem("roat_show_servers") !== "0"; } catch { return true; } });
+  const [showServerBadges, setShowServerBadges] = useState(() => { try { return localStorage.getItem("roat_server_badges") !== "0"; } catch { return true; } });
   const [notifEnabled, setNotifEnabled] = useState(() => { try { return localStorage.getItem("roat_notif") !== "0"; } catch { return true; } });
   const [notifPreview, setNotifPreview] = useState(() => { try { return localStorage.getItem("roat_notif_preview") !== "0"; } catch { return true; } });
   const [autoUpdate, setAutoUpdate] = useState(() => { try { return localStorage.getItem("roat_auto_update") !== "0"; } catch { return true; } });
@@ -642,27 +190,37 @@ export default function App() {
   const [shortcodeToken, setShortcodeToken] = useState<string | null>(null);
   const [shortcodeIdx, setShortcodeIdx] = useState(0);
   const [hidePreviews, setHidePreviews] = useState(() => { try { return localStorage.getItem("roat_hide_previews") === "1"; } catch { return false; } });
-  const [infoRack, setInfoRack] = useState("");
-  const [showRackInfo, setShowRackInfo] = useState(false);
-  const [expandedRacks, setExpandedRacks] = useState<Record<string, boolean>>({});
-  const [rackNameDraft, setRackNameDraft] = useState("");
-  const [rackGroupSel, setRackGroupSel] = useState<string[]>([]);
-  const [rackMemberSel, setRackMemberSel] = useState<string[]>([]);
-  const [rackRemoveArm, setRackRemoveArm] = useState<string | null>(null);
-  const [rackMemberRemoveArm, setRackMemberRemoveArm] = useState<string | null>(null);
-  const [rackLeaveArmed, setRackLeaveArmed] = useState(false);
-  const [rackDescDraft, setRackDescDraft] = useState("");
-  const [rackPicDraft, setRackPicDraft] = useState("");
-  const [rackCardText, setRackCardText] = useState("");
-  const [rackDeleteArmed, setRackDeleteArmed] = useState(false);
+  const [infoServer, setInfoServer] = useState("");
+  const [showServerInfo, setShowServerInfo] = useState(false);
+  const [expandedServers, setExpandedServers] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem("roat_expanded_servers") || "{}"); } catch { return {}; } });
+  useEffect(() => { try { localStorage.setItem("roat_expanded_servers", JSON.stringify(expandedServers)); } catch { /* ignore */ } }, [expandedServers]);
+  useEffect(() => {
+    const list = snap?.servers ?? snap?.racks;
+    if (!list?.length) return;
+    const ids = new Set(list.map((r) => r.server_id));
+    setExpandedServers((prev) => {
+      const keys = Object.keys(prev).filter((k) => ids.has(k));
+      return keys.length === Object.keys(prev).length ? prev : Object.fromEntries(keys.map((k) => [k, prev[k]]));
+    });
+  }, [snap]);
+  const [serverNameDraft, setServerNameDraft] = useState("");
+  const [serverChannelSel, setServerChannelSel] = useState<string[]>([]);
+  const [serverMemberSel, setServerMemberSel] = useState<string[]>([]);
+  const [serverChannelRemoveArm, setServerChannelRemoveArm] = useState<string | null>(null);
+  const [serverMemberRemoveArm, setServerMemberRemoveArm] = useState<string | null>(null);
+  const [serverLeaveArmed, setServerLeaveArmed] = useState(false);
+  const [serverDescDraft, setServerDescDraft] = useState("");
+  const [serverPicDraft, setServerPicDraft] = useState("");
+  const [serverCardText, setServerCardText] = useState("");
+  const [serverDeleteArmed, setServerDeleteArmed] = useState(false);
   const [nodeRemoveArm, setNodeRemoveArm] = useState<string | null>(null);
   const [deleteArmId, setDeleteArmId] = useState<string | null>(null);
   const [showStarred, setShowStarred] = useState(false);
-  const rackPicInputRef = useRef<HTMLInputElement>(null);
-  const [rackName, setRackName] = useState("");
-  const [rackMembers, setRackMembers] = useState<string[]>([]);
-  const [rackGroupsSel, setRackGroupsSel] = useState<string[]>([]);
-  const [groupForRack, setGroupForRack] = useState<string | null>(null);
+  const serverPicInputRef = useRef<HTMLInputElement>(null);
+  const [serverName, setServerName] = useState("");
+  const [serverMembers, setServerMembers] = useState<string[]>([]);
+  const [serverChannelsSel, setServerChannelsSel] = useState<string[]>([]);
+  const [newChannelServerId, setNewChannelServerId] = useState<string | null>(null);
   const [convertArmed, setConvertArmed] = useState(false);
   const [fontId, setFontId] = useState(() => { try { return localStorage.getItem("roat_font") || "manrope"; } catch { return "manrope"; } });
   const [bgImage, setBgImage] = useState(() => { try { return localStorage.getItem("roat_bg_image") || ""; } catch { return ""; } });
@@ -770,7 +328,7 @@ export default function App() {
   const seenMsgIdsRef = useRef<Map<string, Set<string>>>(new Map());
   const seededRef = useRef(false);
   const prevReqCountRef = useRef(0);
-  const prevUnacceptedRacksRef = useRef(0);
+  const prevUnacceptedServersRef = useRef(0);
   const autoCheckedRef = useRef(false);
   const mentionCandidatesRef = useRef<{ userid: string; name: string }[]>([]);
 
@@ -799,7 +357,7 @@ export default function App() {
       `roat ${appVersion || "?"}`,
       `userid: ${snap?.userid ?? "?"}`,
       `outbox queued: ${snap?.outbox_len ?? 0}`,
-      `contacts: ${snap?.contacts?.length ?? 0} groups: ${snap?.groups?.length ?? 0} servers: ${snap?.racks?.length ?? 0}`,
+      `contacts: ${snap?.contacts?.length ?? 0} groups: ${snap?.groups?.length ?? 0} servers: ${snap?.servers?.length ?? 0}`,
       `nodes: ${(snap?.nodes ?? []).join(", ") || "(none)"}`,
       ...(snap?.node_status ?? []).map((n) => `  ${n.addr}: ${n.state}${n.error ? ` (${n.error})` : ""}`),
       `hubs: ${(snap?.hubs ?? []).join(", ") || "(none)"}`,
@@ -927,7 +485,7 @@ export default function App() {
       const s = await call<Snapshot>("get_snapshot");
       // A successful snapshot means we are unlocked, even on older backends
       // whose snapshot payload omits the flag.
-      setSnap({ ...s, unlocked: s.unlocked ?? true, has_saved: s.has_saved ?? true });
+      setSnap(normalizeSnapshot({ ...s, unlocked: s.unlocked ?? true, has_saved: s.has_saved ?? true }));
       if (s.drafts && !draftsLoadedRef.current) { draftsLoadedRef.current = true; setDrafts(s.drafts); }
       setError("");
     } catch (e) {
@@ -941,7 +499,7 @@ export default function App() {
       }
       try {
         const st = await call<Snapshot>("get_status");
-        setSnap(st);
+        setSnap(normalizeSnapshot(st));
       } catch { setError(String(e)); }
     }
   }, []);
@@ -969,7 +527,7 @@ export default function App() {
     if (modal === "settings" && snap) {
       setNameDraft(snap.display_name ?? "");
     }
-    if (modal === "info") {
+    if (showInfoPane) {
       const g = snap?.groups?.find((x) => `group:${x.group_id}` === infoConv);
       setRenameDraft(g?.name ?? "");
       setLeaveArmed(false);
@@ -978,7 +536,7 @@ export default function App() {
       setRemoveFor(null);
       setGroupCardText("");
     }
-  }, [modal]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [modal, showInfoPane]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Client-side auto-lock: lock the UI after inactivity (Settings).
   useEffect(() => {
@@ -1029,10 +587,14 @@ export default function App() {
       localStorage.setItem("roat_hide_previews", hidePreviews ? "1" : "0");
       localStorage.setItem("roat_theme", theme);
       localStorage.setItem("roat_bubble_shape", bubbleShape);
+      localStorage.setItem("roat_channel_icon", channelIcon);
+      localStorage.setItem("roat_discord_rail", discordRail ? "1" : "0");
+      localStorage.setItem("roat_show_servers", showServers ? "1" : "0");
+      localStorage.setItem("roat_server_badges", showServerBadges ? "1" : "0");
       localStorage.setItem("roat_chat_width", chatWidth);
       document.documentElement.style.fontSize = fontSize;
     } catch { /* storage unavailable */ }
-  }, [wallpaperPattern, chatBg, densityCompact, fontSize, showStatus, theme, chatLayout, notifEnabled, notifPreview, autoUpdate, gifEnabled, gifProvider, notifSound, hidePreviews, bubbleShape, chatWidth]);
+  }, [wallpaperPattern, chatBg, densityCompact, fontSize, showStatus, theme, chatLayout, notifEnabled, notifPreview, autoUpdate, gifEnabled, gifProvider, notifSound, hidePreviews, bubbleShape, chatWidth, channelIcon, discordRail, showServers, showServerBadges]);
 
   // Persist GIF API key via backend command (debounced, memory fallback).
   useEffect(() => {
@@ -1100,7 +662,7 @@ export default function App() {
       if (e.key !== "Escape") return;
       if (e.isComposing) return;
       setModal(null);
-      setGroupForRack(null);
+      setNewChannelServerId(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -1108,11 +670,11 @@ export default function App() {
 
   // Esc closes the info/server modal overlays too.
   useEffect(() => {
-    if (!showInfoPane && !showRackInfo) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.isComposing) { setShowInfoPane(false); setShowRackInfo(false); } };
+    if (!showInfoPane && !showServerInfo) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.isComposing) { setShowInfoPane(false); setShowServerInfo(false); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [showInfoPane, showRackInfo]);
+  }, [showInfoPane, showServerInfo]);
 
   // Ctrl+K quick switcher.
   useEffect(() => {
@@ -1316,7 +878,7 @@ export default function App() {
       }
       seenMsgIdsRef.current = map;
       prevReqCountRef.current = (snap?.friend_requests ?? []).length;
-      prevUnacceptedRacksRef.current = (snap?.racks ?? []).filter((r) => !r.accepted).length;
+      prevUnacceptedServersRef.current = ((snap?.servers ?? snap?.racks) ?? []).filter((r) => !r.accepted).length;
     };
     if (!snap || !snap.unlocked) return;
     if (!seededRef.current) {
@@ -1338,13 +900,13 @@ export default function App() {
     const reqCount = (snap.friend_requests ?? []).length;
     const newRequest = reqCount > prevReqCountRef.current;
     prevReqCountRef.current = reqCount;
-    const unacceptedRacks = (snap.racks ?? []).filter((r) => !r.accepted).length;
-    const newRackInvite = unacceptedRacks > prevUnacceptedRacksRef.current;
-    prevUnacceptedRacksRef.current = unacceptedRacks;
+    const unacceptedServers = ((snap.servers ?? snap.racks) ?? []).filter((r) => !r.accepted).length;
+    const newServerInvite = unacceptedServers > prevUnacceptedServersRef.current;
+    prevUnacceptedServersRef.current = unacceptedServers;
     if (!notifEnabledRef.current) return;
-    if (notifSoundRef.current && (newRequest || newRackInvite || fresh.some(({ conv }) => !(conv === selectedRef.current && focusedRef.current) && !(snap.muted ?? []).includes(conv)))) playPop();
+    if (notifSoundRef.current && (newRequest || newServerInvite || fresh.some(({ conv }) => !(conv === selectedRef.current && focusedRef.current) && !(snap.muted ?? []).includes(conv)))) playPop();
     if (newRequest) void fireNotify("Friend request", "Someone sent you a friend request");
-    if (newRackInvite) void fireNotify("Server invitation", "You've been invited to a server");
+    if (newServerInvite) void fireNotify("Server invitation", "You've been invited to a server");
     const notifyNow = fresh.filter(({ conv }) => !(conv === selectedRef.current && focusedRef.current) && !(snap.muted ?? []).includes(conv));
     if (notifyNow.length === 1) {
       const { conv, m } = notifyNow[0];
@@ -1713,14 +1275,14 @@ export default function App() {
     } catch { return null; }
   }
 
-  async function pickRackPic(file: File) {
+  async function pickServerPic(file: File) {
     const b64 = await fileToPicB64(file);
-    if (b64) setRackPicDraft(b64);
+    if (b64) setServerPicDraft(b64);
     else showToast("Could not read that image");
   }
 
   function exportAppearance() {
-    const payload = { v: 2, theme, preset: accentPresetId, custom: accentCustom, pattern: wallpaperPattern, layout: chatLayout, bg: chatBg, shape: bubbleShape, width: chatWidth, font: fontId, compact: densityCompact };
+    const payload = { v: 2, theme, preset: accentPresetId, custom: accentCustom, pattern: wallpaperPattern, layout: chatLayout, bg: chatBg, shape: bubbleShape, width: chatWidth, font: fontId, compact: densityCompact, channelIcon, discordRail, showServers, showServerBadges };
     const code = btoa(unescape(encodeURIComponent(JSON.stringify(payload)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     void copyText(code, "Appearance code copied");
   }
@@ -1729,7 +1291,7 @@ export default function App() {
     try {
       let b64 = appearanceCode.trim().replace(/-/g, "+").replace(/_/g, "/");
       while (b64.length % 4) b64 += "=";
-      const payload = JSON.parse(decodeURIComponent(escape(atob(b64)))) as { theme?: string; preset?: string; custom?: string; pattern?: string; layout?: string; bg?: string; shape?: string; width?: string; font?: string; compact?: boolean };
+      const payload = JSON.parse(decodeURIComponent(escape(atob(b64)))) as { theme?: string; preset?: string; custom?: string; pattern?: string; layout?: string; bg?: string; shape?: string; width?: string; font?: string; compact?: boolean; channelIcon?: string; discordRail?: boolean; showServers?: boolean; showServerBadges?: boolean };
       if (payload.theme === "light" || payload.theme === "dark" || payload.theme === "amoled" || payload.theme === "system") setTheme(payload.theme);
       if (typeof payload.preset === "string" && ACCENT_PRESETS.some((p) => p.id === payload.preset)) setAccentPresetId(payload.preset);
       if (typeof payload.custom === "string") setAccentCustom(payload.custom);
@@ -1739,6 +1301,10 @@ export default function App() {
       if (payload.width === "narrow" || payload.width === "default" || payload.width === "wide") setChatWidth(payload.width);
       if (typeof payload.font === "string" && FONT_OPTIONS.some((f) => f.id === payload.font)) setFontId(payload.font);
       if (typeof payload.compact === "boolean") setDensityCompact(payload.compact);
+      if (payload.channelIcon === "hash" || payload.channelIcon === "avatar") setChannelIcon(payload.channelIcon);
+      if (typeof payload.discordRail === "boolean") setDiscordRail(payload.discordRail);
+      if (typeof payload.showServers === "boolean") setShowServers(payload.showServers);
+      if (typeof payload.showServerBadges === "boolean") setShowServerBadges(payload.showServerBadges);
       if (typeof payload.bg === "string") setChatBg(payload.bg);
       setAppearanceCode("");
       showToast("Appearance imported");
@@ -2178,10 +1744,10 @@ export default function App() {
   // ---------- main ----------
   const contacts = snap.contacts ?? [];
   const groups = snap.groups ?? [];
-  const racks = snap.racks ?? [];
-  const racksSorted = [...racks].sort((a, b) => a.name.localeCompare(b.name));
-  const rackedGroupIds = new Set(racks.filter((r) => r.accepted).flatMap((r) => r.groups.map((g) => g.group_id)));
-  const infoRackState = racks.find((r) => r.rack_id === infoRack);
+  const servers = snap.servers ?? snap.racks ?? [];
+  const serversSorted = [...servers].sort((a, b) => a.name.localeCompare(b.name));
+  const serverChannelIds = new Set(servers.filter((r) => r.accepted).flatMap((r) => r.groups.map((g) => g.group_id)));
+  const infoServerState = servers.find((r) => r.server_id === infoServer);
   const nameOf = (userid?: string) => {
     if (!userid) return "";
     if (userid === snap.userid) return snap.display_name || "You";
@@ -2193,7 +1759,7 @@ export default function App() {
     const c = contacts.find((x) => x.userid === userid);
     if (c?.pic_b64) return c.pic_b64;
     for (const g of groups) { const d = g.members_detail?.find((x) => x.userid === userid); if (d?.pic_b64) return d.pic_b64; }
-    for (const r of racks) { const d = r.members_detail?.find((x) => x.userid === userid); if (d?.pic_b64) return d.pic_b64; }
+    for (const r of servers) { const d = r.members_detail?.find((x) => x.userid === userid); if (d?.pic_b64) return d.pic_b64; }
     return undefined;
   };
   const unreadOf = (conv: string) => (snap.history?.[conv] ?? []).filter((m) => m.dir === "in" && !m.read).length;
@@ -2204,13 +1770,14 @@ export default function App() {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
     return (b.last?.ts ?? 0) - (a.last?.ts ?? 0);
   });
-  const mainEntries = sortEntries(entries.filter((e) => !e.archived && matchesQ(e) && (chatFilter === "all" || (chatFilter === "unread" ? e.unread > 0 : e.isGroup)) && !(e.isGroup && sidebarWidth >= 120 && rackedGroupIds.has(e.group!.group_id))));
+  const mainEntries = sortEntries(entries.filter((e) => !e.archived && matchesQ(e) && (chatFilter === "all" || (chatFilter === "unread" ? e.unread > 0 : e.isGroup)) && !(showServers && e.isGroup && sidebarWidth >= 120 && serverChannelIds.has(e.group!.group_id))));
   quickJumpRef.current = (n: number) => { const c = mainEntries[n]; if (c) void openConv(c.conv); };
   const archivedEntries = sortEntries(entries.filter((e) => e.archived && matchesQ(e)));
   const sidebarCollapsed = sidebarWidth < 120;
   const nodeCount = snap.nodes?.length ?? 0;
 
   const selGroup = selected.startsWith("group:") ? groups.find((g) => g.group_id === selected.slice(6)) : undefined;
+  const selIsChannel = !!selGroup && serverChannelIds.has(selGroup.group_id);
   const selContact = contacts.find((c) => c.userid === selected);
   const selRelayState = selGroup ? selGroup.relay_state : selContact?.relay_state;
   const selTitle = selGroup ? selGroup.name : selContact ? (selContact.name || shortId(selContact.userid)) : "";
@@ -2276,29 +1843,39 @@ export default function App() {
     setModal("settings");
   }
 
-  function openRackInfo(rackId: string) {
-    const r = racks.find((x) => x.rack_id === rackId);
-    setInfoRack(rackId);
-    setShowRackInfo(true);
+  function openServerInfo(serverId: string) {
+    const r = servers.find((x) => x.server_id === serverId);
+    setInfoServer(serverId);
+    setShowServerInfo(true);
     setShowInfoPane(false);
-    setRackNameDraft(r?.name ?? "");
-    setRackDescDraft(r?.description ?? "");
-    setRackPicDraft("");
-    setRackCardText("");
-    setRackDeleteArmed(false);
-    setRackGroupSel([]);
-    setRackMemberSel([]);
-    setRackRemoveArm(null);
-    setRackMemberRemoveArm(null);
-    setRackLeaveArmed(false);
+    setServerNameDraft(r?.name ?? "");
+    setServerDescDraft(r?.description ?? "");
+    setServerPicDraft("");
+    setServerCardText("");
+    setServerDeleteArmed(false);
+    setServerChannelSel([]);
+    setServerMemberSel([]);
+    setServerChannelRemoveArm(null);
+    setServerMemberRemoveArm(null);
+    setServerLeaveArmed(false);
   }
 
-  function openGroupModalForRack(rackId: string) {
-    const r = racks.find((x) => x.rack_id === rackId);
-    setGroupForRack(rackId);
+  function openChannelModalForServer(serverId: string) {
+    const r = servers.find((x) => x.server_id === serverId);
+    setNewChannelServerId(serverId);
     setGroupMembers((r?.members ?? []).filter((u) => u !== snap?.userid && contacts.some((c) => c.userid === u)));
     setGroupName("");
     setModal("group");
+  }
+
+  // One submit path for Create group / New channel (channel = group inside a server).
+  async function submitGroup() {
+    const r = await call<{ group_id: string }>("create_group", { name: groupName, memberUserids: groupMembers });
+    const serverId = newChannelServerId;
+    let addFailed = false;
+    if (serverId) { try { await call("add_channel_to_server", { serverId, groupId: r.group_id }); } catch { addFailed = true; } }
+    setGroupName(""); setGroupMembers([]); setNewChannelServerId(null); setModal(null);
+    if (addFailed) throw "Channel created, but it could not be added to the server — add it from server info";
   }
 
   function openSetupReplay() {
@@ -2404,198 +1981,6 @@ export default function App() {
     );
   }
 
-  function reactionChips(conv: string, m: Msg, below = false) {
-    const byEmoji = new Map<string, number>();
-    for (const em of Object.values(m.reactions ?? {})) byEmoji.set(em, (byEmoji.get(em) ?? 0) + 1);
-    if (byEmoji.size === 0) return null;
-    return (
-      <div className={below ? "flex gap-1 mt-1.5" : "absolute -bottom-2.5 right-2 flex gap-1 z-10"}>
-        {[...byEmoji.entries()].map(([em, count]) => (
-          <button
-            key={em}
-            onClick={() => void toggleReaction(conv, m, em)}
-            className="bg-[#262626] ring-1 ring-white/10 rounded px-1.5 py-0.5 text-xs shadow flex items-center gap-1 hover:bg-[#2f3f52]"
-          >
-            <span>{em}</span><span className="font-semibold text-[#d4d4d4]">{count}</span>
-          </button>
-        ))}
-      </div>
-    );
-  }
-
-  function renderInline(text: string, mentionNames: string[], kp: string): ReactNode[] {
-    const inlineCacheKey = `i:${kp}:${mentionNames.join("\u0000")}:${text}`;
-    const cachedInline = MD_CACHE.get(inlineCacheKey);
-    if (cachedInline) return cachedInline;
-    const mentionAlt = mentionNames.length ? `(@(?:${mentionNames.slice().sort((a, b) => b.length - a.length).map(escapeRe).join("|")}))` : "(?!)";
-    const pattern = new RegExp([
-      "(`{1,2})([\\s\\S]+?)\\1",
-      "(\\|\\|[^|\\n]+\\|\\|)",
-      "(\\[[^\\]]+\\]\\((?:https?:\\/\\/)[^\\s)]+\\))",
-      "((?:https?:\\/\\/|www\\.)[^\\s<]+)",
-      "(\\*\\*[^*\\n]+\\*\\*)",
-      "(~~[^~\\n]+~~)",
-      "(\\*[^*\\n]+\\*)",
-      "(_[^_\\n]+_)",
-      mentionAlt,
-    ].join("|"), "g");
-    const out: ReactNode[] = [];
-    let last = 0;
-    let k = 0;
-    let mm: RegExpExecArray | null;
-    while ((mm = pattern.exec(text)) !== null) {
-      if (mm.index > last) out.push(text.slice(last, mm.index));
-      const full = mm[0];
-      const key = `${kp}-${k++}`;
-      if (mm[2] !== undefined) { let codeText = mm[2]; if (codeText.length > 1 && codeText.startsWith(" ") && codeText.endsWith(" ") && codeText.trim()) codeText = codeText.slice(1, -1); out.push(<code key={key} className="md-code">{codeText}</code>); }
-      else if (mm[3]) out.push(<Spoiler key={key}>{renderInline(full.slice(2, -2), mentionNames, key)}</Spoiler>);
-      else if (mm[4]) {
-        const lm = full.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
-        const kind = lm ? mediaKind(lm[2]) : null;
-        if (!lm) out.push(full);
-        else if (kind === "image") out.push(<span key={key} className="block my-1"><LazyImage src={lm[2]} alt={lm[1]} onClick={() => { window.open(lm[2], "_blank", "noopener,noreferrer"); }} /></span>);
-        else if (kind === "video") out.push(<video key={key} controls preload="metadata" src={lm[2]} className="w-full max-w-[420px] max-h-64 rounded-md my-1 block" onDoubleClick={(e) => e.stopPropagation()} />);
-        else out.push(<a key={key} href={lm[2]} target="_blank" rel="noreferrer noopener" className="md-link" onClick={(e) => e.stopPropagation()}>{renderInline(lm[1], mentionNames, key)}</a>);
-      } else if (mm[5]) {
-        let url = full;
-        while (url.length > 0 && /[.,!?;:]/.test(url.slice(-1))) url = url.slice(0, -1);
-        while (url.endsWith(")") && (url.match(/\)/g)?.length ?? 0) > (url.match(/\(/g)?.length ?? 0)) url = url.slice(0, -1);
-        const href = url.startsWith("www.") ? `https://${url}` : url;
-        const kind = mediaKind(href);
-        if (kind === "image") out.push(<span key={key} className="block my-1"><LazyImage src={href} alt={url} onClick={() => { window.open(href, "_blank", "noopener,noreferrer"); }} /></span>);
-        else if (kind === "video") out.push(<video key={key} controls preload="metadata" src={href} className="w-full max-w-[420px] max-h-64 rounded-md my-1 block" onDoubleClick={(e) => e.stopPropagation()} />);
-        else out.push(<a key={key} href={href} target="_blank" rel="noreferrer noopener" className="md-link" onClick={(e) => e.stopPropagation()}>{url}</a>);
-        last = mm.index + url.length;
-        continue;
-      }
-      else if (mm[6]) out.push(<strong key={key}>{renderInline(full.slice(2, -2), mentionNames, key)}</strong>);
-      else if (mm[7]) out.push(<s key={key}>{renderInline(full.slice(2, -2), mentionNames, key)}</s>);
-      else if (mm[8] || mm[9]) out.push(<em key={key}>{renderInline(full.slice(1, -1), mentionNames, key)}</em>);
-      else if (mm[10]) out.push(<span key={key} className="mention">{full}</span>);
-      last = mm.index + full.length;
-    }
-    if (last < text.length) out.push(text.slice(last));
-    if (MD_CACHE.size > 500) MD_CACHE.clear();
-    MD_CACHE.set(inlineCacheKey, out);
-    return out;
-  }
-
-  function renderMarkdown(m: Msg): ReactNode[] {
-    const mentionNames = [...new Set((m.mentions ?? []).map((u) => nameOf(u)).filter(Boolean))];
-    const mdCacheKey = `m:${mentionNames.join("\u0000")}:${m.body}`;
-    const cachedMd = MD_CACHE.get(mdCacheKey);
-    if (cachedMd) return cachedMd;
-    const blocks: ReactNode[] = [];
-    let key = 0;
-    const segments: { code: boolean; text: string; lang?: string }[] = [];
-    let scan = 0;
-    while (scan < m.body.length) {
-      const start = m.body.indexOf("```", scan);
-      if (start === -1) { segments.push({ code: false, text: m.body.slice(scan) }); break; }
-      const close = m.body.indexOf("```", start + 3);
-      if (close === -1) { segments.push({ code: false, text: m.body.slice(scan) }); break; }
-      if (start > scan) segments.push({ code: false, text: m.body.slice(scan, start) });
-      const inner = m.body.slice(start + 3, close);
-      let lang = "";
-      let content = inner;
-      const nl = inner.indexOf("\n");
-      if (nl !== -1) {
-        const firstLine = inner.slice(0, nl).trim();
-        if (/^[\w+#.-]*$/.test(firstLine)) { lang = firstLine; content = inner.slice(nl + 1); }
-      }
-      content = content.replace(/^\n/, "").replace(/\n$/, "");
-      segments.push({ code: true, text: content, lang });
-      scan = close + 3;
-    }
-    for (const seg of segments) {
-      if (seg.code) {
-        const bk = key++;
-        if (seg.lang) {
-          blocks.push(
-            <div key={`b${bk}`} className="md-codeblock">
-              <div className="md-codeblock-head"><span>{seg.lang}</span><button className="md-copy" onClick={() => { void copyText(seg.text, "Copied"); }}>Copy</button></div>
-              <pre className="md-pre"><code>{seg.text}</code></pre>
-            </div>
-          );
-        } else {
-          blocks.push(<pre key={`b${bk}`} className="md-pre"><code>{seg.text}</code></pre>);
-        }
-        continue;
-      }
-      const lines = seg.text.split("\n");
-      let para: string[] = [];
-      const flushPara = () => {
-        if (!para.length) return;
-        const t = para.join("\n");
-        const bk = key++;
-        blocks.push(<p key={`b${bk}`} className="m-0 whitespace-pre-wrap">{renderInline(t, mentionNames, `b${bk}`)}</p>);
-        para = [];
-      };
-      let i = 0;
-      while (i < lines.length) {
-        const line = lines[i];
-        const heading = line.match(/^(#{1,6})\s+(.*)$/);
-        const quote = line.match(/^>\s?(.*)$/);
-        const ul = line.match(/^\s*[-*+]\s+(.*)$/);
-        const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
-        if (!line.trim()) { flushPara(); i++; continue; }
-        if (heading) {
-          flushPara();
-          const lvl = Math.min(3, heading[1].length);
-          const cls = lvl === 1 ? "text-[19px]" : lvl === 2 ? "text-[17px]" : "text-[15.5px]";
-          const bk = key++;
-          blocks.push(<p key={`b${bk}`} role="heading" aria-level={2} className={`m-0 font-display font-semibold ${cls} mt-1`}>{renderInline(heading[2].replace(/\s+#+\s*$/, ""), mentionNames, `h${bk}`)}</p>);
-          i++;
-          continue;
-        }
-        if (line.match(/^-#\s+(.*)$/)) {
-          flushPara();
-          const sub = line.match(/^-#\s+(.*)$/)![1];
-          const bk = key++;
-          blocks.push(<p key={`b${bk}`} className="m-0 text-[13px] text-[#8a8a8a] my-0.5">{renderInline(sub, mentionNames, `s${bk}`)}</p>);
-          i++;
-          continue;
-        }
-        if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
-          flushPara();
-          blocks.push(<hr key={`b${key++}`} className="md-hr" />);
-          i++;
-          continue;
-        }
-        if (quote) {
-          flushPara();
-          const qlines: string[] = [];
-          while (i < lines.length) { const qm = lines[i].match(/^>\s?(.*)$/); if (!qm) break; qlines.push(qm[1]); i++; }
-          const bk = key++;
-          blocks.push(<div key={`b${bk}`} className="border-l-2 pl-2.5 my-1 opacity-90" style={{ borderColor: "var(--accent)" }}>{qlines.map((ql, qi) => (<span key={qi}>{renderInline(ql, mentionNames, `q${bk}-${qi}`)}{qi < qlines.length - 1 ? <br /> : null}</span>))}</div>);
-          continue;
-        }
-        if (ul || ol) {
-          flushPara();
-          const items: string[] = [];
-          const re = ul ? /^\s*[-*+]\s+(.*)$/ : /^\s*\d+[.)]\s+(.*)$/;
-          while (i < lines.length) { const im = lines[i].match(re); if (!im) break; items.push(im[1]); i++; }
-          const bk = key++;
-          const inner = items.map((it, ii) => {
-            const tm = it.match(/^\[( |x|X)\]\s+(.*)$/);
-            if (tm) {
-              const done = tm[1].toLowerCase() === "x";
-              return (<li key={ii} className={done ? "opacity-60 line-through" : undefined}><span aria-hidden="true">{done ? "☑" : "☐"}</span> {renderInline(tm[2], mentionNames, `l${bk}-${ii}`)}</li>);
-            }
-            return (<li key={ii}>{renderInline(it, mentionNames, `l${bk}-${ii}`)}</li>);
-          });
-          blocks.push(ul ? (<ul key={`b${bk}`} className="list-disc pl-5 my-1 m-0">{inner}</ul>) : (<ol key={`b${bk}`} className="list-decimal pl-5 my-1 m-0">{inner}</ol>));
-          continue;
-        }
-        para.push(line);
-        i++;
-      }
-      flushPara();
-    }
-    if (MD_CACHE.size > 500) MD_CACHE.clear();
-    MD_CACHE.set(mdCacheKey, blocks);
-    return blocks;
-  }
 
   function renderMsg(conv: string, m: Msg, grouped = false, fresh = false) {
     const own = m.dir === "out";
@@ -2629,7 +2014,7 @@ export default function App() {
     const reactPop = (side: string) => (reactFor === m.id ? (
       <div className={`absolute -top-11 ${side} flex flex-wrap max-w-[260px] gap-1 bg-[#262626] rounded-md px-2 py-1.5 shadow-2xl z-30`}>
         {REACTIONS.map((em) => (
-          <button key={em} className="text-xl rounded px-0.5 hover:bg-white/10 transition-colors" disabled={reactionBusy} onClick={() => void toggleReaction(conv, m, em)}>{em}</button>
+          <button key={em} className="text-xl rounded px-0.5 hover:bg-white/10 transition-colors" disabled={reactionBusy} aria-label={`React with ${REACTION_NAMES[em] ?? em}`} title={`React with ${REACTION_NAMES[em] ?? em}`} onClick={() => void toggleReaction(conv, m, em)}>{em}</button>
         ))}
         <button title="More reactions" aria-label="More reactions" className="text-lg rounded px-1 hover:bg-white/10 transition-colors text-[#a3a3a3]" onClick={() => { setReactTarget({ conv, id: m.id }); setReactFor(null); setShowEmoji(true); setShowGif(false); }}><FiPlus size={17} /></button>
       </div>
@@ -2659,7 +2044,7 @@ export default function App() {
         )}
       </div>
     ) : null;
-    const bodyP = m.body ? <div className="text-[15px] leading-relaxed break-words">{renderMarkdown(m)}</div> : null;
+    const bodyP = m.body ? <div className="text-[15px] leading-relaxed break-words">{renderMarkdown(m, nameOf, copyText)}</div> : null;
     const tickGlyph = m.read ? <span className="text-[#3dd68c] font-semibold tracking-[-3px]" role="img" aria-label="Read" title="Read">✓✓</span> : m.delivered ? <span className="font-semibold tracking-[-3px]" role="img" aria-label="Delivered" title="Delivered">✓✓</span> : m.sent ? <span className="font-semibold" role="img" aria-label="Sent" title="Sent">✓</span> : <span role="img" aria-label="Queued" title="Queued">Queued</span>;
     const ticks = own && showStatus ? ((m.read_by?.length ?? 0) > 0 ? (
       <button className="flex items-center gap-1 font-semibold cursor-pointer" title="Seen by" aria-label={`Seen by ${m.read_by!.length} people`} onClick={(e) => { e.stopPropagation(); setSeenByFor(seenByFor === m.id ? null : m.id); }}>{tickGlyph}<span className="text-[11px]">{m.read_by!.length}</span></button>
@@ -2678,7 +2063,7 @@ export default function App() {
     if (chatLayout === "oneway") {
       const senderId = own ? (snap?.userid ?? "") : (m.from_userid ?? "");
       return (
-        <div tabIndex={0} className={`group/msg ${fresh ? "msg-in " : ""}relative flex gap-3 w-full px-2 rounded-md hover:bg-white/[0.03] ${grouped ? "py-0.5" : "pt-2 pb-0.5 mt-1.5"}${m.pending ? " opacity-60" : ""}`} onDoubleClick={(e) => { e.preventDefault(); void toggleReaction(conv, m, "❤️"); }} onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, kind: "msg", conv, msg: m }); }}>
+        <div tabIndex={0} className={`group/msg ${fresh ? "msg-in " : ""}relative flex gap-3 w-full px-2 rounded-md hover:bg-white/[0.03] ${grouped ? "py-0.5" : "pt-2 pb-0.5 mt-1.5"}${m.pending ? " opacity-60" : ""}`} onDoubleClick={(e) => { e.preventDefault(); void toggleReaction(conv, m, "❤️"); }} onKeyDown={(e) => { if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) { e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); setCtxMenu({ x: r.left + 12, y: r.top + 12, kind: "msg", conv, msg: m }); } }} onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, kind: "msg", conv, msg: m }); }}>
           <div className="w-10 shrink-0 flex flex-col items-end gap-1">
             {grouped ? <span className="w-10 h-10" /> : <Avatar name={nameOf(senderId)} userid={senderId} size={40} picB64={picFor(senderId)} />}
             {own && ticks && <span className="flex justify-end w-full pr-0.5 opacity-40 text-[11px] leading-none">{ticks}</span>}
@@ -2696,7 +2081,7 @@ export default function App() {
             {replyQuote}
             {m.file && <div className="max-w-[560px]">{fileBlock}</div>}
             {bodyP}
-            {reactionChips(conv, m, true)}
+            {<ReactionChips m={m} below onToggle={(em) => void toggleReaction(conv, m, em)} />}
           </div>
           {seenByPop}
           {hoverBar("right-2")}
@@ -2705,7 +2090,7 @@ export default function App() {
       );
     }
     return (
-      <div tabIndex={0} className={`group/msg ${fresh ? "msg-in " : ""}relative max-w-[68%] ${own ? "self-end" : "self-start"}`} onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, kind: "msg", conv, msg: m }); }}>
+      <div tabIndex={0} className={`group/msg ${fresh ? "msg-in " : ""}relative max-w-[68%] ${own ? "self-end" : "self-start"}`} onKeyDown={(e) => { if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) { e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); setCtxMenu({ x: r.left + 12, y: r.top + 12, kind: "msg", conv, msg: m }); } }} onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, kind: "msg", conv, msg: m }); }}>
         <div className={`px-3.5 py-2 bubble-pad shadow-sm ${own ? "own-bubble " + shapeCls + cornerCls : "bg-[#262626] " + shapeCls + (bubbleShape === "rounded" ? " rounded-bl-md" : "")}${m.pending ? " opacity-60" : ""}`} onDoubleClick={(e) => { e.preventDefault(); void toggleReaction(conv, m, "❤️"); }}>
           {fwdLabel}
           {replyQuote}
@@ -2718,7 +2103,7 @@ export default function App() {
             <span title={new Date(m.ts).toLocaleString()}>{fmtTime(m.ts)}</span>
             {ticks}
           </span>
-          {reactionChips(conv, m)}
+          {<ReactionChips m={m} onToggle={(em) => void toggleReaction(conv, m, em)} />}
         </div>
         {seenByPop}
         {hoverBar(own ? "right-2" : "left-2")}
@@ -2729,6 +2114,7 @@ export default function App() {
 
   const ctxEntry = entries.find((e) => e.conv === ctxMenu?.conv);
   const infoGroup = infoConv.startsWith("group:") ? groups.find((g) => g.group_id === infoConv.slice(6)) : undefined;
+  const infoIsChannel = !!infoGroup && serverChannelIds.has(infoGroup.group_id);
   const infoContact = contacts.find((c) => c.userid === infoConv);
   const memberCandidates = infoGroup ? contacts.filter((c) => !infoGroup.members.includes(c.userid)) : [];
   const profileContact = profileUser ? contacts.find((c) => c.userid === profileUser) : undefined;
@@ -2760,16 +2146,24 @@ export default function App() {
             <button className="icon-btn" title="Refresh mailbox" aria-label="Refresh mailbox" onClick={() => void act(async () => { await call("poll_now"); }, "Mailbox checked")}><FiRefreshCw size={16} /></button>
             <button className="icon-btn" title="Settings" aria-label="Settings" onClick={() => setModal("settings")}><FiSettings size={19} /></button>
             {mainEntries.slice(0, 14).map((e) => (
-              <button key={e.conv} title={e.title} aria-label={e.title} className="relative rounded-md hover:opacity-80 transition-opacity" onClick={() => void openConv(e.conv)}>
-                <Avatar userid={e.avatarId} size={40} picB64={picFor(e.avatarId)} />
+              <button key={e.conv} title={e.title} aria-label={e.title} className="group/rail relative rounded-full transition-opacity" onClick={() => void openConv(e.conv)}>
+                {(selected === e.conv || e.unread > 0) && <span aria-hidden="true" className="absolute -left-[9px] top-1/2 -translate-y-1/2 w-1 rounded-full bg-white transition-all" style={{ height: discordRail && selected === e.conv ? 36 : 12 }} />}
+                <Avatar userid={e.avatarId} size={40} picB64={picFor(e.avatarId)} squircle={discordRail && selected === e.conv} />
                 {e.unread > 0 && <span className="badge-accent absolute -bottom-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-semibold flex items-center justify-center">{e.unread > 99 ? "99+" : e.unread}</span>}
               </button>
             ))}
-            {racksSorted.slice(0, 8).map((rack) => (
-              <button key={rack.rack_id} title={rack.name} aria-label={rack.name} className="relative rounded-md hover:opacity-80 transition-opacity" onClick={() => openRackInfo(rack.rack_id)}>
-                <Avatar userid={rack.rack_id} size={40} picB64={rack.pic_b64} />
-              </button>
-            ))}
+            {showServers && serversSorted.length > 0 && mainEntries.length > 0 && <div aria-hidden="true" className="w-8 h-0.5 rounded bg-white/15 my-1.5" />}
+            {showServers && serversSorted.slice(0, 8).map((server) => {
+              const sUnread = server.groups.reduce((n, rg) => n + unreadOf(`group:${rg.group_id}`), 0);
+              const sActive = server.groups.some((rg) => selected === `group:${rg.group_id}`);
+              return (
+                <button key={server.server_id} title={`${server.name}${sUnread > 0 ? ` — ${sUnread} unread` : ""}`} aria-label={`${server.name}${sUnread > 0 ? `, ${sUnread} unread` : ""}`} className="group/rail relative rounded-full transition-opacity" onClick={() => { const dg = server.groups.find((g) => g.group_id === server.default_group_id); const knownD = dg ? groups.find((g) => g.group_id === dg.group_id) : undefined; if (server.accepted && dg && knownD?.members.includes(snap.userid ?? "")) void openConv(`group:${dg.group_id}`); else { setSidebarWidth(340); sidebarWidthRef.current = 340; try { localStorage.setItem("roat_sidebar_width", "340"); } catch { /* ignore */ } } }}>
+                  {discordRail && (sActive || sUnread > 0) && <span aria-hidden="true" className="absolute -left-[9px] top-1/2 -translate-y-1/2 w-1 rounded-full bg-white transition-all" style={{ height: sActive ? 36 : 12 }} />}
+                  <Avatar userid={server.server_id} size={40} picB64={server.pic_b64} squircle={discordRail && sActive} />
+                  {showServerBadges && sUnread > 0 && <span className="badge-accent absolute -bottom-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-semibold flex items-center justify-center ring-2 ring-[#1a1a1a]">{sUnread > 99 ? "99+" : sUnread}</span>}
+                </button>
+              );
+            })}
           </div>
         ) : (
           <div className="flex items-center gap-1.5 px-3.5 pt-3">
@@ -2821,42 +2215,43 @@ export default function App() {
           </div>
         )}
         <div className="flex-1 overflow-y-auto px-2 pb-2 flex flex-col gap-0.5 min-h-0">
-          {!sidebarCollapsed && racks.length > 0 && (
+          {!sidebarCollapsed && showServers && servers.length > 0 && (
             <>
               <div className="flex items-center gap-2 px-3 pt-2 pb-1">
                 <span className="text-[11px] font-semibold text-[#a3a3a3] flex-1">Servers</span>
-                <button className="icon-btn !w-8 !h-8" title="New server" aria-label="New server" onClick={() => { setRackName(""); setRackMembers([]); setRackGroupsSel([]); setModal("rack"); }}><FiPlus size={15} /></button>
+                <button className="icon-btn !w-8 !h-8" title="New server" aria-label="New server" onClick={() => { setServerName(""); setServerMembers([]); setServerChannelsSel([]); setModal("server"); }}><FiPlus size={15} /></button>
               </div>
-              {racksSorted.map((rack) => {
-                const expanded = expandedRacks[rack.rack_id] !== false;
-                const rUnread = rack.groups.reduce((n, rg) => n + unreadOf(`group:${rg.group_id}`), 0);
+              {serversSorted.map((server) => {
+                const expanded = expandedServers[server.server_id] !== false;
+                const rUnread = server.groups.reduce((n, rg) => n + unreadOf(`group:${rg.group_id}`), 0);
                 return (
-                  <div key={rack.rack_id} className="flex flex-col">
+                  <div key={server.server_id} className="flex flex-col">
                     <div className="flex items-center gap-1 px-3 py-1.5 rounded-md hover:bg-white/[0.04]">
-                      <button className="flex items-center gap-2.5 flex-1 min-w-0 text-left" onClick={() => { const dg = rack.groups.find((g) => g.group_id === rack.default_group_id); const knownD = dg ? groups.find((g) => g.group_id === dg.group_id) : undefined; if (rack.accepted && dg && knownD?.members.includes(snap.userid ?? "")) void openConv(`group:${dg.group_id}`); else setExpandedRacks((p) => ({ ...p, [rack.rack_id]: !(p[rack.rack_id] !== false) })); }}>
-                        <Avatar userid={rack.rack_id} size={32} picB64={rack.pic_b64} />
-                        <span className="text-sm font-semibold truncate flex-1">{rack.name}{!rack.accepted ? <span className="text-[11px] text-[#8a8a8a] font-medium"> · invite</span> : ""}</span>
-                        {rUnread > 0 && <span className="badge-pop badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-semibold flex items-center justify-center shrink-0">{rUnread}</span>}
-                        <span className="text-[#a3a3a3] text-xs shrink-0">{expanded ? "▾" : "▸"}</span>
+                      <button aria-expanded={expanded} aria-label={server.name} className="flex items-center gap-2.5 flex-1 min-w-0 text-left" onClick={() => { const dg = server.groups.find((g) => g.group_id === server.default_group_id); const knownD = dg ? groups.find((g) => g.group_id === dg.group_id) : undefined; if (server.accepted && dg && knownD?.members.includes(snap.userid ?? "")) void openConv(`group:${dg.group_id}`); else setExpandedServers((p) => ({ ...p, [server.server_id]: !(p[server.server_id] !== false) })); }}>
+                        <Avatar userid={server.server_id} size={32} picB64={server.pic_b64} />
+                        <span className="text-sm font-semibold truncate flex-1">{server.name}{!server.accepted ? <span className="text-[11px] text-[#8a8a8a] font-medium"> · invite</span> : ""}</span>
+                        {showServerBadges && rUnread > 0 && <span className="badge-pop badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-semibold flex items-center justify-center shrink-0">{rUnread}</span>}
+                        <span aria-hidden="true" className={`inline-block text-[#a3a3a3] text-xs shrink-0 transition-transform duration-150 ${expanded ? "" : "-rotate-90"}`}>▾</span>
                       </button>
-                      {!rack.accepted && rack.members.includes(snap.userid ?? "") && (
-                        <button className="btn-primary !py-0.5 !px-2.5 !text-[11px] shrink-0" disabled={busy} onClick={() => void act(async () => { await call("accept_rack", { rackId: rack.rack_id }); }, "Joined server")}>Join</button>
+                      {!server.accepted && server.members.includes(snap.userid ?? "") && (
+                        <button className="btn-primary !py-0.5 !px-2.5 !text-[11px] shrink-0" disabled={busy} onClick={() => void act(async () => { await call("accept_server", { serverId: server.server_id }); }, "Joined server")}>Join</button>
                       )}
-                      <button className="icon-btn !w-8 !h-8 shrink-0" title="Server info" aria-label="Server info" onClick={() => openRackInfo(rack.rack_id)}><FiInfo size={15} /></button>
+                      <button className="icon-btn !w-8 !h-8 shrink-0" title="Server info" aria-label="Server info" onClick={() => openServerInfo(server.server_id)}><FiInfo size={15} /></button>
                     </div>
-                    {expanded && rack.groups.map((rg, gi) => {
+                    {expanded && server.groups.map((rg, gi) => {
                       const known = groups.find((g) => g.group_id === rg.group_id);
                       const isMember = !!known && known.members.includes(snap.userid ?? "");
                       const gu = unreadOf(`group:${rg.group_id}`);
-                      const prevCat = gi > 0 ? rack.groups[gi - 1].category : undefined;
+                      const prevCat = gi > 0 ? server.groups[gi - 1].category : undefined;
                       return (
                         <div key={rg.group_id}>
-                          {rg.category && rg.category !== prevCat && <div className="pl-[52px] pr-3 pt-2 pb-0.5 text-[11px] font-semibold text-[#8a8a8a]">{rg.category}</div>}
+                          {rg.category && rg.category !== prevCat && <div className="pl-[52px] pr-3 pt-2 pb-0.5 text-[11px] font-bold uppercase tracking-wider text-[#8a8a8a]">{rg.category}</div>}
                           <button onClick={() => { if (isMember) void openConv(`group:${rg.group_id}`); else showToast("You're not a member of this channel"); }} className={`flex items-center gap-2.5 pl-[52px] pr-3 py-1.5 rounded-md text-left w-full transition-colors ${selected === `group:${rg.group_id}` ? "bg-[#3d3d3d]" : "hover:bg-white/[0.04]"} ${isMember ? "" : "opacity-50"}`}>
-                            <Avatar userid={rg.group_id} size={28} />
-                            <span className="text-sm font-medium truncate flex-1">{known?.name ?? rg.name}</span>
+                            {channelIcon === "hash" ? <span aria-hidden="true" className={`w-7 text-center text-[19px] leading-none shrink-0 ${selected === `group:${rg.group_id}` || gu > 0 ? "text-white" : "text-[#8a8a8a]"}`}>#</span> : <Avatar userid={rg.group_id} size={28} />}
+                            <span className={`text-sm truncate flex-1 ${gu > 0 ? "font-bold text-white" : "font-medium"}`}>{known?.name ?? rg.name}</span>
+                            {server.default_group_id === rg.group_id && <span title="Default channel" aria-label="Default channel" className="text-[11px] font-semibold shrink-0" style={{ color: "var(--accent)" }}>★</span>}
                             {!isMember && <FiLock size={13} className="text-[#a3a3a3] shrink-0" />}
-                            {gu > 0 && <span className="badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-semibold flex items-center justify-center shrink-0">{gu}</span>}
+                            {showServerBadges && gu > 0 && <span className="badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-semibold flex items-center justify-center shrink-0">{gu}</span>}
                           </button>
                         </div>
                       );
@@ -2955,7 +2350,7 @@ export default function App() {
         {selected ? (
           <>
             <header className="flex items-center gap-3 px-4 py-2.5 bg-[#1a1a1a] relative z-20">
-              <button className="flex items-center gap-3 text-left min-w-0 flex-1" onClick={() => { setInfoConv(selected); setShowInfoPane((v) => !v); setShowRackInfo(false); }}>
+              <button className="flex items-center gap-3 text-left min-w-0 flex-1" onClick={() => { setInfoConv(selected); setShowInfoPane((v) => !v); setShowServerInfo(false); }}>
                 <Avatar name={selTitle} userid={selGroup ? selGroup.group_id : selected} size={40} picB64={selContact?.pic_b64} />
                 <span className="flex flex-col min-w-0">
                   <strong className="text-[15px] font-semibold leading-tight truncate">{selTitle}{selGroup && !selGroup.accepted ? " (invite)" : ""}</strong>
@@ -2971,10 +2366,10 @@ export default function App() {
                 </span>
               </button>
               <span className="flex-1" />
-              <button className={`icon-btn ${showInfoPane ? "!bg-[#262626] !text-white" : ""}`} title="Toggle profile pane" aria-label="Toggle profile pane" onClick={() => { setInfoConv(selected); setShowInfoPane((v) => !v); setShowRackInfo(false); }}><FiUser size={18} /></button>
+              <button className={`icon-btn ${showInfoPane ? "!bg-[#262626] !text-white" : ""}`} title="Toggle profile pane" aria-label="Toggle profile pane" onClick={() => { setInfoConv(selected); setShowInfoPane((v) => !v); setShowServerInfo(false); }}><FiUser size={18} /></button>
               <button className="icon-btn" title="Search in conversation" aria-label="Search in conversation" onClick={() => setShowChatSearch((v) => !v)}><FiSearch size={18} /></button>
               {selGroup && !selGroup.accepted && (
-                <button className="btn-primary" style={{ padding: "7px 14px" }} disabled={busy} onClick={() => void act(async () => { await call("accept_group", { groupId: selGroup.group_id }); }, "Joined group")}>Join group</button>
+                <button className="btn-primary" style={{ padding: "7px 14px" }} disabled={busy} onClick={() => void act(async () => { await call("accept_group", { groupId: selGroup.group_id }); }, selIsChannel ? "Joined channel" : "Joined group")}>{selIsChannel ? "Join channel" : "Join group"}</button>
               )}
             </header>
 
@@ -3088,7 +2483,7 @@ export default function App() {
                 <div className="absolute bottom-full left-4 mb-2 bg-[#262626] rounded-md p-1.5 shadow-2xl z-40 fade-up flex flex-col max-w-[92vw]">
                   <div className="flex gap-0.5 overflow-x-auto">
                     {shortcodeMatches.map(([em, nm], i) => (
-                      <button key={em + nm} title={nm} onMouseDown={(e) => { e.preventDefault(); acceptShortcode(withTone(em, skinTone)); }} onMouseEnter={() => setShortcodeIdx(i)} className={`text-[22px] p-1.5 rounded transition-colors ${i === shortcodeIdx ? "bg-white/10" : "hover:bg-white/[0.06]"}`}>{withTone(em, skinTone)}</button>
+                      <button key={em + nm} title={nm} aria-label={`${nm} emoji`} onMouseDown={(e) => { e.preventDefault(); acceptShortcode(withTone(em, skinTone)); }} onClick={() => acceptShortcode(withTone(em, skinTone))} onMouseEnter={() => setShortcodeIdx(i)} className={`text-[22px] p-1.5 rounded transition-colors ${i === shortcodeIdx ? "bg-white/10" : "hover:bg-white/[0.06]"}`}>{withTone(em, skinTone)}</button>
                     ))}
                   </div>
                 </div>
@@ -3098,7 +2493,7 @@ export default function App() {
                 <div className="absolute bottom-full left-4 mb-2 w-80 max-w-[90vw] bg-[#262626] rounded-md p-1.5 shadow-2xl z-40 fade-up flex flex-col">
                   <p className="text-[11px] font-semibold text-[#8a8a8a] px-2 pt-1 pb-1.5 m-0">Mention</p>
                   {mentionFiltered.slice(0, 8).map((c, i) => (
-                    <button key={c.userid} onMouseDown={(e) => { e.preventDefault(); acceptMention(c); }} onMouseEnter={() => setMentionIdx(i)} className={`flex items-center gap-2.5 px-2 py-1.5 rounded-md text-left w-full ${i === mentionIdx ? "bg-white/10" : ""}`}>
+                    <button key={c.userid} aria-label={`Mention ${c.name || shortId(c.userid)}`} onMouseDown={(e) => { e.preventDefault(); acceptMention(c); }} onClick={() => acceptMention(c)} onMouseEnter={() => setMentionIdx(i)} className={`flex items-center gap-2.5 px-2 py-1.5 rounded-md text-left w-full ${i === mentionIdx ? "bg-white/10" : ""}`}>
                       <Avatar name={c.name} userid={c.userid} size={28} picB64={picFor(c.userid)} />
                       <span className="text-sm font-medium truncate flex-1">{c.name}</span>
                       <span className="text-[11px] font-mono text-[#a3a3a3]">{shortId(c.userid)}</span>
@@ -3234,7 +2629,7 @@ export default function App() {
                   ref={composerRef}
                   rows={1}
                   className="flex-1 bg-transparent border-none outline-none text-[15px] leading-relaxed text-white placeholder-[#a3a3a3] px-1 py-2 min-w-0 resize-none overflow-y-auto"
-                  placeholder={selGroup && !selGroup.accepted ? "Join the group to message it" : "Message"}
+                  placeholder={selGroup && !selGroup.accepted ? (selIsChannel ? "Join the channel to message it" : "Join the group to message it") : "Message"}
                   value={composer}
                   disabled={!!(selGroup && !selGroup.accepted)}
                   onChange={(e) => { onComposerChange(e.target.value); syncMention(e.target.value, e.target.selectionStart ?? e.target.value.length); syncShortcode(e.target.value, e.target.selectionStart ?? e.target.value.length); }}
@@ -3290,10 +2685,10 @@ export default function App() {
         )}
       </main>
       {showInfoPane && (infoGroup || infoContact) && (
-        <div aria-hidden="true" className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => setShowInfoPane(false)}>
+        <div className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => setShowInfoPane(false)}>
         <aside role="dialog" aria-modal="true" aria-label="Chat info" className="w-[520px] max-w-[96vw] max-h-[88vh] rounded-xl bg-[#1a1a1a] shadow-2xl ring-1 ring-white/[0.06] flex flex-col min-h-0 fade-in" onClick={(e) => e.stopPropagation()}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06] shrink-0">
-            <span className="font-semibold text-sm">{infoGroup ? "Group info" : "User info"}</span>
+            <span className="font-semibold text-sm">{infoGroup ? (infoIsChannel ? "Channel info" : "Group info") : "User info"}</span>
             <button className="icon-btn !w-8 !h-8" onClick={() => setShowInfoPane(false)} aria-label="Close info pane"><FiX size={16} /></button>
           </div>
           <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3 min-h-0">
@@ -3306,10 +2701,10 @@ export default function App() {
                 </div>
                 {infoGroup.owner_userid === snap.userid && (
                   <>
-                    <label className="text-[13px] font-semibold text-[#d4d4d4]">Group name</label>
+                    <label className="text-[13px] font-semibold text-[#d4d4d4]">{infoIsChannel ? "Channel name" : "Group name"}</label>
                     <div className="flex gap-2">
-                      <input aria-label="Group name" className="field flex-1" value={renameDraft} onChange={(e) => setRenameDraft(e.target.value)} />
-                      <button className="btn" disabled={!renameDraft.trim() || renameDraft === infoGroup.name || busy} onClick={() => void act(async () => { await call("rename_group", { groupId: infoGroup.group_id, name: renameDraft }); }, "Group renamed")}>Save</button>
+                      <input aria-label={infoIsChannel ? "Channel name" : "Group name"} className="field flex-1" value={renameDraft} onChange={(e) => setRenameDraft(e.target.value)} />
+                      <button className="btn" disabled={!renameDraft.trim() || renameDraft === infoGroup.name || busy} onClick={() => void act(async () => { await call("rename_group", { groupId: infoGroup.group_id, name: renameDraft }); }, infoIsChannel ? "Channel renamed" : "Group renamed")}>Save</button>
                     </div>
                     {memberCandidates.length > 0 && (
                       <>
@@ -3329,7 +2724,7 @@ export default function App() {
                     <label className="text-[13px] font-semibold text-[#d4d4d4]">Add by contact card</label>
                     <textarea className="field font-mono !text-xs" rows={3} aria-label="Paste a contact card to add someone new" placeholder="Paste a contact card to add someone new" value={groupCardText} onChange={(e) => setGroupCardText(e.target.value)} onPaste={pasteCardHandler(setGroupCardText)} />
                     <button className="btn self-start" disabled={!groupCardText.trim() || busy} onClick={() => void (async () => { try { setBusy(true); const r = await call<{ userid: string }>("add_contact", { card: groupCardText, name: "" }); await call("add_group_member", { groupId: infoGroup.group_id, userid: r.userid }); setGroupCardText(""); await refresh(); showToast("Member added"); } catch (e) { setError(String(e)); } finally { setBusy(false); } })()}>Add from card</button>
-                    <button className="btn self-start" disabled={busy} onClick={() => void act(async () => { const code = await call<string>("export_invite", { kind: "group", id: infoGroup.group_id }); await copyText(code, "Group invite copied"); })}>Copy invite</button>
+                    <button className="btn self-start" disabled={busy} onClick={() => void act(async () => { const code = await call<string>("export_invite", { kind: "group", id: infoGroup.group_id }); await copyText(code, infoIsChannel ? "Channel invite copied" : "Group invite copied"); })}>Copy invite</button>
                   </>
                 )}
                 <label className="text-[13px] font-semibold text-[#d4d4d4] mt-1">Members</label>
@@ -3364,7 +2759,7 @@ export default function App() {
                     disabled={busy}
                     onClick={() => {
                       if (!convertArmed) { setConvertArmed(true); showToast("Tap again to create a server from this group"); return; }
-                      void act(async () => { await call("convert_group_to_rack", { groupId: infoGroup.group_id }); setConvertArmed(false); }, "Server created — find it in the Servers section");
+                      void act(async () => { await call("convert_group_to_server", { groupId: infoGroup.group_id }); setConvertArmed(false); }, "Server created — find it in the Servers section");
                     }}
                   >
                     {convertArmed ? "Tap again to convert to server" : "Convert to server"}
@@ -3377,10 +2772,10 @@ export default function App() {
                     void act(async () => {
                       await call("leave_group", { groupId: infoGroup.group_id });
                       setSelected(""); setShowInfoPane(false);
-                    }, "Left group");
+                    }, infoIsChannel ? "Left channel" : "Left group");
                   }}
                 >
-                  {leaveArmed ? "Tap again to confirm leave" : "Leave group"}
+                  {leaveArmed ? "Tap again to confirm leave" : infoIsChannel ? "Leave channel" : "Leave group"}
                 </button>
               </>
             )}
@@ -3420,7 +2815,7 @@ export default function App() {
 
 
       {showSwitcher && (
-        <div aria-hidden="true" className="fixed inset-0 bg-black/70 fade-in flex items-start justify-center z-[60] p-4 pt-[10vh]" onClick={() => setShowSwitcher(false)}>
+        <div className="fixed inset-0 bg-black/70 fade-in flex items-start justify-center z-[60] p-4 pt-[10vh]" onClick={() => setShowSwitcher(false)}>
           <div role="dialog" aria-modal="true" aria-label="Quick switcher" className="w-[560px] max-w-[94vw] bg-[#262626] rounded-xl shadow-2xl ring-1 ring-white/10 p-3 flex flex-col gap-2 fade-up" onClick={(e) => e.stopPropagation()}>
             <div className="relative">
               <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#a3a3a3] pointer-events-none"><FiSearch size={16} /></span>
@@ -3557,148 +2952,148 @@ export default function App() {
         </div>
       )}
 
-      {showRackInfo && infoRackState && (
-        <div aria-hidden="true" className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => setShowRackInfo(false)}>
+      {showServerInfo && infoServerState && (
+        <div className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => setShowServerInfo(false)}>
         <aside role="dialog" aria-modal="true" aria-label="Server info" className="w-[560px] max-w-[96vw] max-h-[88vh] rounded-xl bg-[#1a1a1a] shadow-2xl ring-1 ring-white/[0.06] flex flex-col min-h-0 fade-in" onClick={(e) => e.stopPropagation()}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06] shrink-0">
             <span className="font-semibold text-sm">Server info</span>
-            <button className="icon-btn !w-8 !h-8" onClick={() => setShowRackInfo(false)} aria-label="Close rack info"><FiX size={16} /></button>
+            <button className="icon-btn !w-8 !h-8" onClick={() => setShowServerInfo(false)} aria-label="Close server info"><FiX size={16} /></button>
           </div>
           <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3 min-h-0">
             <div className="flex flex-col items-center gap-2 py-2">
-              <Avatar userid={infoRackState.rack_id} size={84} picB64={rackPicDraft || infoRackState.pic_b64} />
-              <h4 className="font-display font-semibold text-[20px] m-0 text-center">{infoRackState.name}</h4>
-              <span className="text-[#8a8a8a] text-[13px] text-center">owner {nameOf(infoRackState.owner_userid)}{infoRackState.owner_userid === snap.userid ? " (you)" : ""} · {infoRackState.groups.length} channels · {infoRackState.members.length} members{infoRackState.created_ms ? ` · created ${new Date(infoRackState.created_ms).toLocaleDateString()}` : ""} · revision {infoRackState.revision}</span>
-              {infoRackState.description && <p className="text-[#d4d4d4] text-sm m-0 text-center leading-relaxed px-2">{infoRackState.description}</p>}
+              <Avatar userid={infoServerState.server_id} size={84} picB64={serverPicDraft || infoServerState.pic_b64} />
+              <h4 className="font-display font-semibold text-[20px] m-0 text-center">{infoServerState.name}</h4>
+              <span className="text-[#8a8a8a] text-[13px] text-center">owner {nameOf(infoServerState.owner_userid)}{infoServerState.owner_userid === snap.userid ? " (you)" : ""} · {infoServerState.groups.length} channels · {infoServerState.members.length} members{infoServerState.created_ms ? ` · created ${new Date(infoServerState.created_ms).toLocaleDateString()}` : ""} · revision {infoServerState.revision}</span>
+              {infoServerState.description && <p className="text-[#d4d4d4] text-sm m-0 text-center leading-relaxed px-2">{infoServerState.description}</p>}
             </div>
-            {!infoRackState.accepted && infoRackState.members.includes(snap.userid ?? "") && (
+            {!infoServerState.accepted && infoServerState.members.includes(snap.userid ?? "") && (
               <div className="flex gap-2">
-                <button className="btn-primary flex-1 justify-center" disabled={busy} onClick={() => void act(async () => { await call("accept_rack", { rackId: infoRackState.rack_id }); }, "Joined server")}>Join server</button>
-                <button className="btn flex-1 justify-center" disabled={busy} onClick={() => void act(async () => { await call("leave_rack", { rackId: infoRackState.rack_id }); setShowRackInfo(false); }, "Invite declined")}>Decline</button>
+                <button className="btn-primary flex-1 justify-center" disabled={busy} onClick={() => void act(async () => { await call("accept_server", { serverId: infoServerState.server_id }); }, "Joined server")}>Join server</button>
+                <button className="btn flex-1 justify-center" disabled={busy} onClick={() => void act(async () => { await call("leave_server", { serverId: infoServerState.server_id }); setShowServerInfo(false); }, "Invite declined")}>Decline</button>
               </div>
             )}
-            {infoRackState.owner_userid === snap.userid && (
+            {infoServerState.owner_userid === snap.userid && (
               <>
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Server name</label>
                 <div className="flex gap-2">
-                  <input aria-label="Server name" className="field flex-1" value={rackNameDraft} onChange={(e) => setRackNameDraft(e.target.value)} />
-                  <button className="btn" disabled={!rackNameDraft.trim() || rackNameDraft === infoRackState.name || busy} onClick={() => void act(async () => { await call("rename_rack", { rackId: infoRackState.rack_id, name: rackNameDraft }); }, "Server renamed")}>Save</button>
+                  <input aria-label="Server name" className="field flex-1" value={serverNameDraft} onChange={(e) => setServerNameDraft(e.target.value)} />
+                  <button className="btn" disabled={!serverNameDraft.trim() || serverNameDraft === infoServerState.name || busy} onClick={() => void act(async () => { await call("rename_server", { serverId: infoServerState.server_id, name: serverNameDraft }); }, "Server renamed")}>Save</button>
                 </div>
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Description</label>
-                <textarea className="field" rows={2} aria-label="Server description" placeholder="What is this server about?" value={rackDescDraft} onChange={(e) => setRackDescDraft(e.target.value)} />
+                <textarea className="field" rows={2} aria-label="Server description" placeholder="What is this server about?" value={serverDescDraft} onChange={(e) => setServerDescDraft(e.target.value)} />
                 <div className="flex items-center gap-2">
-                  <button className="btn !py-1.5 !text-sm" disabled={busy} onClick={() => rackPicInputRef.current?.click()}>Upload picture</button>
-                  {rackPicDraft && <span className="text-xs text-[#a3a3a3]">New picture selected</span>}
-                  <button className="btn !py-1.5 !text-sm" disabled={busy} onClick={() => void act(async () => { await call("set_rack_profile", { rackId: infoRackState.rack_id, description: rackDescDraft, picB64: rackPicDraft || infoRackState.pic_b64 || "" }); setRackPicDraft(""); }, "Server profile saved")}>Save profile</button>
+                  <button className="btn !py-1.5 !text-sm" disabled={busy} onClick={() => serverPicInputRef.current?.click()}>Upload picture</button>
+                  {serverPicDraft && <span className="text-xs text-[#a3a3a3]">New picture selected</span>}
+                  <button className="btn !py-1.5 !text-sm" disabled={busy} onClick={() => void act(async () => { await call("set_server_profile", { serverId: infoServerState.server_id, description: serverDescDraft, picB64: serverPicDraft || infoServerState.pic_b64 || "" }); setServerPicDraft(""); }, "Server profile saved")}>Save profile</button>
                 </div>
-                <input ref={rackPicInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void pickRackPic(f); e.target.value = ""; }} />
-                <button className="btn self-start" disabled={busy} onClick={() => openGroupModalForRack(infoRackState.rack_id)}><FiPlus size={15} /> New channel in server</button>
+                <input ref={serverPicInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void pickServerPic(f); e.target.value = ""; }} />
+                <button className="btn self-start" disabled={busy} onClick={() => openChannelModalForServer(infoServerState.server_id)}><FiPlus size={15} /> New channel in server</button>
               </>
             )}
-            <label className="text-[13px] font-semibold text-[#d4d4d4] mt-1">Groups</label>
+            <label className="text-[13px] font-semibold text-[#d4d4d4] mt-1">Channels</label>
             <div className="flex flex-col gap-0.5">
-              {infoRackState.groups.map((rg, gi) => {
+              {infoServerState.groups.map((rg, gi) => {
                 const known = groups.find((g) => g.group_id === rg.group_id);
                 const isMember = !!known && known.members.includes(snap.userid ?? "");
                 const gu = unreadOf(`group:${rg.group_id}`);
                 return (
                   <div key={rg.group_id} className="flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-white/[0.04]">
-                    <button className="flex items-center gap-2.5 flex-1 min-w-0 text-left" onClick={() => { if (isMember) void openConv(`group:${rg.group_id}`); else showToast("You're not a member of this group"); }}>
+                    <button className="flex items-center gap-2.5 flex-1 min-w-0 text-left" onClick={() => { if (isMember) void openConv(`group:${rg.group_id}`); else showToast("You're not a member of this channel"); }}>
                       <Avatar userid={rg.group_id} size={34} />
                       <span className="flex flex-col min-w-0 flex-1">
-                        <span className="text-sm font-semibold truncate">{known?.name ?? rg.name}{infoRackState.default_group_id === rg.group_id && <span className="text-[11px] font-semibold" style={{ color: "var(--accent)" }}> · default</span>}</span>
+                        <span className="text-sm font-semibold truncate">{known?.name ?? rg.name}{infoServerState.default_group_id === rg.group_id && <span className="text-[11px] font-semibold" style={{ color: "var(--accent)" }}> · default</span>}</span>
                         <span className="text-[11px] text-[#a3a3a3]">{known ? `${known.members.length} members` : "Not a member"}{rg.category ? ` · ${rg.category}` : ""}</span>
                       </span>
                       {gu > 0 && <span className="badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-semibold flex items-center justify-center shrink-0">{gu}</span>}
                     </button>
-                    {infoRackState.owner_userid === snap.userid && (<>
-                      <button className="icon-btn !w-8 !h-8 shrink-0" title="Move up" aria-label="Move up" disabled={gi === 0 || busy} onClick={() => void act(async () => { await call("move_group_in_rack", { rackId: infoRackState.rack_id, groupId: rg.group_id, up: true }); })}>↑</button>
-                      <button className="icon-btn !w-8 !h-8 shrink-0" title="Move down" aria-label="Move down" disabled={gi === infoRackState.groups.length - 1 || busy} onClick={() => void act(async () => { await call("move_group_in_rack", { rackId: infoRackState.rack_id, groupId: rg.group_id, up: false }); })}>↓</button>
-                      <input key={rg.category ?? ""} defaultValue={rg.category ?? ""} placeholder="Category" aria-label="Channel category" className="field !w-24 !py-1 !text-xs shrink-0" onBlur={(e) => { const v = e.target.value.trim(); if (v !== (rg.category ?? "")) void act(async () => { await call("set_group_category", { rackId: infoRackState.rack_id, groupId: rg.group_id, category: v }); }, "Category saved"); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
-                      <button className="icon-btn !w-8 !h-8 shrink-0" title={infoRackState.default_group_id === rg.group_id ? "Remove as default channel" : "Make default channel"} aria-label="Toggle default channel" style={infoRackState.default_group_id === rg.group_id ? { color: "var(--accent)" } : undefined} onClick={() => void act(async () => { await call("set_default_channel", { rackId: infoRackState.rack_id, groupId: infoRackState.default_group_id === rg.group_id ? "" : rg.group_id }); }, "Default channel updated")}>★</button>
-                      {rackRemoveArm === rg.group_id ? (
-                        <button className="btn !py-1 !px-2.5 !text-xs !bg-[#5c2323] !text-[#ffb4a8] shrink-0" disabled={busy} onClick={() => void act(async () => { await call("remove_group_from_rack", { rackId: infoRackState.rack_id, groupId: rg.group_id }); setRackRemoveArm(null); }, "Channel removed from server")}>Remove?</button>
+                    {infoServerState.owner_userid === snap.userid && (<>
+                      <button className="icon-btn !w-8 !h-8 shrink-0" title="Move up" aria-label="Move up" disabled={gi === 0 || busy} onClick={() => void act(async () => { await call("move_channel_in_server", { serverId: infoServerState.server_id, groupId: rg.group_id, up: true }); })}>↑</button>
+                      <button className="icon-btn !w-8 !h-8 shrink-0" title="Move down" aria-label="Move down" disabled={gi === infoServerState.groups.length - 1 || busy} onClick={() => void act(async () => { await call("move_channel_in_server", { serverId: infoServerState.server_id, groupId: rg.group_id, up: false }); })}>↓</button>
+                      <input key={rg.category ?? ""} defaultValue={rg.category ?? ""} placeholder="Category" aria-label="Channel category" className="field !w-24 !py-1 !text-xs shrink-0" onBlur={(e) => { const v = e.target.value.trim(); if (v !== (rg.category ?? "")) void act(async () => { await call("set_server_channel_category", { serverId: infoServerState.server_id, groupId: rg.group_id, category: v }); }, "Category saved"); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+                      <button className="icon-btn !w-8 !h-8 shrink-0" title={infoServerState.default_group_id === rg.group_id ? "Remove as default channel" : "Make default channel"} aria-label="Toggle default channel" style={infoServerState.default_group_id === rg.group_id ? { color: "var(--accent)" } : undefined} onClick={() => void act(async () => { await call("set_server_default_channel", { serverId: infoServerState.server_id, groupId: infoServerState.default_group_id === rg.group_id ? "" : rg.group_id }); }, "Default channel updated")}>★</button>
+                      {serverChannelRemoveArm === rg.group_id ? (
+                        <button className="btn !py-1 !px-2.5 !text-xs !bg-[#5c2323] !text-[#ffb4a8] shrink-0" disabled={busy} onClick={() => void act(async () => { await call("remove_channel_from_server", { serverId: infoServerState.server_id, groupId: rg.group_id }); setServerChannelRemoveArm(null); }, "Channel removed from server")}>Remove?</button>
                       ) : (
-                        <button className="icon-btn !w-8 !h-8 shrink-0 hover:!text-red-300" title="Remove from rack" aria-label="Remove from rack" onClick={() => setRackRemoveArm(rg.group_id)}><FiX size={14} /></button>
+                        <button className="icon-btn !w-8 !h-8 shrink-0 hover:!text-red-300" title="Remove from server" aria-label="Remove from server" onClick={() => setServerChannelRemoveArm(rg.group_id)}><FiX size={14} /></button>
                       )}
                     </>)}
                   </div>
                 );
               })}
-              {infoRackState.groups.length === 0 && <p className="text-[#a3a3a3] text-xs px-1 py-1">No groups in this rack yet{infoRackState.owner_userid === snap.userid ? " — add one below or create a new group." : "."}</p>}
+              {infoServerState.groups.length === 0 && <p className="text-[#a3a3a3] text-xs px-1 py-1">No channels in this server yet{infoServerState.owner_userid === snap.userid ? " — add one below or create a new channel." : "."}</p>}
             </div>
-            {infoRackState.owner_userid === snap.userid && (
+            {infoServerState.owner_userid === snap.userid && (
               <>
-                <label className="text-[13px] font-semibold text-[#d4d4d4]">Add existing group</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Add existing channel</label>
                 <div className="flex flex-col gap-0.5 max-h-36 overflow-y-auto">
-                  {groups.filter((g) => g.members.includes(snap.userid ?? "") && !infoRackState.groups.some((rg) => rg.group_id === g.group_id)).map((g) => (
+                  {groups.filter((g) => g.members.includes(snap.userid ?? "") && !infoServerState.groups.some((rg) => rg.group_id === g.group_id)).map((g) => (
                     <label key={g.group_id} className="flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-white/[0.04] cursor-pointer select-none">
-                      <input type="checkbox" checked={rackGroupSel.includes(g.group_id)} className="w-4 h-4 accent-neutral-300 shrink-0" onChange={(e) => setRackGroupSel((v) => e.target.checked ? [...v, g.group_id] : v.filter((x) => x !== g.group_id))} />
+                      <input type="checkbox" checked={serverChannelSel.includes(g.group_id)} className="w-4 h-4 accent-neutral-300 shrink-0" onChange={(e) => setServerChannelSel((v) => e.target.checked ? [...v, g.group_id] : v.filter((x) => x !== g.group_id))} />
                       <Avatar userid={g.group_id} size={30} />
                       <span className="text-sm font-medium truncate">{g.name}</span>
                     </label>
                   ))}
                 </div>
-                <button className="btn self-start" disabled={!rackGroupSel.length || busy} onClick={() => void act(async () => { const ids = [...rackGroupSel]; for (const gid of ids) await call("add_group_to_rack", { rackId: infoRackState.rack_id, groupId: gid }); setRackGroupSel([]); }, "Group(s) added to rack")}>Add selected{rackGroupSel.length ? ` (${rackGroupSel.length})` : ""}</button>
+                <button className="btn self-start" disabled={!serverChannelSel.length || busy} onClick={() => void act(async () => { const ids = [...serverChannelSel]; for (const gid of ids) await call("add_channel_to_server", { serverId: infoServerState.server_id, groupId: gid }); setServerChannelSel([]); }, "Channel(s) added to server")}>Add selected{serverChannelSel.length ? ` (${serverChannelSel.length})` : ""}</button>
               </>
             )}
             <label className="text-[13px] font-semibold text-[#d4d4d4] mt-1">Members</label>
             <div className="flex flex-col gap-0.5">
-              {infoRackState.members.map((uid) => (
+              {infoServerState.members.map((uid) => (
                 <div key={uid} tabIndex={0} role="button" aria-label={`View profile of ${nameOf(uid)}`} className="flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-white/[0.04] cursor-pointer" onClick={() => { setProfileUser(uid); setModal("profile"); }} onKeyDown={(ev) => { if (ev.target !== ev.currentTarget) return; if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setProfileUser(uid); setModal("profile"); } }}>
                   <Avatar userid={uid} size={36} picB64={picFor(uid)} />
                   <span className="flex flex-col min-w-0 flex-1">
                     <strong className="text-sm font-semibold truncate">{nameOf(uid)}{uid === snap.userid ? " (you)" : ""}</strong>
                     <span className="text-xs text-[#a3a3a3] font-mono truncate">{shortId(uid)}</span>
                   </span>
-                  {uid === infoRackState.owner_userid && <span className="text-[11px] font-semibold bg-white/10 rounded px-1.5 py-0.5 shrink-0">owner</span>}
-                  {infoRackState.owner_userid === snap.userid && uid !== snap.userid && (rackMemberRemoveArm === uid ? (
-                    <button className="btn !py-1 !px-2.5 !text-xs !bg-[#5c2323] !text-[#ffb4a8] shrink-0" disabled={busy} onClick={(e) => { e.stopPropagation(); void act(async () => { await call("remove_rack_member", { rackId: infoRackState.rack_id, userid: uid }); setRackMemberRemoveArm(null); }, "Member removed"); }}>Remove?</button>
+                  {uid === infoServerState.owner_userid && <span className="text-[11px] font-semibold bg-white/10 rounded px-1.5 py-0.5 shrink-0">owner</span>}
+                  {infoServerState.owner_userid === snap.userid && uid !== snap.userid && (serverMemberRemoveArm === uid ? (
+                    <button className="btn !py-1 !px-2.5 !text-xs !bg-[#5c2323] !text-[#ffb4a8] shrink-0" disabled={busy} onClick={(e) => { e.stopPropagation(); void act(async () => { await call("remove_server_member", { serverId: infoServerState.server_id, userid: uid }); setServerMemberRemoveArm(null); }, "Member removed"); }}>Remove?</button>
                   ) : (
-                    <button className="icon-btn !w-8 !h-8 shrink-0 hover:!text-red-300" title="Remove member" aria-label="Remove member" onClick={(e) => { e.stopPropagation(); setRackMemberRemoveArm(uid); }}><FiX size={15} /></button>
+                    <button className="icon-btn !w-8 !h-8 shrink-0 hover:!text-red-300" title="Remove member" aria-label="Remove member" onClick={(e) => { e.stopPropagation(); setServerMemberRemoveArm(uid); }}><FiX size={15} /></button>
                   ))}
                 </div>
               ))}
             </div>
-            {infoRackState.owner_userid === snap.userid && (
+            {infoServerState.owner_userid === snap.userid && (
               <>
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Add members</label>
                 <div className="flex flex-col gap-0.5 max-h-36 overflow-y-auto">
-                  {contacts.filter((c) => !infoRackState.members.includes(c.userid)).map((c) => (
+                  {contacts.filter((c) => !infoServerState.members.includes(c.userid)).map((c) => (
                     <label key={c.userid} className="flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-white/[0.04] cursor-pointer select-none">
-                      <input type="checkbox" checked={rackMemberSel.includes(c.userid)} className="w-4 h-4 accent-neutral-300 shrink-0" onChange={(e) => setRackMemberSel((v) => e.target.checked ? [...v, c.userid] : v.filter((x) => x !== c.userid))} />
+                      <input type="checkbox" checked={serverMemberSel.includes(c.userid)} className="w-4 h-4 accent-neutral-300 shrink-0" onChange={(e) => setServerMemberSel((v) => e.target.checked ? [...v, c.userid] : v.filter((x) => x !== c.userid))} />
                       <Avatar name={c.name} userid={c.userid} size={30} picB64={c.pic_b64} />
                       <span className="text-sm font-medium truncate">{c.name || shortId(c.userid)}</span>
                     </label>
                   ))}
                 </div>
-                <button className="btn self-start" disabled={!rackMemberSel.length || busy} onClick={() => void act(async () => { const ids = [...rackMemberSel]; for (const uid of ids) await call("add_rack_member", { rackId: infoRackState.rack_id, userid: uid }); setRackMemberSel([]); }, "Member(s) added")}>Add selected{rackMemberSel.length ? ` (${rackMemberSel.length})` : ""}</button>
+                <button className="btn self-start" disabled={!serverMemberSel.length || busy} onClick={() => void act(async () => { const ids = [...serverMemberSel]; for (const uid of ids) await call("add_server_member", { serverId: infoServerState.server_id, userid: uid }); setServerMemberSel([]); }, "Member(s) added")}>Add selected{serverMemberSel.length ? ` (${serverMemberSel.length})` : ""}</button>
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Invite by contact card</label>
-                <textarea className="field font-mono !text-xs" rows={3} aria-label="Paste a contact card to invite someone new" placeholder="Paste a contact card to invite someone new" value={rackCardText} onChange={(e) => setRackCardText(e.target.value)} onPaste={pasteCardHandler(setRackCardText)} />
-                <button className="btn self-start" disabled={!rackCardText.trim() || busy} onClick={() => void (async () => { try { setBusy(true); const r = await call<{ userid: string }>("add_contact", { card: rackCardText, name: "" }); await call("add_rack_member", { rackId: infoRackState.rack_id, userid: r.userid }); setRackCardText(""); await refresh(); showToast("Member invited"); } catch (e) { setError(String(e)); } finally { setBusy(false); } })()}>Invite from card</button>
-                <button className="btn self-start" disabled={busy} onClick={() => void act(async () => { const code = await call<string>("export_invite", { kind: "rack", id: infoRackState.rack_id }); await copyText(code, "Server invite copied"); })}>Copy invite</button>
+                <textarea className="field font-mono !text-xs" rows={3} aria-label="Paste a contact card to invite someone new" placeholder="Paste a contact card to invite someone new" value={serverCardText} onChange={(e) => setServerCardText(e.target.value)} onPaste={pasteCardHandler(setServerCardText)} />
+                <button className="btn self-start" disabled={!serverCardText.trim() || busy} onClick={() => void (async () => { try { setBusy(true); const r = await call<{ userid: string }>("add_contact", { card: serverCardText, name: "" }); await call("add_server_member", { serverId: infoServerState.server_id, userid: r.userid }); setServerCardText(""); await refresh(); showToast("Member invited"); } catch (e) { setError(String(e)); } finally { setBusy(false); } })()}>Invite from card</button>
+                <button className="btn self-start" disabled={busy} onClick={() => void act(async () => { const code = await call<string>("export_invite", { kind: "server", id: infoServerState.server_id }); await copyText(code, "Server invite copied"); })}>Copy invite</button>
               </>
             )}
             <button
-              className={`btn justify-center mt-1 ${rackLeaveArmed ? "!bg-[#5c2323] !text-[#ffb4a8]" : "!text-[#ff8a7a]"}`}
+              className={`btn justify-center mt-1 ${serverLeaveArmed ? "!bg-[#5c2323] !text-[#ffb4a8]" : "!text-[#ff8a7a]"}`}
               disabled={busy}
               onClick={() => {
-                if (!rackLeaveArmed) { setRackLeaveArmed(true); return; }
-                void act(async () => { await call("leave_rack", { rackId: infoRackState.rack_id }); setShowRackInfo(false); }, "Left server");
+                if (!serverLeaveArmed) { setServerLeaveArmed(true); return; }
+                void act(async () => { await call("leave_server", { serverId: infoServerState.server_id }); setShowServerInfo(false); }, "Left server");
               }}
             >
-              {rackLeaveArmed ? "Tap again to confirm leave" : "Leave server"}
+              {serverLeaveArmed ? "Tap again to confirm leave" : "Leave server"}
             </button>
-            {infoRackState.owner_userid === snap.userid && (
+            {infoServerState.owner_userid === snap.userid && (
               <button
-                className={`btn justify-center ${rackDeleteArmed ? "!bg-[#5c2323] !text-[#ffb4a8]" : "!text-[#ff8a7a]"}`}
+                className={`btn justify-center ${serverDeleteArmed ? "!bg-[#5c2323] !text-[#ffb4a8]" : "!text-[#ff8a7a]"}`}
                 disabled={busy}
                 onClick={() => {
-                  if (!rackDeleteArmed) { setRackDeleteArmed(true); return; }
-                  void act(async () => { await call("delete_rack", { rackId: infoRackState.rack_id }); setShowRackInfo(false); }, "Server deleted");
+                  if (!serverDeleteArmed) { setServerDeleteArmed(true); return; }
+                  void act(async () => { await call("delete_server", { serverId: infoServerState.server_id }); setShowServerInfo(false); }, "Server deleted");
                 }}
               >
-                {rackDeleteArmed ? "Tap again to delete server for everyone" : "Delete server"}
+                {serverDeleteArmed ? "Tap again to delete server for everyone" : "Delete server"}
               </button>
             )}
           </div>
@@ -3707,13 +3102,13 @@ export default function App() {
       )}
 
       {modal && (
-        <div aria-hidden="true" className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => { setModal(null); setGroupForRack(null); }}>
-          <div role="dialog" aria-modal="true" aria-label={modal === "settings" ? "Settings" : modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "group" ? "Create group" : modal === "forward" ? "Forward message" : modal === "profile" ? "Profile" : modal === "rack" ? "New server" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : modal === "invite" ? "Join by invite" : "Dialog"} className={`${modal === "settings" ? "w-[1080px] h-[760px] overflow-hidden roat-settings" : "w-[480px] overflow-y-auto"} max-w-[96vw] max-h-[94vh] rounded-xl bg-[#1a1a1a] p-6 shadow-2xl ring-1 ring-white/[0.06] flex flex-col gap-3 fade-in`} onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => { setModal(null); setNewChannelServerId(null); }}>
+          <div role="dialog" aria-modal="true" aria-label={modal === "settings" ? "Settings" : modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "group" ? (newChannelServerId ? "New channel" : "Create group") : modal === "forward" ? "Forward message" : modal === "profile" ? "Profile" : modal === "server" ? "New server" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : modal === "invite" ? "Join by invite" : "Dialog"} className={`${modal === "settings" ? "w-[1080px] h-[760px] overflow-hidden roat-settings" : "w-[480px] overflow-y-auto"} max-w-[96vw] max-h-[94vh] rounded-xl bg-[#1a1a1a] p-6 shadow-2xl ring-1 ring-white/[0.06] flex flex-col gap-3 fade-in`} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h3 className="font-display font-semibold text-[19px] m-0">
-                {modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "forward" ? "Forward message" : modal === "info" ? "Info" : modal === "group" ? "Create group" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : modal === "invite" ? "Join by invite" : modal === "profile" ? "Profile" : modal === "rack" ? "New server" : "Settings"}
+                {modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "forward" ? "Forward message" : modal === "group" ? (newChannelServerId ? "New channel" : "Create group") : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : modal === "invite" ? "Join by invite" : modal === "profile" ? "Profile" : modal === "server" ? "New server" : "Settings"}
               </h3>
-              <button className="icon-btn" onClick={() => { setModal(null); setGroupForRack(null); }} aria-label="Close"><FiX size={19} /></button>
+              <button className="icon-btn" onClick={() => { setModal(null); setNewChannelServerId(null); }} aria-label="Close"><FiX size={19} /></button>
             </div>
 
             {modal === "card" && (
@@ -3740,34 +3135,34 @@ export default function App() {
               </>
             )}
 
-            {modal === "rack" && (
+            {modal === "server" && (
               <>
-                <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">A server organizes your groups like channels. You're the server owner: only you edit the server, its channels list and its members.</p>
-                <input className="field" aria-label="Server name" placeholder="Server name" value={rackName} onChange={(e) => setRackName(e.target.value)} autoFocus />
+                <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">A server is home for a community: channels inside it, one member list. You're the owner — only you edit the server, its channels and its members.</p>
+                <input className="field" aria-label="Server name" placeholder="Server name" value={serverName} onChange={(e) => setServerName(e.target.value)} autoFocus />
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Members (optional)</label>
                 <div className="flex flex-col gap-0.5 max-h-40 overflow-y-auto">
                   {contacts.map((c) => (
                     <label key={c.userid} className="flex items-center gap-3 px-2 py-2 rounded-md hover:bg-white/[0.04] cursor-pointer select-none">
-                      <input type="checkbox" checked={rackMembers.includes(c.userid)} className="w-4 h-4 accent-neutral-300 shrink-0" onChange={(e) => setRackMembers((v) => e.target.checked ? [...v, c.userid] : v.filter((x) => x !== c.userid))} />
+                      <input type="checkbox" checked={serverMembers.includes(c.userid)} className="w-4 h-4 accent-neutral-300 shrink-0" onChange={(e) => setServerMembers((v) => e.target.checked ? [...v, c.userid] : v.filter((x) => x !== c.userid))} />
                       <Avatar name={c.name} userid={c.userid} size={34} picB64={c.pic_b64} />
                       <span className="text-sm font-medium truncate">{c.name || shortId(c.userid)}</span>
                     </label>
                   ))}
-                  {contacts.length === 0 && <p className="text-[#a3a3a3] text-xs px-1 py-2">Add a person first, then create a rack with them.</p>}
+                  {contacts.length === 0 && <p className="text-[#a3a3a3] text-xs px-1 py-2">Add a person first, then create a server with them.</p>}
                 </div>
-                <label className="text-[13px] font-semibold text-[#d4d4d4]">Groups to include (optional)</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Channels to include (optional)</label>
                 <div className="flex flex-col gap-0.5 max-h-36 overflow-y-auto">
                   {groups.filter((g) => g.members.includes(snap.userid ?? "")).map((g) => (
                     <label key={g.group_id} className="flex items-center gap-3 px-2 py-2 rounded-md hover:bg-white/[0.04] cursor-pointer select-none">
-                      <input type="checkbox" checked={rackGroupsSel.includes(g.group_id)} className="w-4 h-4 accent-neutral-300 shrink-0" onChange={(e) => setRackGroupsSel((v) => e.target.checked ? [...v, g.group_id] : v.filter((x) => x !== g.group_id))} />
+                      <input type="checkbox" checked={serverChannelsSel.includes(g.group_id)} className="w-4 h-4 accent-neutral-300 shrink-0" onChange={(e) => setServerChannelsSel((v) => e.target.checked ? [...v, g.group_id] : v.filter((x) => x !== g.group_id))} />
                       <Avatar name={g.name} userid={g.group_id} size={34} />
                       <span className="text-sm font-medium truncate flex-1">{g.name}</span>
                       {g.owner_userid === snap.userid && <span className="text-[11px] font-semibold bg-white/10 rounded px-1.5 py-0.5">owner</span>}
                     </label>
                   ))}
-                  {groups.length === 0 && <p className="text-[#a3a3a3] text-xs px-1 py-2">No groups yet — you can add some later from rack info.</p>}
+                  {groups.length === 0 && <p className="text-[#a3a3a3] text-xs px-1 py-2">No channels yet — you can add some later from server info.</p>}
                 </div>
-                <button className="btn-primary" disabled={!rackName.trim() || busy} onClick={() => void act(async () => { const r = await call<{ rack_id: string }>("create_rack", { name: rackName.trim(), memberUserids: rackMembers }); for (const gid of rackGroupsSel) { try { await call("add_group_to_rack", { rackId: r.rack_id, groupId: gid }); } catch { /* ignore */ } } setRackName(""); setRackMembers([]); setRackGroupsSel([]); setModal(null); }, "Server created")}>Create server</button>
+                <button className="btn-primary" disabled={!serverName.trim() || busy} onClick={() => void act(async () => { const r = await call<{ server_id: string }>("create_server", { name: serverName.trim(), memberUserids: serverMembers }); let failed = 0; for (const gid of serverChannelsSel) { try { await call("add_channel_to_server", { serverId: r.server_id, groupId: gid }); } catch { failed++; } } setServerName(""); setServerMembers([]); setServerChannelsSel([]); setModal(null); if (failed) throw `Server created, but ${failed} channel(s) could not be added — add them from server info`; }, "Server created")}>Create server</button>
               </>
             )}
 
@@ -3865,9 +3260,9 @@ export default function App() {
 
             {modal === "group" && (
               <>
-                <p className="text-sm m-0 leading-relaxed text-[#8a8a8a]">Name your group and pick members. Invites are sent as sealed messages.</p>
-                {groupForRack && <p className="text-xs text-[#8a8a8a] m-0">This group will be added to <strong className="text-[#d4d4d4]">{racks.find((r) => r.rack_id === groupForRack)?.name ?? "the rack"}</strong>.</p>}
-                <input aria-label="Group name" className="field" placeholder="Group name" value={groupName} onChange={(e) => setGroupName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && groupName.trim() && groupMembers.length > 0 && !busy) void act(async () => { const r = await call<{ group_id: string }>("create_group", { name: groupName, memberUserids: groupMembers }); if (groupForRack) { try { await call("add_group_to_rack", { rackId: groupForRack, groupId: r.group_id }); } catch { /* ignore */ } } setGroupName(""); setGroupMembers([]); setGroupForRack(null); setModal(null); }, "Group created"); }} autoFocus />
+                <p className="text-sm m-0 leading-relaxed text-[#8a8a8a]">{newChannelServerId ? "Name your channel and pick its members. Only server members can join it." : "Name your group and pick members. Invites are sent as sealed messages."}</p>
+                {newChannelServerId && <p className="text-xs text-[#8a8a8a] m-0">This channel will be added to <strong className="text-[#d4d4d4]">{servers.find((r) => r.server_id === newChannelServerId)?.name ?? "the server"}</strong>.</p>}
+                <input aria-label={newChannelServerId ? "Channel name" : "Group name"} className="field" placeholder={newChannelServerId ? "Channel name" : "Group name"} value={groupName} onChange={(e) => setGroupName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && groupName.trim() && groupMembers.length > 0 && !busy) void act(submitGroup, newChannelServerId ? "Channel created" : "Group created"); }} autoFocus />
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Members</label>
                 <div className="flex flex-col gap-0.5 max-h-56 overflow-y-auto">
                   {contacts.map((c) => (
@@ -3877,9 +3272,9 @@ export default function App() {
                       <span className="text-sm font-medium">{c.name || shortId(c.userid)}</span>
                     </label>
                   ))}
-                  {contacts.length === 0 && <p className="text-[#8a8a8a] text-xs px-1 py-2">Add a person first, then create a group with them.</p>}
+                  {contacts.length === 0 && <p className="text-[#8a8a8a] text-xs px-1 py-2">Add a person first, then create a {newChannelServerId ? "channel with them" : "group with them"}.</p>}
                 </div>
-                <button className="btn-primary" disabled={!groupName.trim() || groupMembers.length === 0 || busy} onClick={() => void act(async () => { const r = await call<{ group_id: string }>("create_group", { name: groupName, memberUserids: groupMembers }); if (groupForRack) { try { await call("add_group_to_rack", { rackId: groupForRack, groupId: r.group_id }); } catch { /* ignore */ } } setGroupName(""); setGroupMembers([]); setGroupForRack(null); setModal(null); }, "Group created")}>Create group</button>
+                <button className="btn-primary" disabled={!groupName.trim() || groupMembers.length === 0 || busy} onClick={() => void act(submitGroup, newChannelServerId ? "Channel created" : "Group created")}>{newChannelServerId ? "Create channel" : "Create group"}</button>
                 {contacts.length > 0 && groupMembers.length === 0 && <p className="text-[#a3a3a3] text-xs m-0">Pick at least one member.</p>}
               </>
             )}
@@ -3894,13 +3289,13 @@ export default function App() {
                       <Avatar userid={invitePreview.id} size={36} />
                       <div className="min-w-0">
                         <strong className="text-sm block truncate">{invitePreview.name}</strong>
-                        <span className="text-xs text-[#a3a3a3]">{invitePreview.kind === "rack" ? "Server" : "Group"} · {invitePreview.member_count} members · owner {invitePreview.owner_name || shortId(invitePreview.owner_userid)}</span>
+                        <span className="text-xs text-[#a3a3a3]">{isServerInviteKind(invitePreview.kind) ? "Server" : "Group"} · {invitePreview.member_count} members · owner {invitePreview.owner_name || shortId(invitePreview.owner_userid)}</span>
                       </div>
                     </div>
                     {invitePreview.nodes.length > 0 && (
                       <p className="text-xs text-[#a3a3a3] m-0 break-all">Nodes added: {invitePreview.nodes.join(", ")}</p>
                     )}
-                    {invitePreview.accepted && <p className="text-xs text-[#a3a3a3] m-0">You already joined this {invitePreview.kind === "rack" ? "server" : "group"}.</p>}
+                    {invitePreview.accepted && <p className="text-xs text-[#a3a3a3] m-0">You already joined this {isServerInviteKind(invitePreview.kind) ? "server" : "group"}.</p>}
                   </div>
                 )}
                 {!invitePreview && (
@@ -3909,10 +3304,10 @@ export default function App() {
                 {invitePreview && (
                   <button className="btn-primary" disabled={busy} onClick={() => void act(async () => {
                     const r = await call<{ preview: InvitePreview; nodes_added: string[] }>("redeem_invite", { code: inviteText.trim() });
-                    if (r.preview.kind === "rack") await call("accept_rack", { rackId: r.preview.id });
+                    if (isServerInviteKind(r.preview.kind)) await call("accept_server", { serverId: r.preview.id });
                     else await call("accept_group", { groupId: r.preview.id });
                     setInviteText(""); setInvitePreview(null); setModal(null);
-                  }, invitePreview.kind === "rack" ? "Joined server" : "Joined group")}>Join{invitePreview.nodes.length ? " and add nodes" : ""}</button>
+                  }, isServerInviteKind(invitePreview.kind) ? "Joined server" : "Joined group")}>Join{invitePreview.nodes.length ? " and add nodes" : ""}</button>
                 )}
               </>
             )}
@@ -4119,7 +3514,31 @@ export default function App() {
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
                   <div><p className="text-sm font-semibold m-0">Discord layout preset</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Icon rail + one-way messages</p></div>
-                  <button className="btn !py-1.5 !text-sm shrink-0" onClick={() => { setChatLayout("oneway"); setSidebarWidth(72); sidebarWidthRef.current = 72; try { localStorage.setItem("roat_sidebar_width", "72"); } catch { /* ignore */ } }}>Apply preset</button>
+                  <button className="btn !py-1.5 !text-sm shrink-0" onClick={() => { setChatLayout("oneway"); setSidebarWidth(72); sidebarWidthRef.current = 72; try { localStorage.setItem("roat_sidebar_width", "72"); } catch { /* ignore */ } setChannelIcon("hash"); setDiscordRail(true); setShowServers(true); setShowServerBadges(true); }}>Apply preset</button>
+                </div>
+                <div className="h-px bg-white/[0.06]" />
+                <div className="flex items-center justify-between gap-4 py-1">
+                  <div><p className="text-sm font-semibold m-0">Channel icon</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Servers list channels with a # or their avatar</p></div>
+                  <div className="flex bg-[#1a1a1a] rounded-md p-0.5 shrink-0">
+                    {([["hash", "# Channel"], ["avatar", "Avatar"]] as const).map(([v, l]) => (
+                      <button key={v} onClick={() => setChannelIcon(v)} className={`px-3.5 py-1.5 rounded text-sm font-semibold transition-colors ${channelIcon === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
+                    ))}
+                  </div>
+                </div>
+                <div className="h-px bg-white/[0.06]" />
+                <div className="flex items-center justify-between gap-4 py-1">
+                  <div><p className="text-sm font-semibold m-0">Discord rail</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Unread pill + squircle server icons in the collapsed rail</p></div>
+                  <Toggle on={discordRail} onChange={setDiscordRail} label="Discord rail" />
+                </div>
+                <div className="h-px bg-white/[0.06]" />
+                <div className="flex items-center justify-between gap-4 py-1">
+                  <div><p className="text-sm font-semibold m-0">Show servers</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Servers section in the sidebar (off = their channels join the chat list)</p></div>
+                  <Toggle on={showServers} onChange={setShowServers} label="Show servers" />
+                </div>
+                <div className="h-px bg-white/[0.06]" />
+                <div className="flex items-center justify-between gap-4 py-1">
+                  <div><p className="text-sm font-semibold m-0">Server unread badges</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Unread counts on servers and their channels</p></div>
+                  <Toggle on={showServerBadges} onChange={setShowServerBadges} label="Server unread badges" />
                 </div>
                 <div className="h-px bg-white/[0.06]" />
                 <div className="flex items-center justify-between gap-4 py-1">
@@ -4350,7 +3769,7 @@ export default function App() {
                     </div>
                     <div className="flex flex-col items-end gap-1 shrink-0">
                       <button className="btn-primary" style={{ padding: "8px 14px" }} disabled={updBusy} onClick={() => void performUpdate()}>{updBusy ? "Updating…" : "Update now"}</button>
-                      <button className="text-[11px] text-[#a3a3a3] hover:text-white underline underline-offset-2" onClick={() => void call("open_external", { url: updInfo.url }).catch(() => undefined)}>Download manually instead</button>
+                      <button className="text-[11px] text-[#a3a3a3] hover:text-white underline underline-offset-2" onClick={() => void call("open_external", { url: updInfo.url }).catch((e) => setError(String(e)))}>Download manually instead</button>
                     </div>
                   </div>
                 )}
@@ -4386,45 +3805,26 @@ export default function App() {
       )}
 
 
-      {ctxMenu && (
-        <>
-          <div aria-hidden="true" className="fixed inset-0 z-40" onClick={() => setCtxMenu(null)} onContextMenu={(e) => { e.preventDefault(); setCtxMenu(null); }} />
-          <div role="dialog" aria-modal="true" aria-label={ctxMenu.kind === "msg" ? "Message actions" : "Chat actions"} className="fixed z-50 w-[224px] bg-[#242424] rounded-md shadow-2xl ring-1 ring-white/10 p-1.5 flex flex-col fade-in" style={{ left: Math.min(ctxMenu.x, window.innerWidth - 236), top: Math.min(ctxMenu.y, window.innerHeight - 360) }}>
-            {ctxMenu.kind === "msg" && ctxMenu.msg && (<>
-              <div className="flex flex-wrap items-center justify-center gap-1 py-1.5 border-b border-white/[0.06] mb-1">
-                {REACTIONS.map((em) => (
-                  <button key={em} className="text-xl rounded px-1 hover:bg-white/10 transition-colors" disabled={reactionBusy} onClick={() => { void toggleReaction(ctxMenu.conv, ctxMenu.msg!, em); setCtxMenu(null); }}>{em}</button>
-                ))}
-              </div>
-              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setReplyMsg(ctxMenu.msg!); setEditMsg(null); setCtxMenu(null); composerRef.current?.focus(); }}><FiCornerUpLeft size={15} /> Reply</button>
-              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setForwardSrc({ conv: ctxMenu.conv, id: ctxMenu.msg!.id }); setModal("forward"); setCtxMenu(null); }}><FiShare2 size={15} /> Forward</button>
-              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { void copyText(ctxMenu.msg!.body, "Copied"); setCtxMenu(null); }}><FiCopy size={15} /> Copy text</button>
-              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setPinnedMsgFor(ctxMenu.conv, ctxMenu.msg!.id); setCtxMenu(null); showToast("Message pinned to this chat"); }}><FiPin size={15} /> Pin to chat</button>
-              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("set_starred", { conv: ctxMenu.conv, msgId: ctxMenu.msg!.id, starred: !ctxMenu.msg!.starred }); }); }}>{ctxMenu.msg.starred ? "★ Unstar message" : "★ Star message"}</button>
-              {ctxMenu.msg.dir === "out" && !ctxMenu.msg.deleted && (
-                <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setEditMsg(ctxMenu.msg!); setReplyMsg(null); setComposer(ctxMenu.msg!.body); setCtxMenu(null); }}><FiEdit2 size={15} /> Edit</button>
-              )}
-              {ctxMenu.msg.file && (
-                <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("download_attachment", { conv: ctxMenu.conv, msgId: ctxMenu.msg!.id }); }, "Saved to Downloads"); }}><FiDownload size={15} /> Download file</button>
-              )}
-              {ctxMenu.msg.dir === "out" && (
-                <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full text-[#ff8a7a]" onClick={() => { const id = ctxMenu.msg!.id; setCtxMenu(null); if (deleteArmId !== id) { setDeleteArmId(id); showToast("Tap Delete again to delete for everyone"); return; } setDeleteArmId(null); void act(async () => { await call("send_delete_msg", { conv: ctxMenu.conv, targetId: id }); }, "Message deleted"); }}><FiTrash2 size={15} /> {deleteArmId === ctxMenu.msg.id ? "Tap again to delete" : "Delete"}</button>
-              )}
-            </>)}
-            {ctxMenu.kind === "chat" && ctxEntry && (<>
-              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { void openConv(ctxMenu.conv); setCtxMenu(null); }}><FiMessage size={15} /> Open chat</button>
-              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setInfoConv(ctxMenu.conv); setShowInfoPane(true); setCtxMenu(null); }}><FiUser size={15} /> View profile</button>
-              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("set_pinned", { conv: ctxMenu.conv, pinned: !ctxEntry.pinned }); }); }}>{ctxEntry.pinned ? <FiPin size={15} /> : <FiPin size={15} />} {ctxEntry.pinned ? "Unpin chat" : "Pin chat"}</button>
-              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("set_archived", { conv: ctxMenu.conv, archived: !ctxEntry.archived }); }); }}><FiArchive size={15} /> {ctxEntry.archived ? "Unarchive chat" : "Archive chat"}</button>
-              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("set_muted", { conv: ctxMenu.conv, muted: !ctxEntry.muted }); }); }}><FiBell size={15} /> {ctxEntry.muted ? "Unmute chat" : "Mute chat"}</button>
-              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("read_conversation", { conv: ctxMenu.conv }); }); }}><FiCheck size={15} /> Mark as read</button>
-                            <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { const conv = ctxMenu.conv; const msgs = snap.history?.[conv] ?? []; const text = msgs.map((x) => `[${fmtTime(x.ts)}] ${x.body || x.file?.name || ""}`.trim()).join("\n"); void copyText(text, "Transcript copied"); setCtxMenu(null); }}><FiCopy size={15} /> Copy transcript</button>
-              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full text-[#ff8a7a]" onClick={() => { setCtxMenu(null); void act(async () => { await call("delete_conversation", { conv: ctxMenu.conv }); if (selected === ctxMenu.conv) { setSelected(""); setShowInfoPane(false); } }); }}><FiTrash2 size={15} /> Delete chat</button>
-            </>)}
-          </div>
-        </>
-      )}
-
+      {ctxMenu && <CtxMenuOverlay menu={ctxMenu} entry={ctxEntry} reactionBusy={reactionBusy} deleteArmed={deleteArmId === ctxMenu.msg?.id} a={{
+        close: () => setCtxMenu(null),
+        react: (em) => { void toggleReaction(ctxMenu.conv, ctxMenu.msg!, em); setCtxMenu(null); },
+        reply: () => { setReplyMsg(ctxMenu.msg!); setEditMsg(null); setCtxMenu(null); composerRef.current?.focus(); },
+        forward: () => { setForwardSrc({ conv: ctxMenu.conv, id: ctxMenu.msg!.id }); setModal("forward"); setCtxMenu(null); },
+        copyMsg: () => { void copyText(ctxMenu.msg!.body, "Copied"); setCtxMenu(null); },
+        pinMsg: () => { setPinnedMsgFor(ctxMenu.conv, ctxMenu.msg!.id); setCtxMenu(null); showToast("Message pinned to this chat"); },
+        toggleStar: () => { setCtxMenu(null); void act(async () => { await call("set_starred", { conv: ctxMenu.conv, msgId: ctxMenu.msg!.id, starred: !ctxMenu.msg!.starred }); }); },
+        editMsg: () => { setEditMsg(ctxMenu.msg!); setReplyMsg(null); setComposer(ctxMenu.msg!.body); setCtxMenu(null); },
+        downloadMsg: () => { setCtxMenu(null); void act(async () => { await call("download_attachment", { conv: ctxMenu.conv, msgId: ctxMenu.msg!.id }); }, "Saved to Downloads"); },
+        deleteMsg: () => { const id = ctxMenu.msg!.id; setCtxMenu(null); if (deleteArmId !== id) { setDeleteArmId(id); showToast("Tap Delete again to delete for everyone"); return; } setDeleteArmId(null); void act(async () => { await call("send_delete_msg", { conv: ctxMenu.conv, targetId: id }); }, "Message deleted"); },
+        openConv: () => { void openConv(ctxMenu.conv); setCtxMenu(null); },
+        viewProfile: () => { setInfoConv(ctxMenu.conv); setShowInfoPane(true); setCtxMenu(null); },
+        togglePinChat: () => { setCtxMenu(null); void act(async () => { await call("set_pinned", { conv: ctxMenu.conv, pinned: !ctxEntry!.pinned }); }); },
+        toggleArchive: () => { setCtxMenu(null); void act(async () => { await call("set_archived", { conv: ctxMenu.conv, archived: !ctxEntry!.archived }); }); },
+        toggleMute: () => { setCtxMenu(null); void act(async () => { await call("set_muted", { conv: ctxMenu.conv, muted: !ctxEntry!.muted }); }); },
+        markRead: () => { setCtxMenu(null); void act(async () => { await call("read_conversation", { conv: ctxMenu.conv }); }); },
+        copyTranscript: () => { const conv = ctxMenu.conv; const msgs = snap?.history?.[conv] ?? []; const text = msgs.map((x) => `[${fmtTime(x.ts)}] ${x.body || x.file?.name || ""}`.trim()).join("\n"); void copyText(text, "Transcript copied"); setCtxMenu(null); },
+        deleteChat: () => { setCtxMenu(null); void act(async () => { await call("delete_conversation", { conv: ctxMenu.conv }); if (selected === ctxMenu.conv) { setSelected(""); setShowInfoPane(false); } }); },
+      }} />}
 
       {dragOver && (
         <div className="fixed inset-0 z-[70] bg-black/70 fade-in flex items-center justify-center pointer-events-none">
@@ -4434,16 +3834,7 @@ export default function App() {
           </div>
         </div>
       )}
-      {lightbox && (
-        <div role="dialog" aria-modal="true" aria-label="Image viewer" className="fixed inset-0 z-[90] bg-black/90 flex flex-col items-center justify-center p-6" onClick={() => setLightbox(null)}>
-          <img src={lightbox.src} alt={lightbox.name} className="lightbox-in max-h-[80vh] max-w-[92vw] object-contain rounded-md shadow-2xl" onClick={(e) => e.stopPropagation()} />
-          <div className="flex items-center gap-3 mt-4" onClick={(e) => e.stopPropagation()}>
-            <span className="text-sm text-[#d4d4d4] font-mono">{lightbox.name} - {fmtBytes(lightbox.size)}</span>
-            <button className="btn" onClick={() => void act(async () => { await call("download_attachment", { conv: lightbox.conv, msgId: lightbox.msgId }); }, "Saved to Downloads")}><FiDownload size={15} /> Download</button>
-            <button autoFocus className="icon-btn" onClick={() => setLightbox(null)} aria-label="Close image viewer"><FiX size={18} /></button>
-          </div>
-        </div>
-      )}
+      {lightbox && <LightboxOverlay lightbox={lightbox} onClose={() => setLightbox(null)} onDownload={() => void act(async () => { await call("download_attachment", { conv: lightbox.conv, msgId: lightbox.msgId }); }, "Saved to Downloads")} />}
 
       {errEl}{toastEl}
       </div>

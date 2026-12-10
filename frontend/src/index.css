@@ -85,6 +85,7 @@ body {
 .btn:hover { background: #333333; }
 .btn:disabled { opacity: 0.45; cursor: default; }
 button:disabled { opacity: 0.55; cursor: default; }
+button:not(:disabled) { cursor: pointer; }
 
 .btn-ghost {
   background: transparent;

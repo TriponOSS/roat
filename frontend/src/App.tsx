@@ -1139,6 +1139,29 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [lightbox, showTopMenu]);
 
+  // Keep Tab inside an open overlay dialog (they declare aria-modal, so
+  // focus must not wander into the background UI behind them).
+  useEffect(() => {
+    if (!modal && !lightbox && !showSwitcher) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Tab") return;
+      const dialogs = document.querySelectorAll('[role="dialog"]');
+      const dialog = dialogs[dialogs.length - 1];
+      if (!dialog) return;
+      const focusables = Array.from(
+        dialog.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')
+      ).filter((el) => el.getClientRects().length > 0);
+      if (focusables.length === 0) { e.preventDefault(); return; }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || !dialog.contains(active))) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (active === last || !dialog.contains(active))) { e.preventDefault(); first.focus(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [modal, lightbox, showSwitcher]);
+
   // Reopen the last-opened chat on launch.
   useEffect(() => {
     if (restoredConvRef.current || !snap?.unlocked || !snap.contacts) return;
@@ -2655,7 +2678,7 @@ export default function App() {
     if (chatLayout === "oneway") {
       const senderId = own ? (snap?.userid ?? "") : (m.from_userid ?? "");
       return (
-        <div className={`group/msg ${fresh ? "msg-in " : ""}relative flex gap-3 w-full px-2 rounded-md hover:bg-white/[0.03] ${grouped ? "py-0.5" : "pt-2 pb-0.5 mt-1.5"}${m.pending ? " opacity-60" : ""}`} onDoubleClick={(e) => { e.preventDefault(); void toggleReaction(conv, m, "❤️"); }} onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, kind: "msg", conv, msg: m }); }}>
+        <div tabIndex={0} className={`group/msg ${fresh ? "msg-in " : ""}relative flex gap-3 w-full px-2 rounded-md hover:bg-white/[0.03] ${grouped ? "py-0.5" : "pt-2 pb-0.5 mt-1.5"}${m.pending ? " opacity-60" : ""}`} onDoubleClick={(e) => { e.preventDefault(); void toggleReaction(conv, m, "❤️"); }} onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, kind: "msg", conv, msg: m }); }}>
           <div className="w-10 shrink-0 flex flex-col items-end gap-1">
             {grouped ? <span className="w-10 h-10" /> : <Avatar name={nameOf(senderId)} userid={senderId} size={40} picB64={picFor(senderId)} />}
             {own && ticks && <span className="flex justify-end w-full pr-0.5 opacity-40 text-[11px] leading-none">{ticks}</span>}
@@ -2682,7 +2705,7 @@ export default function App() {
       );
     }
     return (
-      <div className={`group/msg ${fresh ? "msg-in " : ""}relative max-w-[68%] ${own ? "self-end" : "self-start"}`} onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, kind: "msg", conv, msg: m }); }}>
+      <div tabIndex={0} className={`group/msg ${fresh ? "msg-in " : ""}relative max-w-[68%] ${own ? "self-end" : "self-start"}`} onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY, kind: "msg", conv, msg: m }); }}>
         <div className={`px-3.5 py-2 bubble-pad shadow-sm ${own ? "own-bubble " + shapeCls + cornerCls : "bg-[#262626] " + shapeCls + (bubbleShape === "rounded" ? " rounded-bl-md" : "")}${m.pending ? " opacity-60" : ""}`} onDoubleClick={(e) => { e.preventDefault(); void toggleReaction(conv, m, "❤️"); }}>
           {fwdLabel}
           {replyQuote}
@@ -2727,7 +2750,7 @@ export default function App() {
       <WindowChrome />
       <div className="flex flex-1 min-h-0">
       <aside style={{ width: sidebarWidth }} className="roat-sidebar shrink-0 bg-[#1a1a1a] flex flex-col min-h-0 relative">
-        <div title="Drag to resize sidebar (double-click to reset)" onPointerDown={beginSidebarDrag} onDoubleClick={() => { setSidebarWidth(340); sidebarWidthRef.current = 340; try { localStorage.setItem("roat_sidebar_width", "340"); } catch {} }} className="absolute right-0 top-0 h-full w-[7px] cursor-col-resize z-30 hover:bg-white/10 active:bg-white/20" />
+        <div title="Drag or use arrow keys to resize sidebar (double-click to reset)" tabIndex={0} role="separator" aria-orientation="vertical" aria-label="Resize sidebar" aria-valuemin={72} aria-valuemax={520} aria-valuenow={sidebarWidth} onKeyDown={(e) => { const step = e.shiftKey ? 48 : 16; let next: number | null = null; if (e.key === "ArrowLeft") next = Math.max(72, sidebarWidthRef.current - step); else if (e.key === "ArrowRight") next = Math.min(520, sidebarWidthRef.current + step); else if (e.key === "Home") next = 72; else if (e.key === "End") next = 520; if (next !== null) { e.preventDefault(); sidebarWidthRef.current = next; setSidebarWidth(next); try { localStorage.setItem("roat_sidebar_width", String(next)); } catch { /* ignore */ } } }} onPointerDown={beginSidebarDrag} onDoubleClick={() => { setSidebarWidth(340); sidebarWidthRef.current = 340; try { localStorage.setItem("roat_sidebar_width", "340"); } catch {} }} className="absolute right-0 top-0 h-full w-[7px] cursor-col-resize z-30 hover:bg-white/10 active:bg-white/20" />
         {sidebarCollapsed ? (
           <div className="flex flex-col items-center gap-1.5 px-2 pt-3">
             <img src="/logo.png" alt="roat logo" title="roat" className="w-10 h-10 rounded-md select-none mb-1" />
@@ -3129,7 +3152,7 @@ export default function App() {
                             <button title={g.title} onClick={() => insertGifLink(g)} className="rounded-md overflow-hidden block w-full transition-opacity hover:opacity-90">
                               <img src={g.preview} alt={g.title} loading="lazy" className="w-full aspect-video object-cover block" />
                             </button>
-                            <button title={favGifs.some((x) => x.full === g.full) ? "Remove from favorites" : "Save to favorites"} onClick={() => { const isFav = favGifs.some((x) => x.full === g.full); toggleFavGif(g); showToast(isFav ? "Removed from favorites" : "Saved to favorites"); }} className={`absolute top-1 right-1 w-6 h-6 rounded-full text-[13px] flex items-center justify-center transition-opacity ${favGifs.some((x) => x.full === g.full) ? "bg-[#e5e5e5] text-black opacity-100" : "bg-black/60 text-white opacity-0 group-hover/gif:opacity-100 focus-visible:opacity-100 focus-within:opacity-100"}`}>★</button>
+                            <button title={favGifs.some((x) => x.full === g.full) ? "Remove from favorites" : "Save to favorites"} aria-label={favGifs.some((x) => x.full === g.full) ? "Remove from favorites" : "Save to favorites"} onClick={() => { const isFav = favGifs.some((x) => x.full === g.full); toggleFavGif(g); showToast(isFav ? "Removed from favorites" : "Saved to favorites"); }} className={`absolute top-1 right-1 w-6 h-6 rounded-full text-[13px] flex items-center justify-center transition-opacity ${favGifs.some((x) => x.full === g.full) ? "bg-[#e5e5e5] text-black opacity-100" : "bg-black/60 text-white opacity-0 group-hover/gif:opacity-100 focus-visible:opacity-100 focus-within:opacity-100"}`}>★</button>
                           </div>
                         ))}
                       </div>
@@ -3152,7 +3175,7 @@ export default function App() {
                   <div className="flex min-h-0">
                     <div className="w-11 shrink-0 flex flex-col items-center gap-1 py-1.5 overflow-y-auto max-h-[280px] border-r border-white/[0.05]">
                       {EMOJI_CATS.map((cat) => (
-                        <button key={cat.name} title={cat.name} onClick={() => { setEmojiCat(cat.name); setEmojiQuery(""); }} className={`w-8 h-8 rounded-md text-[17px] flex items-center justify-center transition-colors shrink-0 ${emojiCat === cat.name && !emojiQuery.trim() ? "bg-white/10" : "opacity-60 hover:opacity-100 hover:bg-white/[0.06]"}`}>{EMOJI_CAT_ICONS[cat.name] ?? "🙂"}</button>
+                        <button key={cat.name} title={cat.name} aria-label={cat.name} onClick={() => { setEmojiCat(cat.name); setEmojiQuery(""); }} className={`w-8 h-8 rounded-md text-[17px] flex items-center justify-center transition-colors shrink-0 ${emojiCat === cat.name && !emojiQuery.trim() ? "bg-white/10" : "opacity-60 hover:opacity-100 hover:bg-white/[0.06]"}`}>{EMOJI_CAT_ICONS[cat.name] ?? "🙂"}</button>
                       ))}
                     </div>
                     <div className="flex-1 min-w-0 px-2.5 pb-2 overflow-y-auto max-h-[280px]" onMouseLeave={() => setPreviewEmoji(null)}>
@@ -3401,7 +3424,7 @@ export default function App() {
           <div role="dialog" aria-modal="true" aria-label="Quick switcher" className="w-[560px] max-w-[94vw] bg-[#262626] rounded-xl shadow-2xl ring-1 ring-white/10 p-3 flex flex-col gap-2 fade-up" onClick={(e) => e.stopPropagation()}>
             <div className="relative">
               <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#a3a3a3] pointer-events-none"><FiSearch size={16} /></span>
-              <input aria-label="Jump to a chat or search all messages" className="field !bg-[#1a1a1a]" style={{ paddingLeft: 38 }} placeholder="Jump to a chat or search all messages" value={switcherQuery} autoFocus onChange={(e) => { setSwitcherQuery(e.target.value); setSwitcherIdx(0); }}
+              <input aria-label="Jump to a chat or search all messages" aria-activedescendant={switcherPoolLen > 0 ? `switcher-item-${Math.min(switcherIdx, switcherPoolLen - 1)}` : undefined} className="field !bg-[#1a1a1a]" style={{ paddingLeft: 38 }} placeholder="Jump to a chat or search all messages" value={switcherQuery} autoFocus onChange={(e) => { setSwitcherQuery(e.target.value); setSwitcherIdx(0); }}
                 onKeyDown={(e) => {
                   if (e.key === "ArrowDown") { e.preventDefault(); setSwitcherIdx((i) => Math.min(i + 1, Math.max(0, switcherPoolLen - 1))); }
                   else if (e.key === "ArrowUp") { e.preventDefault(); setSwitcherIdx((i) => Math.max(0, i - 1)); }
@@ -3415,7 +3438,7 @@ export default function App() {
             </div>
             <div className="max-h-[52vh] overflow-y-auto flex flex-col gap-0.5 pr-0.5">
               {switcherChats.map((e, i) => (
-                <button key={e.conv} onMouseEnter={() => setSwitcherIdx(i)} onClick={() => { setShowSwitcher(false); void openConv(e.conv); }} className={`flex items-center gap-3 px-2.5 py-2 rounded-md text-left w-full transition-colors ${i === switcherIdx ? "bg-white/10" : "hover:bg-white/[0.05]"}`}>
+                <button key={e.conv} id={`switcher-item-${i}`} onMouseEnter={() => setSwitcherIdx(i)} onClick={() => { setShowSwitcher(false); void openConv(e.conv); }} className={`flex items-center gap-3 px-2.5 py-2 rounded-md text-left w-full transition-colors ${i === switcherIdx ? "bg-white/10" : "hover:bg-white/[0.05]"}`}>
                   <Avatar name={e.title} userid={e.avatarId} size={36} picB64={e.contact?.pic_b64} />
                   <span className="flex flex-col min-w-0 flex-1">
                     <span className="text-sm font-semibold truncate">{e.title}</span>
@@ -3433,7 +3456,7 @@ export default function App() {
                 const at = body.toLowerCase().indexOf(switcherQ);
                 const snippet = at > 0 ? `…${body.slice(Math.max(0, at - 24), at + 48)}` : body.slice(0, 72);
                 return (
-                  <button key={r.m.id} onMouseEnter={() => setSwitcherIdx(i)} onClick={() => { setShowSwitcher(false); flashToMessage(r.conv, r.m.id); }} className={`flex items-center gap-3 px-2.5 py-2 rounded-md text-left w-full transition-colors ${i === switcherIdx ? "bg-white/10" : "hover:bg-white/[0.05]"}`}>
+                  <button key={r.m.id} id={`switcher-item-${i}`} onMouseEnter={() => setSwitcherIdx(i)} onClick={() => { setShowSwitcher(false); flashToMessage(r.conv, r.m.id); }} className={`flex items-center gap-3 px-2.5 py-2 rounded-md text-left w-full transition-colors ${i === switcherIdx ? "bg-white/10" : "hover:bg-white/[0.05]"}`}>
                     <Avatar name={title} userid={isGroup ? r.conv.slice(6) : r.conv} size={36} picB64={isGroup ? undefined : picFor(r.conv)} />
                     <span className="flex flex-col min-w-0 flex-1">
                       <span className="text-sm font-semibold truncate">{title}</span>

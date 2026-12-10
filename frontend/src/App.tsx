@@ -14,8 +14,9 @@ import {
 // Hugeicons adapters keeping the Fi* call sites (size prop) unchanged.
 type HugeIconData = ComponentProps<typeof HugeiconsIcon>["icon"];
 function makeIcon(IconData: HugeIconData) {
-  return function Icon({ size = 24, className }: { size?: number; className?: string }) {
-    return <HugeiconsIcon icon={IconData} size={size} strokeWidth={2} className={className} />;
+  return function Icon({ size = 18, className }: { size?: number; className?: string }) {
+    const s = size <= 17 ? 16 : size <= 20 ? 18 : size;
+    return <HugeiconsIcon icon={IconData} size={s} strokeWidth={1.5} className={className} />;
   };
 }
 const FiArchive = makeIcon(Archive01Icon);
@@ -32,7 +33,6 @@ const FiInfo = makeIcon(InformationCircleIcon);
 const FiLock = makeIcon(LockIcon);
 const FiPaperclip = makeIcon(PaperclipIcon);
 const FiPin = makeIcon(PinIcon);
-const FiPinFill = makeIcon(PinIcon);
 const FiPlus = makeIcon(PlusIcon);
 const FiRefreshCw = makeIcon(RefreshCwIcon);
 const FiSearch = makeIcon(Search01Icon);
@@ -400,16 +400,15 @@ function MatrixRain({ className = "", speed = 1, interval = 50 }: { className?: 
 function IdentityCard({ name, userid, senderKeyId, picB64 }: { name: string; userid: string; senderKeyId?: string; picB64?: string }) {
   const num = (userid.replace(/^roat1/, "").toUpperCase().match(/.{1,4}/g) ?? []).join("   ");
   return (
-    <div className="credit-card relative w-full max-w-[430px] aspect-[1.586] rounded-2xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.55)] ring-1 ring-emerald-300/20 text-left select-none shrink-0" style={{ background: "linear-gradient(135deg,#0c2314,#04120a 48%,#0a2e16)" }}>
+    <div className="credit-card relative w-full max-w-[430px] aspect-[1.586] rounded-2xl overflow-hidden shadow-[0_8px_24px_rgba(0,0,0,0.4)] ring-1 ring-emerald-300/20 text-left select-none shrink-0" style={{ background: "#0a1f11" }}>
       <MatrixRain className="absolute inset-0 w-full h-full opacity-55" />
       <div className="absolute inset-0" style={{ background: "linear-gradient(180deg, rgba(0,0,0,0.25), transparent 35%, transparent 65%, rgba(0,0,0,0.45))" }} />
-      <div className="credit-sheen" />
       <div className="relative h-full flex flex-col justify-between p-5 sm:p-6 text-white">
         <div className="flex items-start justify-between">
-          <span className="font-display font-bold text-[20px] tracking-[0.22em] leading-none">ROAT</span>
+          <span className="font-display font-semibold text-[20px] tracking-[0.22em] leading-none">ROAT</span>
           <span className="flex flex-col items-end gap-1">
             <svg width="22" height="16" viewBox="0 0 22 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" className="text-emerald-200/90"><path d="M3 3a7 7 0 010 10" /><path d="M7.5 1a11 11 0 010 14" /><path d="M12 -1a15 15 0 010 18" /></svg>
-            <span className="text-[9px] font-bold tracking-[0.3em] text-emerald-300/90">SEALED · E2E</span>
+            <span className="text-[9px] font-semibold tracking-[0.3em] text-emerald-300/90">SEALED · E2E</span>
           </span>
         </div>
         <div className="flex items-end justify-between">
@@ -425,11 +424,11 @@ function IdentityCard({ name, userid, senderKeyId, picB64 }: { name: string; use
         </div>
         <div className="flex items-end justify-between gap-4">
           <div className="min-w-0">
-            <p className="text-[8.5px] font-bold tracking-[0.28em] text-emerald-200/60 m-0">CARD HOLDER</p>
-            <p className="font-display font-bold text-[15px] tracking-wide m-0 truncate uppercase">{name.trim() || "ROAT USER"}</p>
+            <p className="text-[8.5px] font-semibold tracking-[0.28em] text-emerald-200/60 m-0">CARD HOLDER</p>
+            <p className="font-display font-semibold text-[15px] tracking-wide m-0 truncate uppercase">{name.trim() || "ROAT USER"}</p>
           </div>
           <div className="text-right shrink-0">
-            <p className="text-[8.5px] font-bold tracking-[0.28em] text-emerald-200/60 m-0">SIGNER KEY</p>
+            <p className="text-[8.5px] font-semibold tracking-[0.28em] text-emerald-200/60 m-0">SIGNER KEY</p>
             <p className="font-mono text-[11px] m-0 text-emerald-50/90">{senderKeyId ? `${senderKeyId.slice(0, 10)}…` : "—"}</p>
           </div>
         </div>
@@ -458,7 +457,7 @@ function WindowChrome({ className = "" }: { className?: string }) {
     <div className={`winchrome h-9 shrink-0 flex items-center relative select-none ${className}`}>
       <div className="flex items-center gap-2 pl-3 pr-1 pointer-events-none shrink-0">
         <img src="/logo.png" alt="" className="w-4 h-4 rounded-[4px]" />
-        <span className="text-[12px] font-bold tracking-wide">roat</span>
+        <span className="text-[12px] font-semibold tracking-wide">roat</span>
       </div>
       <div className="flex-1 self-stretch" data-tauri-drag-region onDoubleClick={toggleMax} />
       <div className="flex items-stretch self-stretch shrink-0">
@@ -1946,36 +1945,35 @@ export default function App() {
     return (
       <div className={`h-screen w-screen bg-[#111111] flex items-center justify-center relative overflow-hidden p-4 ${resolvedTheme === "light" ? "theme-light" : resolvedTheme === "amoled" ? "theme-amoled" : ""}`}>
         <WindowChrome className="fixed top-0 inset-x-0 z-[95]" />
-        <div className="absolute inset-0 flex items-center justify-center opacity-70 pointer-events-none"><Rings /></div>
-        <div key={`setup-${setupStage}-${step}`} className="relative w-[480px] max-w-[94vw] rounded-md bg-[#1a1a1a] p-8 shadow-[0_24px_70px_rgba(0,0,0,0.55)] ring-1 ring-white/[0.06] flex flex-col gap-4 fade-up max-h-[92vh] overflow-y-auto">
+        <div key={`setup-${setupStage}-${step}`} className="relative w-[480px] max-w-[94vw] rounded-md bg-[#1a1a1a] p-8 shadow-[0_12px_32px_rgba(0,0,0,0.45)] ring-1 ring-white/[0.06] flex flex-col gap-4 fade-up max-h-[92vh] overflow-y-auto">
           <div className="flex items-center gap-4">
             <img src="/logo.png" alt="roat logo" className="w-12 h-12 rounded-md shadow-lg select-none" />
             <div>
-              <h1 className="font-display font-bold text-[28px] leading-none m-0">roat</h1>
+              <h1 className="font-display font-semibold text-[28px] leading-none m-0">roat</h1>
               <p className="text-[#8a8a8a] text-[13px] m-0 mt-1">Decentralized messenger. No accounts, no central server.</p>
             </div>
           </div>
           <div className="flex items-center gap-1.5 justify-center" aria-hidden="true">
-            {[0, 1, 2, 3].map((i) => (<span key={i} className={`h-1.5 rounded-full transition-all duration-300 ${i <= setupStage ? "w-6 badge-accent" : "w-1.5 bg-white/20"}`} />))}
+            {[0, 1, 2, 3].map((i) => (<span key={i} className={`h-1.5 rounded-full transition-colors duration-300 ${i <= setupStage ? "w-6 badge-accent" : "w-1.5 bg-white/20"}`} />))}
           </div>
           {setupStage === 0 && (
             <>
-              <h2 className="font-display font-bold text-[22px] m-0">Make it yours</h2>
+              <h2 className="font-display font-semibold text-[22px] m-0">Make it yours</h2>
               <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Choose a theme, accent color and chat wallpaper. Everything can be changed later in Settings.</p>
-              <label className="text-[13px] font-bold text-[#d4d4d4]">Theme</label>
+              <label className="text-[13px] font-semibold text-[#d4d4d4]">Theme</label>
               <div className="flex bg-[#111111] rounded-md p-0.5 self-start">
                 {([["dark", "Dark"], ["light", "Light"], ["amoled", "AMOLED"], ["system", "System"]] as const).map(([v, l]) => (
                   <button key={v} onClick={() => setTheme(v)} className={`px-4 py-1.5 rounded text-sm font-semibold transition-colors ${theme === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
                 ))}
               </div>
-              <label className="text-[13px] font-bold text-[#d4d4d4]">Accent color</label>
+              <label className="text-[13px] font-semibold text-[#d4d4d4]">Accent color</label>
               <div className="flex items-center gap-2.5 flex-wrap">
                 {ACCENT_PRESETS.map((p) => (
-                  <button key={p.id} title={p.name} onClick={() => { setAccentPresetId(p.id); setAccentCustom(""); }} className={`w-9 h-9 rounded-full transition-transform hover:scale-110 ${!accentCustom && accentPresetId === p.id ? "ring-2 ring-white/80 ring-offset-2 ring-offset-[#1a1a1a]" : ""}`} style={{ background: p.accent }} />
+                  <button key={p.id} title={p.name} onClick={() => { setAccentPresetId(p.id); setAccentCustom(""); }} className={`w-9 h-9 rounded-full ${!accentCustom && accentPresetId === p.id ? "ring-2 ring-white/80 ring-offset-2 ring-offset-[#1a1a1a]" : ""}`} style={{ background: p.accent }} />
                 ))}
                 <label className="flex items-center gap-2 text-sm cursor-pointer ml-1"><input type="color" title="Custom accent" value={accentCustom || "#38bdf8"} onChange={(e) => setAccentCustom(e.target.value)} className="w-9 h-9 rounded-full cursor-pointer bg-transparent border border-white/20 p-0.5" /> Custom</label>
               </div>
-              <label className="text-[13px] font-bold text-[#d4d4d4]">Chat wallpaper</label>
+              <label className="text-[13px] font-semibold text-[#d4d4d4]">Chat wallpaper</label>
               <div className="flex bg-[#111111] rounded-md p-0.5 self-start flex-wrap">
                 {([["dots", "Dots"], ["grid", "Grid"], ["matrix", "Matrix"], ["gradient", "Gradient"], ["none", "None"]] as const).map(([v, l]) => (
                   <button key={v} onClick={() => setWallpaperPattern(v)} className={`px-3 py-1.5 rounded text-sm font-semibold transition-colors ${wallpaperPattern === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
@@ -1986,11 +1984,11 @@ export default function App() {
           )}
           {setupStage === 1 && (
             <>
-              <h2 className="font-display font-bold text-[22px] m-0">Connect to the network</h2>
+              <h2 className="font-display font-semibold text-[22px] m-0">Connect to the network</h2>
               <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Relay nodes store your sealed mailboxes; hubs list live nodes. Both are optional now — add or change them anytime in Settings &gt; Network.</p>
-              <label className="text-[13px] font-bold text-[#d4d4d4]">Relay node (optional)</label>
+              <label className="text-[13px] font-semibold text-[#d4d4d4]">Relay node (optional)</label>
               <input className="field font-mono !text-[13px]" placeholder="host:port or https://relay.example.workers.dev" value={wizardNode} onChange={(e) => setWizardNode(e.target.value)} />
-              <label className="text-[13px] font-bold text-[#d4d4d4]">Hub directory (optional)</label>
+              <label className="text-[13px] font-semibold text-[#d4d4d4]">Hub directory (optional)</label>
               <input className="field font-mono !text-[13px]" placeholder="hub.example:4002" value={wizardHubAddr} onChange={(e) => setWizardHubAddr(e.target.value)} />
               <input className="field font-mono !text-[13px]" placeholder="Hub fingerprint (recommended)" value={wizardHubFp} onChange={(e) => setWizardHubFp(e.target.value)} />
               <div className="flex gap-2 items-center">
@@ -2003,7 +2001,7 @@ export default function App() {
           )}
           {setupStage === 2 && step === 0 && wizardRestore && (
             <>
-              <h2 className="font-display font-bold text-[22px] m-0">Restore your identity</h2>
+              <h2 className="font-display font-semibold text-[22px] m-0">Restore your identity</h2>
               <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Paste the 24-word recovery phrase you saved when you created this identity. It becomes the key to your identity from now on.</p>
               <textarea className="field font-mono !text-sm" rows={4} placeholder="word1 word2 word3 ..." value={restorePhrase} onChange={(e) => setRestorePhrase(e.target.value)} autoFocus />
               <p className="text-[#a3a3a3] text-xs m-0">{restorePhrase.trim() ? restorePhrase.trim().split(/\s+/).length : 0}/24 words</p>
@@ -2038,12 +2036,12 @@ export default function App() {
           )}
           {setupStage === 2 && step === 1 && (
             <>
-              <h2 className="font-display font-bold text-[22px] m-0">Your recovery phrase</h2>
+              <h2 className="font-display font-semibold text-[22px] m-0">Your recovery phrase</h2>
               <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Generated just now on this device. Write these 24 words in order, somewhere safe offline. Anyone with them can restore your identity.</p>
               <div className="grid grid-cols-3 gap-2">
                 {words.map((w, i) => (
                   <span key={i} className="bg-[#262626] rounded px-3 py-2 text-[14px] font-semibold">
-                    <em className="not-italic text-[#d4d4d4] text-xs font-bold mr-2">{i + 1}</em>{w}
+                    <em className="not-italic text-[#d4d4d4] text-xs font-semibold mr-2">{i + 1}</em>{w}
                   </span>
                 ))}
               </div>
@@ -2062,7 +2060,7 @@ export default function App() {
           )}
           {setupStage === 3 && (
             <>
-              <h2 className="font-display font-bold text-[22px] m-0 text-center">Your identity card</h2>
+              <h2 className="font-display font-semibold text-[22px] m-0 text-center">Your identity card</h2>
               <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed text-center">This is you on roat. Share your card so others can add you.</p>
               <div className="flex justify-center py-1">
                 <IdentityCard name={snap.display_name || "roat user"} userid={snap.userid ?? ""} senderKeyId={snap.sender_key_id} picB64={snap.profile_pic_b64} />
@@ -2085,12 +2083,11 @@ export default function App() {
     return (
       <div className={`h-screen w-screen bg-[#111111] flex items-center justify-center relative overflow-hidden p-4 ${resolvedTheme === "light" ? "theme-light" : resolvedTheme === "amoled" ? "theme-amoled" : ""}`}>
         <WindowChrome className="fixed top-0 inset-x-0 z-[95]" />
-        <div className="absolute inset-0 flex items-center justify-center opacity-70 pointer-events-none"><Rings /></div>
-        <div className="relative w-[430px] max-w-[94vw] rounded-md bg-[#1a1a1a] p-8 shadow-[0_24px_70px_rgba(0,0,0,0.55)] ring-1 ring-white/[0.06] flex flex-col gap-4 fade-up">
+        <div className="relative w-[430px] max-w-[94vw] rounded-md bg-[#1a1a1a] p-8 shadow-[0_12px_32px_rgba(0,0,0,0.45)] ring-1 ring-white/[0.06] flex flex-col gap-4 fade-up">
           <div className="flex items-center gap-4">
             <img src="/logo.png" alt="roat logo" className="w-12 h-12 rounded-md shadow-lg select-none" />
             <div>
-              <h1 className="font-display font-bold text-[24px] leading-none m-0">Welcome back</h1>
+              <h1 className="font-display font-semibold text-[24px] leading-none m-0">Welcome back</h1>
               <p className="text-[#8a8a8a] text-[13px] m-0 mt-1">Unlock your messenger.</p>
             </div>
           </div>
@@ -2112,12 +2109,11 @@ export default function App() {
     return (
       <div className={`h-screen w-screen bg-[#111111] flex items-center justify-center relative overflow-hidden p-4 ${resolvedTheme === "light" ? "theme-light" : resolvedTheme === "amoled" ? "theme-amoled" : ""}`}>
         <WindowChrome className="fixed top-0 inset-x-0 z-[95]" />
-        <div className="absolute inset-0 flex items-center justify-center opacity-70 pointer-events-none"><Rings /></div>
-        <div className="relative w-[430px] max-w-[94vw] rounded-md bg-[#1a1a1a] p-8 shadow-[0_24px_70px_rgba(0,0,0,0.55)] ring-1 ring-white/[0.06] flex flex-col gap-4 fade-up">
+        <div className="relative w-[430px] max-w-[94vw] rounded-md bg-[#1a1a1a] p-8 shadow-[0_12px_32px_rgba(0,0,0,0.45)] ring-1 ring-white/[0.06] flex flex-col gap-4 fade-up">
           <div className="flex items-center gap-4">
             <img src="/logo.png" alt="roat logo" className="w-12 h-12 rounded-md shadow-lg select-none" />
             <div>
-              <h1 className="font-display font-bold text-[24px] leading-none m-0">roat is locked</h1>
+              <h1 className="font-display font-semibold text-[24px] leading-none m-0">roat is locked</h1>
               <p className="text-[#8a8a8a] text-[13px] m-0 mt-1">Enter your PIN to continue.</p>
             </div>
             <span className="text-[#8a8a8a] ml-auto"><FiLock size={22} /></span>
@@ -2200,7 +2196,7 @@ export default function App() {
     } else insertEmoji(out);
   };
   const emojiBtn = (em: string, nm: string) => (
-    <button key={em + nm} title={nm} disabled={reactionBusy} className="text-[21px] p-1 rounded hover:bg-white/10 hover:scale-125 transition-all duration-100" onMouseEnter={() => setPreviewEmoji({ em: withTone(em, skinTone), nm })} onClick={() => chooseEmoji(em, nm)}>{withTone(em, skinTone)}</button>
+    <button key={em + nm} title={nm} disabled={reactionBusy} className="text-[21px] p-1 rounded hover:bg-white/10 transition-colors" onMouseEnter={() => setPreviewEmoji({ em: withTone(em, skinTone), nm })} onClick={() => chooseEmoji(em, nm)}>{withTone(em, skinTone)}</button>
   );
   const switcherQ = switcherQuery.trim().toLowerCase();
   const switcherChats = sortEntries(switcherQ ? entries.filter((e) => e.title.toLowerCase().includes(switcherQ) || e.conv.toLowerCase().includes(switcherQ)) : [...entries]);
@@ -2321,8 +2317,8 @@ export default function App() {
         >
           <Avatar name={e.title} userid={e.avatarId} size={44} picB64={e.contact?.pic_b64} />
           {e.relayState === "err" && <span role="img" aria-label="Relay node unreachable" className="absolute -bottom-0.5 -left-0.5 w-3 h-3 rounded-[4px] bg-[#ff8a7a] ring-2 ring-[#1a1a1a]" title="Relay node unreachable — chat frozen until it returns" />}
-          {e.unread > 0 &&           <span className="absolute -bottom-0.5 -right-0.5 min-w-5 h-5 px-1 rounded badge-pop badge-accent bg-[#e5e5e5] text-black text-[11px] font-bold flex items-center justify-center ring-2 ring-[#1a1a1a]">{e.unread}</span>}
-          {e.pinned && <span className="absolute -top-1 -right-1 text-[#d4d4d4]"><FiPinFill size={12} /></span>}
+          {e.unread > 0 &&           <span className="absolute -bottom-0.5 -right-0.5 min-w-5 h-5 px-1 rounded badge-pop badge-accent bg-[#e5e5e5] text-black text-[11px] font-semibold flex items-center justify-center ring-2 ring-[#1a1a1a]">{e.unread}</span>}
+          {e.pinned && <span className="absolute -top-1 -right-1 text-[#d4d4d4]"><FiPin size={12} /></span>}
         </button>
       );
     }
@@ -2343,18 +2339,18 @@ export default function App() {
             <strong className="text-[15px] font-semibold truncate flex-1">{e.title}</strong>
             {e.relayState === "err" && <span role="img" aria-label="Relay node unreachable" className="w-2.5 h-2.5 rounded-[3px] bg-[#ff8a7a] shrink-0" title="Relay node unreachable — chat frozen until it returns" />}
             {e.relayState === "unknown" && <span role="img" aria-label="Relay node not checked yet" className="w-2.5 h-2.5 rounded-[3px] bg-[#8a8a8a]/40 shrink-0" title="Relay node not checked yet" />}
-            {e.pinned && <span className="text-[#d4d4d4] shrink-0"><FiPinFill size={13} /></span>}
+            {e.pinned && <span className="text-[#d4d4d4] shrink-0"><FiPin size={13} /></span>}
             {e.muted && <span className="text-[#8a8a8a] shrink-0 opacity-60" title="Muted — no alerts from this chat"><FiBell size={13} /></span>}
           </span>
           <span className={`text-[13px] truncate ${drafts[e.conv] ? "text-[#fb923c]" : e.unread > 0 && !active ? "text-white font-medium" : "text-[#8a8a8a]"}`}>{previewOf(e)}</span>
         </div>
         <div className="roat-entry-meta flex flex-col items-end gap-1 shrink-0">
           <span className="text-[11px] text-[#8a8a8a]">{e.last ? fmtListTime(e.last.ts) : ""}</span>
-          {e.unread > 0 && <span className="min-w-5 h-5 px-1.5 rounded badge-pop badge-accent bg-[#e5e5e5] text-black text-[11px] font-bold flex items-center justify-center">{e.unread}</span>}
+          {e.unread > 0 && <span className="min-w-5 h-5 px-1.5 rounded badge-pop badge-accent bg-[#e5e5e5] text-black text-[11px] font-semibold flex items-center justify-center">{e.unread}</span>}
         </div>
         <div className="absolute right-2 top-1/2 -translate-y-1/2 hidden group-hover/item:flex group-focus-within/item:flex gap-1 bg-[#262626] rounded-md p-0.5 shadow-lg">
           <button className="icon-btn !w-9 !h-9" title={e.pinned ? "Unpin" : "Pin"} aria-label={e.pinned ? "Unpin chat" : "Pin chat"} onClick={(ev) => { ev.stopPropagation(); void act(async () => { await call("set_pinned", { conv: e.conv, pinned: !e.pinned }); }); }}>
-            {e.pinned ? <FiPinFill size={14} /> : <FiPin size={14} />}
+            {e.pinned ? <FiPin size={14} /> : <FiPin size={14} />}
           </button>
           <button className="icon-btn !w-9 !h-9" title={e.archived ? "Unarchive" : "Archive"} aria-label={e.archived ? "Unarchive chat" : "Archive chat"} onClick={(ev) => { ev.stopPropagation(); void act(async () => { await call("set_archived", { conv: e.conv, archived: !e.archived }); if (e.archived) setShowArchived(true); }); }}>
             <FiArchive size={14} />
@@ -2376,7 +2372,7 @@ export default function App() {
             onClick={() => void toggleReaction(conv, m, em)}
             className="bg-[#262626] ring-1 ring-white/10 rounded px-1.5 py-0.5 text-xs shadow flex items-center gap-1 hover:bg-[#2f3f52]"
           >
-            <span>{em}</span><span className="font-bold text-[#d4d4d4]">{count}</span>
+            <span>{em}</span><span className="font-semibold text-[#d4d4d4]">{count}</span>
           </button>
         ))}
       </div>
@@ -2504,7 +2500,7 @@ export default function App() {
           const lvl = Math.min(3, heading[1].length);
           const cls = lvl === 1 ? "text-[19px]" : lvl === 2 ? "text-[17px]" : "text-[15.5px]";
           const bk = key++;
-          blocks.push(<p key={`b${bk}`} role="heading" aria-level={2} className={`m-0 font-display font-bold ${cls} mt-1`}>{renderInline(heading[2].replace(/\s+#+\s*$/, ""), mentionNames, `h${bk}`)}</p>);
+          blocks.push(<p key={`b${bk}`} role="heading" aria-level={2} className={`m-0 font-display font-semibold ${cls} mt-1`}>{renderInline(heading[2].replace(/\s+#+\s*$/, ""), mentionNames, `h${bk}`)}</p>);
           i++;
           continue;
         }
@@ -2589,15 +2585,15 @@ export default function App() {
     const reactPop = (side: string) => (reactFor === m.id ? (
       <div className={`absolute -top-11 ${side} flex flex-wrap max-w-[260px] gap-1 bg-[#262626] rounded-md px-2 py-1.5 shadow-2xl z-30`}>
         {REACTIONS.map((em) => (
-          <button key={em} className="text-xl hover:scale-125 transition-transform px-0.5" disabled={reactionBusy} onClick={() => void toggleReaction(conv, m, em)}>{em}</button>
+          <button key={em} className="text-xl rounded px-0.5 hover:bg-white/10 transition-colors" disabled={reactionBusy} onClick={() => void toggleReaction(conv, m, em)}>{em}</button>
         ))}
-        <button title="More reactions" aria-label="More reactions" className="text-lg hover:scale-125 transition-transform px-1 text-[#a3a3a3]" onClick={() => { setReactTarget({ conv, id: m.id }); setReactFor(null); setShowEmoji(true); setShowGif(false); }}><FiPlus size={17} /></button>
+        <button title="More reactions" aria-label="More reactions" className="text-lg rounded px-1 hover:bg-white/10 transition-colors text-[#a3a3a3]" onClick={() => { setReactTarget({ conv, id: m.id }); setReactFor(null); setShowEmoji(true); setShowGif(false); }}><FiPlus size={17} /></button>
       </div>
     ) : null);
     const fwdLabel = m.forward_from ? <span className="block text-xs font-semibold text-[#d4d4d4] mb-0.5">Forwarded from {nameOf(m.forward_from)}</span> : null;
     const replyQuote = m.reply_body ? (
       <button type="button" className="block w-full text-left border-l-2 border-[#d4d4d4] pl-2 mb-1.5 opacity-90 hover:opacity-100 cursor-pointer" title="Jump to original message" onClick={(e) => { e.stopPropagation(); if (m.reply_to) flashToMessage(conv, m.reply_to); }}>
-        <span className="block text-xs font-bold text-[#d4d4d4]">{nameOf(m.reply_from)}</span>
+        <span className="block text-xs font-semibold text-[#d4d4d4]">{nameOf(m.reply_from)}</span>
         <span className="block text-[13px] text-[#a3a3a3] truncate">{m.reply_body}</span>
       </button>
     ) : null;
@@ -2620,13 +2616,13 @@ export default function App() {
       </div>
     ) : null;
     const bodyP = m.body ? <div className="text-[15px] leading-relaxed break-words">{renderMarkdown(m)}</div> : null;
-    const tickGlyph = m.read ? <span className="text-[#3dd68c] font-bold tracking-[-3px]" role="img" aria-label="Read" title="Read">✓✓</span> : m.delivered ? <span className="font-bold tracking-[-3px]" role="img" aria-label="Delivered" title="Delivered">✓✓</span> : m.sent ? <span className="font-bold" role="img" aria-label="Sent" title="Sent">✓</span> : <span role="img" aria-label="Queued" title="Queued">Queued</span>;
+    const tickGlyph = m.read ? <span className="text-[#3dd68c] font-semibold tracking-[-3px]" role="img" aria-label="Read" title="Read">✓✓</span> : m.delivered ? <span className="font-semibold tracking-[-3px]" role="img" aria-label="Delivered" title="Delivered">✓✓</span> : m.sent ? <span className="font-semibold" role="img" aria-label="Sent" title="Sent">✓</span> : <span role="img" aria-label="Queued" title="Queued">Queued</span>;
     const ticks = own && showStatus ? ((m.read_by?.length ?? 0) > 0 ? (
-      <button className="flex items-center gap-1 font-bold cursor-pointer" title="Seen by" aria-label={`Seen by ${m.read_by!.length} people`} onClick={(e) => { e.stopPropagation(); setSeenByFor(seenByFor === m.id ? null : m.id); }}>{tickGlyph}<span className="text-[10px]">{m.read_by!.length}</span></button>
+      <button className="flex items-center gap-1 font-semibold cursor-pointer" title="Seen by" aria-label={`Seen by ${m.read_by!.length} people`} onClick={(e) => { e.stopPropagation(); setSeenByFor(seenByFor === m.id ? null : m.id); }}>{tickGlyph}<span className="text-[11px]">{m.read_by!.length}</span></button>
     ) : tickGlyph) : null;
     const seenByPop = seenByFor === m.id && m.read_by?.length ? (
-      <div className={`absolute z-30 top-full mt-1 w-52 bg-[#262626] panel-grad rounded-md shadow-2xl ring-1 ring-white/10 p-2 flex flex-col gap-0.5 fade-in ${own ? "right-0" : "left-0"}`}>
-        <p className="text-[11px] font-bold text-[#8a8a8a] m-0 px-1 pb-1">Seen by</p>
+      <div className={`absolute z-30 top-full mt-1 w-52 bg-[#262626] rounded-md shadow-2xl ring-1 ring-white/10 p-2 flex flex-col gap-0.5 fade-in ${own ? "right-0" : "left-0"}`}>
+        <p className="text-[11px] font-semibold text-[#8a8a8a] m-0 px-1 pb-1">Seen by</p>
         {m.read_by!.map((u) => (
           <button type="button" key={u} className="flex items-center gap-2 px-1 py-1 rounded hover:bg-white/[0.05] cursor-pointer min-w-0 w-full text-left" onClick={() => { setSeenByFor(null); setProfileUser(u); setModal("profile"); }}>
             <Avatar name={nameOf(u)} userid={u} size={26} picB64={picFor(u)} />
@@ -2669,7 +2665,7 @@ export default function App() {
         <div className={`px-3.5 py-2 bubble-pad shadow-sm ${own ? "own-bubble " + shapeCls + cornerCls : "bg-[#262626] " + shapeCls + (bubbleShape === "rounded" ? " rounded-bl-md" : "")}${m.pending ? " opacity-60" : ""}`} onDoubleClick={(e) => { e.preventDefault(); void toggleReaction(conv, m, "❤️"); }}>
           {fwdLabel}
           {replyQuote}
-          {selGroup && !own && <span className="block text-xs font-bold text-[#d4d4d4] mb-0.5">{nameOf(m.from_userid)}</span>}
+          {selGroup && !own && <span className="block text-xs font-semibold text-[#d4d4d4] mb-0.5">{nameOf(m.from_userid)}</span>}
           {fileBlock}
           {bodyP}
           <span className={`flex items-center justify-end gap-1 text-[11px] mt-1 ${own ? "text-white/60" : "text-[#8a8a8a]"}`}>
@@ -2709,7 +2705,7 @@ export default function App() {
     >
       <WindowChrome />
       <div className="flex flex-1 min-h-0">
-      <aside style={{ width: sidebarWidth }} className="roat-sidebar side-grad shrink-0 bg-[#1a1a1a] flex flex-col min-h-0 relative">
+      <aside style={{ width: sidebarWidth }} className="roat-sidebar shrink-0 bg-[#1a1a1a] flex flex-col min-h-0 relative">
         <div title="Drag to resize sidebar (double-click to reset)" onPointerDown={beginSidebarDrag} onDoubleClick={() => { setSidebarWidth(340); sidebarWidthRef.current = 340; try { localStorage.setItem("roat_sidebar_width", "340"); } catch {} }} className="absolute right-0 top-0 h-full w-[7px] cursor-col-resize z-30 hover:bg-white/10 active:bg-white/20" />
         {sidebarCollapsed ? (
           <div className="flex flex-col items-center gap-1.5 px-2 pt-3">
@@ -2722,7 +2718,7 @@ export default function App() {
             {mainEntries.slice(0, 14).map((e) => (
               <button key={e.conv} title={e.title} aria-label={e.title} className="relative rounded-md hover:opacity-80 transition-opacity" onClick={() => void openConv(e.conv)}>
                 <Avatar userid={e.avatarId} size={40} picB64={picFor(e.avatarId)} />
-                {e.unread > 0 && <span className="badge-accent absolute -bottom-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center">{e.unread > 99 ? "99+" : e.unread}</span>}
+                {e.unread > 0 && <span className="badge-accent absolute -bottom-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-semibold flex items-center justify-center">{e.unread > 99 ? "99+" : e.unread}</span>}
               </button>
             ))}
             {racksSorted.slice(0, 8).map((rack) => (
@@ -2736,7 +2732,7 @@ export default function App() {
             <img src="/logo.png" alt="roat logo" className="w-9 h-9 rounded-md select-none shrink-0" />
             {sidebarWidth < 240 ? (
               <>
-                <span className="font-display font-bold text-[19px] flex-1 min-w-0 truncate">roat</span>
+                <span className="font-display font-semibold text-[19px] flex-1 min-w-0 truncate">roat</span>
                 <div className="relative shrink-0">
                   <button className="icon-btn" title="More actions" onClick={() => setShowTopMenu((v) => !v)}><FiMoreHorizontal size={18} /></button>
                   {showTopMenu && (
@@ -2754,7 +2750,7 @@ export default function App() {
               </>
             ) : (
               <>
-                <span className="font-display font-bold text-[19px] flex-1">roat</span>
+                <span className="font-display font-semibold text-[19px] flex-1">roat</span>
                 <button className="icon-btn" title="Add person" onClick={() => setModal("add")}><FiUserPlus size={18} /></button>
                 <button className="icon-btn" title="Create group" onClick={() => setModal("group")}><FiUsers size={17} /></button>
                 <button className="icon-btn" title="Join by invite" onClick={() => { setInviteText(""); setInvitePreview(null); setModal("invite"); }}><FiPlus size={18} /></button>
@@ -2784,7 +2780,7 @@ export default function App() {
           {!sidebarCollapsed && racks.length > 0 && (
             <>
               <div className="flex items-center gap-2 px-3 pt-2 pb-1">
-                <span className="text-[11px] font-bold tracking-wider text-[#a3a3a3] uppercase flex-1">Servers</span>
+                <span className="text-[11px] font-semibold text-[#a3a3a3] flex-1">Servers</span>
                 <button className="icon-btn !w-7 !h-7" title="New server" onClick={() => { setRackName(""); setRackMembers([]); setRackGroupsSel([]); setModal("rack"); }}><FiPlus size={15} /></button>
               </div>
               {racksSorted.map((rack) => {
@@ -2796,7 +2792,7 @@ export default function App() {
                       <button className="flex items-center gap-2.5 flex-1 min-w-0 text-left" onClick={() => { const dg = rack.groups.find((g) => g.group_id === rack.default_group_id); const knownD = dg ? groups.find((g) => g.group_id === dg.group_id) : undefined; if (rack.accepted && dg && knownD?.members.includes(snap.userid ?? "")) void openConv(`group:${dg.group_id}`); else setExpandedRacks((p) => ({ ...p, [rack.rack_id]: !(p[rack.rack_id] !== false) })); }}>
                         <Avatar userid={rack.rack_id} size={32} picB64={rack.pic_b64} />
                         <span className="text-sm font-semibold truncate flex-1">{rack.name}{!rack.accepted ? <span className="text-[11px] text-[#8a8a8a] font-medium"> · invite</span> : ""}</span>
-                        {rUnread > 0 && <span className="badge-pop badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-bold flex items-center justify-center shrink-0">{rUnread}</span>}
+                        {rUnread > 0 && <span className="badge-pop badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-semibold flex items-center justify-center shrink-0">{rUnread}</span>}
                         <span className="text-[#a3a3a3] text-xs shrink-0">{expanded ? "▾" : "▸"}</span>
                       </button>
                       {!rack.accepted && rack.members.includes(snap.userid ?? "") && (
@@ -2811,12 +2807,12 @@ export default function App() {
                       const prevCat = gi > 0 ? rack.groups[gi - 1].category : undefined;
                       return (
                         <div key={rg.group_id}>
-                          {rg.category && rg.category !== prevCat && <div className="pl-[52px] pr-3 pt-2 pb-0.5 text-[10px] font-bold tracking-wider uppercase text-[#8a8a8a]">{rg.category}</div>}
+                          {rg.category && rg.category !== prevCat && <div className="pl-[52px] pr-3 pt-2 pb-0.5 text-[11px] font-semibold text-[#8a8a8a]">{rg.category}</div>}
                           <button onClick={() => { if (isMember) void openConv(`group:${rg.group_id}`); else showToast("You're not a member of this channel"); }} className={`flex items-center gap-2.5 pl-[52px] pr-3 py-1.5 rounded-md text-left w-full transition-colors ${selected === `group:${rg.group_id}` ? "bg-[#3d3d3d]" : "hover:bg-white/[0.04]"} ${isMember ? "" : "opacity-50"}`}>
                             <Avatar userid={rg.group_id} size={28} />
                             <span className="text-sm font-medium truncate flex-1">{known?.name ?? rg.name}</span>
                             {!isMember && <FiLock size={13} className="text-[#a3a3a3] shrink-0" />}
-                            {gu > 0 && <span className="badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-bold flex items-center justify-center shrink-0">{gu}</span>}
+                            {gu > 0 && <span className="badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-semibold flex items-center justify-center shrink-0">{gu}</span>}
                           </button>
                         </div>
                       );
@@ -2829,10 +2825,10 @@ export default function App() {
           {(snap.friend_requests?.length ?? 0) > 0 && (
             <>
               <button className={`flex items-center gap-3 px-3 py-2.5 rounded-md hover:bg-[#222222] text-left w-full ${sidebarCollapsed ? "justify-center px-2" : ""}`} onClick={() => { if (sidebarCollapsed) { setSidebarWidth(340); sidebarWidthRef.current = 340; try { localStorage.setItem("roat_sidebar_width", "340"); } catch {} setShowRequests(true); } else setShowRequests((v) => !v); }}>
-                <span className="relative w-[46px] h-[46px] rounded-md bg-[#262626] flex items-center justify-center text-[#8a8a8a] shrink-0"><FiUserPlus size={19} />{sidebarCollapsed && <span className="absolute -bottom-1 -right-1 min-w-5 h-5 px-1 rounded bg-[#3dd68c] text-black text-[11px] font-bold flex items-center justify-center ring-2 ring-[#1a1a1a]">{snap.friend_requests!.length}</span>}</span>
+                <span className="relative w-[46px] h-[46px] rounded-md bg-[#262626] flex items-center justify-center text-[#8a8a8a] shrink-0"><FiUserPlus size={19} />{sidebarCollapsed && <span className="absolute -bottom-1 -right-1 min-w-5 h-5 px-1 rounded bg-[#3dd68c] text-black text-[11px] font-semibold flex items-center justify-center ring-2 ring-[#1a1a1a]">{snap.friend_requests!.length}</span>}</span>
                 {!sidebarCollapsed && (<>
                 <span className="flex-1 text-[15px] font-medium">Friend requests</span>
-                <span className="min-w-5 h-5 px-1.5 rounded bg-[#3dd68c] text-black text-[11px] font-bold flex items-center justify-center">{snap.friend_requests!.length}</span>
+                <span className="min-w-5 h-5 px-1.5 rounded bg-[#3dd68c] text-black text-[11px] font-semibold flex items-center justify-center">{snap.friend_requests!.length}</span>
                 </>)}
               </button>
               {showRequests && !sidebarCollapsed && (snap.friend_requests ?? []).map((r) => (
@@ -2858,7 +2854,7 @@ export default function App() {
                 <span className="w-[46px] h-[46px] rounded-md bg-[#262626] flex items-center justify-center text-[#8a8a8a] shrink-0"><FiArchive size={19} /></span>
                 {!sidebarCollapsed && (<>
                 <span className="flex-1 text-[15px] font-medium">Archived chats</span>
-                <span className="min-w-5 h-5 px-1.5 rounded bg-[#262626] text-[#a3a3a3] text-[11px] font-bold flex items-center justify-center">{archivedEntries.length}</span>
+                <span className="min-w-5 h-5 px-1.5 rounded bg-[#262626] text-[#a3a3a3] text-[11px] font-semibold flex items-center justify-center">{archivedEntries.length}</span>
                 </>)}
               </button>
               {showArchived && archivedEntries.map(renderEntry)}
@@ -2870,7 +2866,7 @@ export default function App() {
                 <span className="w-[46px] h-[46px] rounded-md bg-[#262626] flex items-center justify-center shrink-0" style={{ color: "var(--accent)" }}>★</span>
                 {!sidebarCollapsed && (<>
                 <span className="flex-1 text-[15px] font-medium">Starred messages</span>
-                <span className="min-w-5 h-5 px-1.5 rounded bg-[#262626] text-[#a3a3a3] text-[11px] font-bold flex items-center justify-center">{starredMsgs.length}</span>
+                <span className="min-w-5 h-5 px-1.5 rounded bg-[#262626] text-[#a3a3a3] text-[11px] font-semibold flex items-center justify-center">{starredMsgs.length}</span>
                 </>)}
               </button>
               {showStarred && starredMsgs.map(({ conv, m }) => (
@@ -2950,7 +2946,7 @@ export default function App() {
                 <button type="button" className="flex items-center gap-2.5 flex-1 min-w-0 text-left hover:bg-[#222222] transition-colors rounded-md px-1 py-0.5" aria-label="Jump to pinned message" onClick={() => flashToMessage(selected, pinnedMsg.id)}>
                   <span className="text-[#a3a3a3] shrink-0"><FiPin size={15} /></span>
                   <span className="flex flex-col min-w-0 flex-1">
-                    <span className="text-[11px] font-bold text-[#d4d4d4]">Pinned message</span>
+                    <span className="text-[11px] font-semibold text-[#d4d4d4]">Pinned message</span>
                     <span className="text-[13px] text-[#8a8a8a] truncate">{pinnedMsg.body || pinnedMsg.file?.name || "Attachment"}</span>
                   </span>
                 </button>
@@ -2992,7 +2988,7 @@ export default function App() {
                 const grouped = chatLayout === "oneway" && !!prev && !showDay && prev.from_userid === m.from_userid && prev.dir === m.dir && !prev.deleted && !m.deleted && m.ts - prev.ts < 5 * 60 * 1000;
                 return (
                   <div key={m.id} id={`msg-${m.id}`} className={`msg-item flex flex-col gap-1.5 ${highlightId === m.id ? "msg-flash rounded-md" : ""}`}>
-                    {unreadAnchor === m.id && <div className="self-center flex items-center gap-3 w-full my-1.5 fade-in"><span className="h-px flex-1 bg-[#3dd68c]/40" /><span className="text-[11px] font-bold text-[#3dd68c] uppercase tracking-wider">Unread</span><span className="h-px flex-1 bg-[#3dd68c]/40" /></div>}
+                    {unreadAnchor === m.id && <div className="self-center flex items-center gap-3 w-full my-1.5 fade-in"><span className="h-px flex-1 bg-[#3dd68c]/40" /><span className="text-[11px] font-semibold text-[#3dd68c]">Unread</span><span className="h-px flex-1 bg-[#3dd68c]/40" /></div>}
                     {showDay && <div className="self-center bg-[#262626]/85 text-[#a3a3a3] text-xs font-semibold rounded-full px-3 py-1 my-2 sticky top-0 z-10">{dayLabel(m.ts)}</div>}
                     {chatLayout === "oneway" ? renderMsg(selected, m, grouped, i >= history.length - 3) : <div className={`flex ${m.dir === "out" ? "justify-end" : "justify-start"}`}>{renderMsg(selected, m, false, i >= history.length - 3)}</div>}
                   </div>
@@ -3031,7 +3027,7 @@ export default function App() {
               {!editMsg && replyMsg && (
                 <div className="flex items-center justify-between bg-[#1a1a1a] rounded-t-xl px-3.5 py-2 mb-0 border-b border-white/[0.04]">
                   <span className="border-l-2 border-[#d4d4d4] pl-2 min-w-0">
-                    <span className="block text-xs font-bold text-[#d4d4d4]">{nameOf(replyMsg.from_userid)}</span>
+                    <span className="block text-xs font-semibold text-[#d4d4d4]">{nameOf(replyMsg.from_userid)}</span>
                     <span className="block text-[13px] text-[#a3a3a3] truncate">{replyMsg.body || (replyMsg.file ? replyMsg.file.name : "")}</span>
                   </span>
                   <button type="button" aria-label="Cancel reply" title="Cancel reply" className="icon-btn !w-7 !h-7 shrink-0" onClick={() => setReplyMsg(null)}><FiX size={15} /></button>
@@ -3056,7 +3052,7 @@ export default function App() {
 
               {mentionToken !== null && mentionFiltered.length > 0 && (
                 <div className="absolute bottom-full left-4 mb-2 w-80 max-w-[90vw] bg-[#262626] rounded-md p-1.5 shadow-2xl z-40 fade-up flex flex-col">
-                  <p className="text-[11px] font-bold text-[#8a8a8a] px-2 pt-1 pb-1.5 m-0">Mention</p>
+                  <p className="text-[11px] font-semibold text-[#8a8a8a] px-2 pt-1 pb-1.5 m-0">Mention</p>
                   {mentionFiltered.slice(0, 8).map((c, i) => (
                     <button key={c.userid} onMouseDown={(e) => { e.preventDefault(); acceptMention(c); }} onMouseEnter={() => setMentionIdx(i)} className={`flex items-center gap-2.5 px-2 py-1.5 rounded-md text-left w-full ${i === mentionIdx ? "bg-white/10" : ""}`}>
                       <Avatar name={c.name} userid={c.userid} size={28} picB64={picFor(c.userid)} />
@@ -3078,10 +3074,10 @@ export default function App() {
                   <div className="overflow-y-auto max-h-[300px] px-2.5 pb-2.5 min-h-[140px]">
                     {favGifs.length > 0 && (
                       <>
-                        <p className="text-[10px] font-bold tracking-[0.12em] text-[#8a8a8a] uppercase pt-1 pb-1.5 m-0">Favorites — no API key needed</p>
+                        <p className="text-[11px] font-semibold text-[#8a8a8a] pt-1 pb-1.5 m-0">Favorites — no API key needed</p>
                         <div className="grid grid-cols-2 gap-2 pb-2.5">
                           {favGifs.map((g) => (
-                            <button key={g.full} title={g.title} onClick={() => insertGifLink(g)} className="rounded-md overflow-hidden hover:scale-[1.02] transition-transform block w-full">
+                            <button key={g.full} title={g.title} onClick={() => insertGifLink(g)} className="rounded-md overflow-hidden block w-full transition-opacity hover:opacity-90">
                               <img src={g.preview} alt={g.title} loading="lazy" className="w-full aspect-video object-cover block" />
                             </button>
                           ))}
@@ -3109,10 +3105,10 @@ export default function App() {
                       <div className="grid grid-cols-2 gap-2">
                         {gifResults.map((g) => (
                           <div key={g.full} className="relative group/gif">
-                            <button title={g.title} onClick={() => insertGifLink(g)} className="rounded-md overflow-hidden hover:scale-[1.02] transition-transform block w-full">
+                            <button title={g.title} onClick={() => insertGifLink(g)} className="rounded-md overflow-hidden block w-full transition-opacity hover:opacity-90">
                               <img src={g.preview} alt={g.title} loading="lazy" className="w-full aspect-video object-cover block" />
                             </button>
-                            <button title={favGifs.some((x) => x.full === g.full) ? "Remove from favorites" : "Save to favorites"} onClick={() => { const isFav = favGifs.some((x) => x.full === g.full); toggleFavGif(g); showToast(isFav ? "Removed from favorites" : "Saved to favorites"); }} className={`absolute top-1 right-1 w-6 h-6 rounded-full text-[13px] flex items-center justify-center transition-all ${favGifs.some((x) => x.full === g.full) ? "bg-[#e5e5e5] text-black opacity-100" : "bg-black/60 text-white opacity-0 group-hover/gif:opacity-100 focus-visible:opacity-100 focus-within:opacity-100"}`}>★</button>
+                            <button title={favGifs.some((x) => x.full === g.full) ? "Remove from favorites" : "Save to favorites"} onClick={() => { const isFav = favGifs.some((x) => x.full === g.full); toggleFavGif(g); showToast(isFav ? "Removed from favorites" : "Saved to favorites"); }} className={`absolute top-1 right-1 w-6 h-6 rounded-full text-[13px] flex items-center justify-center transition-opacity ${favGifs.some((x) => x.full === g.full) ? "bg-[#e5e5e5] text-black opacity-100" : "bg-black/60 text-white opacity-0 group-hover/gif:opacity-100 focus-visible:opacity-100 focus-within:opacity-100"}`}>★</button>
                           </div>
                         ))}
                       </div>
@@ -3135,13 +3131,13 @@ export default function App() {
                   <div className="flex min-h-0">
                     <div className="w-11 shrink-0 flex flex-col items-center gap-1 py-1.5 overflow-y-auto max-h-[280px] border-r border-white/[0.05]">
                       {EMOJI_CATS.map((cat) => (
-                        <button key={cat.name} title={cat.name} onClick={() => { setEmojiCat(cat.name); setEmojiQuery(""); }} className={`w-8 h-8 rounded-md text-[17px] flex items-center justify-center transition-all shrink-0 ${emojiCat === cat.name && !emojiQuery.trim() ? "bg-white/10 scale-105" : "opacity-60 hover:opacity-100 hover:bg-white/[0.06]"}`}>{EMOJI_CAT_ICONS[cat.name] ?? "🙂"}</button>
+                        <button key={cat.name} title={cat.name} onClick={() => { setEmojiCat(cat.name); setEmojiQuery(""); }} className={`w-8 h-8 rounded-md text-[17px] flex items-center justify-center transition-colors shrink-0 ${emojiCat === cat.name && !emojiQuery.trim() ? "bg-white/10" : "opacity-60 hover:opacity-100 hover:bg-white/[0.06]"}`}>{EMOJI_CAT_ICONS[cat.name] ?? "🙂"}</button>
                       ))}
                     </div>
                     <div className="flex-1 min-w-0 px-2.5 pb-2 overflow-y-auto max-h-[280px]" onMouseLeave={() => setPreviewEmoji(null)}>
                       {emojiQuery.trim() ? (
                         <>
-                          <p className="text-[10px] font-bold tracking-[0.12em] text-[#8a8a8a] uppercase pt-1.5 pb-1.5 m-0">Results</p>
+                          <p className="text-[11px] font-semibold text-[#8a8a8a] pt-1.5 pb-1.5 m-0">Results</p>
                           <div className="grid grid-cols-8 gap-0.5">
                             {EMOJI_CATS.flatMap((c) => c.emojis).filter(([em, nm]) => nm.includes(emojiQuery.trim().toLowerCase()) || em.includes(emojiQuery.trim())).map(([em, nm]) => emojiBtn(em, nm))}
                           </div>
@@ -3153,11 +3149,11 @@ export default function App() {
                         <>
                           {emojiCat === "Smileys" && recents.length > 0 && (
                             <>
-                              <p className="text-[10px] font-bold tracking-[0.12em] text-[#8a8a8a] uppercase pt-1.5 pb-1.5 m-0">Frequently used</p>
+                              <p className="text-[11px] font-semibold text-[#8a8a8a] pt-1.5 pb-1.5 m-0">Frequently used</p>
                               <div className="grid grid-cols-8 gap-0.5">{recents.map(([em, nm]) => emojiBtn(em, nm))}</div>
                             </>
                           )}
-                          <p className="text-[10px] font-bold tracking-[0.12em] text-[#8a8a8a] uppercase pt-2 pb-1.5 m-0">{emojiCat}</p>
+                          <p className="text-[11px] font-semibold text-[#8a8a8a] pt-2 pb-1.5 m-0">{emojiCat}</p>
                           <div className="grid grid-cols-8 gap-0.5">
                             {(EMOJI_CATS.find((c) => c.name === emojiCat)?.emojis ?? []).map(([em, nm]) => emojiBtn(em, nm))}
                           </div>
@@ -3170,7 +3166,7 @@ export default function App() {
                     <span className="text-sm font-medium truncate flex-1">{previewEmoji ? `:${previewEmoji.nm.replace(/\s+/g, "_").toLowerCase()}:` : "Pick an emoji"}</span>
                     <div className="flex items-center gap-0.5 shrink-0">
                       {SKIN_TONES.map((t) => (
-                        <button key={t || "default"} title={t ? "Skin tone" : "Default skin tone"} onClick={() => { setSkinTone(t); try { localStorage.setItem("roat_skin_tone", t); } catch {} }} className={`w-6 h-6 rounded-full text-[14px] flex items-center justify-center transition-transform hover:scale-110 ${skinTone === t ? "ring-2 ring-white/70" : "opacity-60 hover:opacity-100"}`}>{"👋" + t}</button>
+                        <button key={t || "default"} title={t ? "Skin tone" : "Default skin tone"} onClick={() => { setSkinTone(t); try { localStorage.setItem("roat_skin_tone", t); } catch {} }} className={`w-6 h-6 rounded-full text-[14px] flex items-center justify-center transition-opacity hover:opacity-100 ${skinTone === t ? "ring-2 ring-white/70" : "opacity-60 hover:opacity-100"}`}>{"👋" + t}</button>
                       ))}
                     </div>
                   </div>
@@ -3188,7 +3184,7 @@ export default function App() {
               ) : (
               <div className="flex items-end gap-1.5 bg-[#1a1a1a] rounded-md px-2 py-1.5 relative">
                 <button className="icon-btn shrink-0" title="Emoji" disabled={sending} onClick={() => { setShowEmoji((v) => !v); setShowGif(false); }}><FiSmile size={21} /></button>
-                {gifEnabled && <button className="shrink-0 h-9 px-2 rounded-md text-[10px] font-extrabold tracking-wide border border-white/25 text-[#a3a3a3] hover:text-white hover:border-white/50 transition-colors" title="GIFs" disabled={sending} onClick={() => { setShowGif((v) => !v); setShowEmoji(false); }}>GIF</button>}
+                {gifEnabled && <button className="shrink-0 h-9 px-2 rounded-md text-[11px] font-semibold tracking-wide border border-white/25 text-[#a3a3a3] hover:text-white hover:border-white/50 transition-colors" title="GIFs" disabled={sending} onClick={() => { setShowGif((v) => !v); setShowEmoji(false); }}>GIF</button>}
                 <textarea
                   aria-label="Message"
                   ref={composerRef}
@@ -3226,7 +3222,7 @@ export default function App() {
                 <button className="icon-btn shrink-0" title="Attach files (images compressed to 512 KB)" disabled={sending} onClick={() => fileInputRef.current?.click()}><FiPaperclip size={20} /></button>
                 <button className="icon-btn shrink-0" title="Record voice note" aria-label="Record voice note" disabled={sending} onClick={() => void startRecording()}><FiMic size={19} /></button>
                 <button
-                  className="send-btn shrink-0 w-11 h-11 rounded-md flex items-center justify-center shadow-lg transition-all disabled:opacity-40"
+                  className="send-btn shrink-0 w-11 h-11 rounded-md flex items-center justify-center transition-colors disabled:opacity-40"
                   disabled={sending || (!composer.trim() && pendingFiles.length === 0)}
                   onClick={() => void send()}
                   aria-label="Send message"
@@ -3240,7 +3236,7 @@ export default function App() {
         ) : (
           <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8">
             <Rings />
-            <h2 className="font-display font-bold text-[26px] m-0">Pick a conversation</h2>
+            <h2 className="font-display font-semibold text-[26px] m-0">Pick a conversation</h2>
             <p className="text-[#8a8a8a] text-sm m-0">Add a person with their contact card, or create a group.</p>
             <div className="flex gap-2">
               <button className="btn-primary" onClick={() => setModal("add")}>Add a person</button>
@@ -3251,7 +3247,7 @@ export default function App() {
       </main>
       {showInfoPane && (infoGroup || infoContact) && (
         <div className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => setShowInfoPane(false)}>
-        <aside role="dialog" aria-modal="true" aria-label="Chat info" className="w-[520px] max-w-[96vw] max-h-[88vh] rounded-xl bg-[#1a1a1a] panel-grad shadow-2xl ring-1 ring-white/[0.06] flex flex-col min-h-0 fade-in" onClick={(e) => e.stopPropagation()}>
+        <aside role="dialog" aria-modal="true" aria-label="Chat info" className="w-[520px] max-w-[96vw] max-h-[88vh] rounded-xl bg-[#1a1a1a] shadow-2xl ring-1 ring-white/[0.06] flex flex-col min-h-0 fade-in" onClick={(e) => e.stopPropagation()}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06] shrink-0">
             <span className="font-semibold text-sm">{infoGroup ? "Group info" : "User info"}</span>
             <button className="icon-btn !w-8 !h-8" onClick={() => setShowInfoPane(false)} aria-label="Close info pane"><FiX size={16} /></button>
@@ -3261,19 +3257,19 @@ export default function App() {
               <>
                 <div className="flex flex-col items-center gap-2 py-2">
                   <Avatar name={infoGroup.name} userid={infoGroup.group_id} size={84} />
-                  <h4 className="font-display font-bold text-[20px] m-0">{infoGroup.name}</h4>
+                  <h4 className="font-display font-semibold text-[20px] m-0">{infoGroup.name}</h4>
                   <span className="text-[#8a8a8a] text-[13px]">{infoGroup.members.length} members · owner {nameOf(infoGroup.owner_userid)}{infoGroup.owner_userid === snap.userid ? " (you)" : ""} · revision {infoGroup.revision}</span>
                 </div>
                 {infoGroup.owner_userid === snap.userid && (
                   <>
-                    <label className="text-[13px] font-bold text-[#d4d4d4]">Group name</label>
+                    <label className="text-[13px] font-semibold text-[#d4d4d4]">Group name</label>
                     <div className="flex gap-2">
                       <input className="field flex-1" value={renameDraft} onChange={(e) => setRenameDraft(e.target.value)} />
                       <button className="btn" disabled={!renameDraft.trim() || renameDraft === infoGroup.name || busy} onClick={() => void act(async () => { await call("rename_group", { groupId: infoGroup.group_id, name: renameDraft }); }, "Group renamed")}>Save</button>
                     </div>
                     {memberCandidates.length > 0 && (
                       <>
-                        <label className="text-[13px] font-bold text-[#d4d4d4]">Add members</label>
+                        <label className="text-[13px] font-semibold text-[#d4d4d4]">Add members</label>
                         <div className="flex flex-col gap-0.5 max-h-44 overflow-y-auto">
                           {memberCandidates.map((c) => (
                             <label key={c.userid} className="flex items-center gap-3 px-2 py-2 rounded-md hover:bg-white/[0.04] cursor-pointer select-none">
@@ -3286,13 +3282,13 @@ export default function App() {
                         <button className="btn self-start" disabled={!addMembersSel.length || busy} onClick={() => void act(async () => { const ids = [...addMembersSel]; for (const id of ids) await call("add_group_member", { groupId: infoGroup.group_id, userid: id }); setAddMembersSel([]); }, "Member(s) added")}>Add selected{addMembersSel.length ? ` (${addMembersSel.length})` : ""}</button>
                       </>
                     )}
-                    <label className="text-[13px] font-bold text-[#d4d4d4]">Add by contact card</label>
+                    <label className="text-[13px] font-semibold text-[#d4d4d4]">Add by contact card</label>
                     <textarea className="field font-mono !text-xs" rows={3} placeholder="Paste a contact card to add someone new" value={groupCardText} onChange={(e) => setGroupCardText(e.target.value)} onPaste={pasteCardHandler(setGroupCardText)} />
                     <button className="btn self-start" disabled={!groupCardText.trim() || busy} onClick={() => void (async () => { try { setBusy(true); const r = await call<{ userid: string }>("add_contact", { card: groupCardText, name: "" }); await call("add_group_member", { groupId: infoGroup.group_id, userid: r.userid }); setGroupCardText(""); await refresh(); showToast("Member added"); } catch (e) { setError(String(e)); } finally { setBusy(false); } })()}>Add from card</button>
                     <button className="btn self-start" disabled={busy} onClick={() => void act(async () => { const code = await call<string>("export_invite", { kind: "group", id: infoGroup.group_id }); await copyText(code, "Group invite copied"); })}>Copy invite</button>
                   </>
                 )}
-                <label className="text-[13px] font-bold text-[#d4d4d4] mt-1">Members</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4] mt-1">Members</label>
                 <div className="flex flex-col gap-0.5">
                   {infoGroup.members.map((uid) => (
                     <div key={uid} tabIndex={0} role="button" aria-label={`View profile of ${nameOf(uid)}`} className="flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-white/[0.04] cursor-pointer" onClick={() => { setProfileUser(uid); setModal("profile"); }} onKeyDown={(ev) => { if (ev.target !== ev.currentTarget) return; if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setProfileUser(uid); setModal("profile"); } }}>
@@ -3301,7 +3297,7 @@ export default function App() {
                         <strong className="text-sm font-semibold truncate">{nameOf(uid)}{uid === snap.userid ? " (you)" : ""}</strong>
                         <span className="text-xs text-[#a3a3a3] font-mono truncate">{shortId(uid)}</span>
                       </span>
-                      {uid === infoGroup.owner_userid && <span className="text-[11px] font-bold bg-white/10 rounded px-1.5 py-0.5 shrink-0">owner</span>}
+                      {uid === infoGroup.owner_userid && <span className="text-[11px] font-semibold bg-white/10 rounded px-1.5 py-0.5 shrink-0">owner</span>}
                       {infoGroup.owner_userid === snap.userid && uid !== snap.userid && (removeFor === uid ? (
                         <button className="btn !py-1 !px-2.5 !text-xs !bg-[#5c2323] !text-[#ffb4a8] shrink-0" title="Tap again to confirm removal" onClick={(ev) => { ev.stopPropagation(); void act(async () => { await call("remove_group_member", { groupId: infoGroup.group_id, userid: uid }); setRemoveFor(null); }, "Member removed"); }}>Remove?</button>
                       ) : (
@@ -3349,11 +3345,11 @@ export default function App() {
               <>
                 <div className="flex flex-col items-center gap-2 py-2">
                   <Avatar name={infoContact.name} userid={infoContact.userid} size={84} picB64={infoContact.pic_b64} />
-                  <h4 className="font-display font-bold text-[20px] m-0">{infoContact.name || shortId(infoContact.userid)}</h4>
+                  <h4 className="font-display font-semibold text-[20px] m-0">{infoContact.name || shortId(infoContact.userid)}</h4>
                   <span className="text-[#a3a3a3] text-xs font-mono break-all text-center px-4">{infoContact.userid}</span>
                 </div>
                 <div className="bg-[#111111] rounded-md p-4 flex flex-col gap-2">
-                  <p className="flex items-center gap-2 font-bold text-sm m-0 text-[#d4d4d4]"><FiShield size={16} /> Fingerprints</p>
+                  <p className="flex items-center gap-2 font-semibold text-sm m-0 text-[#d4d4d4]"><FiShield size={16} /> Fingerprints</p>
                   <p className="font-mono text-xs text-[#8a8a8a] m-0 break-all">Recipient key<br /><span className="text-[#e8e5e0]">{infoContact.recipient_key_id}</span></p>
                   <p className="font-mono text-xs text-[#8a8a8a] m-0 break-all">Signer key<br /><span className="text-[#e8e5e0]">{infoContact.sender_key_id}</span></p>
                   <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Only these keys can send you messages. Compare out-of-band to verify identity.</p>
@@ -3381,7 +3377,7 @@ export default function App() {
 
       {showSwitcher && (
         <div className="fixed inset-0 bg-black/70 fade-in flex items-start justify-center z-[60] p-4 pt-[10vh]" onClick={() => setShowSwitcher(false)}>
-          <div role="dialog" aria-modal="true" aria-label="Quick switcher" className="w-[560px] max-w-[94vw] bg-[#262626] panel-grad rounded-xl shadow-2xl ring-1 ring-white/10 p-3 flex flex-col gap-2 fade-up" onClick={(e) => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-label="Quick switcher" className="w-[560px] max-w-[94vw] bg-[#262626] rounded-xl shadow-2xl ring-1 ring-white/10 p-3 flex flex-col gap-2 fade-up" onClick={(e) => e.stopPropagation()}>
             <div className="relative">
               <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#a3a3a3] pointer-events-none"><FiSearch size={16} /></span>
               <input aria-label="Jump to a chat or search all messages" className="field !bg-[#1a1a1a]" style={{ paddingLeft: 38 }} placeholder="Jump to a chat or search all messages" value={switcherQuery} autoFocus onChange={(e) => { setSwitcherQuery(e.target.value); setSwitcherIdx(0); }}
@@ -3404,10 +3400,10 @@ export default function App() {
                     <span className="text-sm font-semibold truncate">{e.title}</span>
                     <span className="text-xs text-[#8a8a8a] truncate">{previewOf(e)}</span>
                   </span>
-                  {e.unread > 0 && <span className="badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-bold flex items-center justify-center shrink-0">{e.unread}</span>}
+                  {e.unread > 0 && <span className="badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-semibold flex items-center justify-center shrink-0">{e.unread}</span>}
                 </button>
               ))}
-              {switcherMsgs.length > 0 && <p className="text-[10px] font-bold tracking-[0.12em] text-[#8a8a8a] uppercase px-2 pt-2 pb-1 m-0">Messages</p>}
+              {switcherMsgs.length > 0 && <p className="text-[11px] font-semibold text-[#8a8a8a] px-2 pt-2 pb-1 m-0">Messages</p>}
               {switcherMsgs.map((r, ri) => {
                 const i = switcherChats.length + ri;
                 const isGroup = r.conv.startsWith("group:");
@@ -3435,42 +3431,41 @@ export default function App() {
 
       {showSetupReplay && (
         <div className={`fixed inset-0 z-[70] bg-[#111111] flex items-center justify-center overflow-hidden p-4 ${resolvedTheme === "light" ? "theme-light" : resolvedTheme === "amoled" ? "theme-amoled" : ""}`}>
-          <div className="absolute inset-0 flex items-center justify-center opacity-70 pointer-events-none"><Rings /></div>
-          <div className="relative w-[480px] max-w-[94vw] rounded-md bg-[#1a1a1a] p-8 shadow-[0_24px_70px_rgba(0,0,0,0.55)] ring-1 ring-white/[0.06] flex flex-col gap-4 fade-up max-h-[92vh] overflow-y-auto">
+          <div className="relative w-[480px] max-w-[94vw] rounded-md bg-[#1a1a1a] p-8 shadow-[0_12px_32px_rgba(0,0,0,0.45)] ring-1 ring-white/[0.06] flex flex-col gap-4 fade-up max-h-[92vh] overflow-y-auto">
             <div className="flex items-center gap-4">
               <img src="/logo.png" alt="roat logo" className="w-12 h-12 rounded-md shadow-lg select-none" />
               <div>
-                <h1 className="font-display font-bold text-[28px] leading-none m-0">roat</h1>
+                <h1 className="font-display font-semibold text-[28px] leading-none m-0">roat</h1>
                 <p className="text-[#8a8a8a] text-[13px] m-0 mt-1">First-time setup</p>
               </div>
             </div>
             <div className="flex items-center gap-1.5 justify-center" aria-hidden="true">
-              {[0, 1, 2].map((i) => (<span key={i} className={`h-1.5 rounded-full transition-all duration-300 ${i <= setupReplayStage ? "w-6 badge-accent" : "w-1.5 bg-white/20"}`} />))}
+              {[0, 1, 2].map((i) => (<span key={i} className={`h-1.5 rounded-full transition-colors duration-300 ${i <= setupReplayStage ? "w-6 badge-accent" : "w-1.5 bg-white/20"}`} />))}
             </div>
             {setupReplayStage === 0 && (
               <>
-                <h2 className="font-display font-bold text-[22px] m-0">Make it yours</h2>
+                <h2 className="font-display font-semibold text-[22px] m-0">Make it yours</h2>
                 <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Theme, accent, wallpaper and font — same choices as the welcome flow, applied instantly.</p>
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Theme</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Theme</label>
                 <div className="flex bg-[#111111] rounded-md p-0.5 self-start">
                   {([["dark", "Dark"], ["light", "Light"], ["amoled", "AMOLED"], ["system", "System"]] as const).map(([v, l]) => (
                     <button key={v} onClick={() => setTheme(v)} className={`px-4 py-1.5 rounded text-sm font-semibold transition-colors ${theme === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
                   ))}
                 </div>
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Accent color</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Accent color</label>
                 <div className="flex items-center gap-2.5 flex-wrap">
                   {ACCENT_PRESETS.map((p) => (
-                    <button key={p.id} title={p.name} onClick={() => { setAccentPresetId(p.id); setAccentCustom(""); }} className={`w-9 h-9 rounded-full transition-transform hover:scale-110 ${!accentCustom && accentPresetId === p.id ? "ring-2 ring-white/80 ring-offset-2 ring-offset-[#1a1a1a]" : ""}`} style={{ background: p.accent }} />
+                    <button key={p.id} title={p.name} onClick={() => { setAccentPresetId(p.id); setAccentCustom(""); }} className={`w-9 h-9 rounded-full ${!accentCustom && accentPresetId === p.id ? "ring-2 ring-white/80 ring-offset-2 ring-offset-[#1a1a1a]" : ""}`} style={{ background: p.accent }} />
                   ))}
                   <label className="flex items-center gap-2 text-sm cursor-pointer ml-1"><input type="color" title="Custom accent" value={accentCustom || "#38bdf8"} onChange={(e) => setAccentCustom(e.target.value)} className="w-9 h-9 rounded-full cursor-pointer bg-transparent border border-white/20 p-0.5" /> Custom</label>
                 </div>
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Chat wallpaper</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Chat wallpaper</label>
                 <div className="flex bg-[#111111] rounded-md p-0.5 self-start flex-wrap">
                   {([["dots", "Dots"], ["grid", "Grid"], ["matrix", "Matrix"], ["gradient", "Gradient"], ["none", "None"]] as const).map(([v, l]) => (
                     <button key={v} onClick={() => setWallpaperPattern(v)} className={`px-3 py-1.5 rounded text-sm font-semibold transition-colors ${wallpaperPattern === v ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{l}</button>
                   ))}
                 </div>
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Font</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Font</label>
                 <div className="flex bg-[#111111] rounded-md p-0.5 self-start flex-wrap">
                   {FONT_OPTIONS.map((f) => (
                     <button key={f.id} onClick={() => setFontId(f.id)} style={{ fontFamily: f.stack }} className={`px-3 py-1.5 rounded text-sm font-semibold transition-colors ${fontId === f.id ? "bg-[#e5e5e5] text-black" : "text-[#8a8a8a]"}`}>{f.name}</button>
@@ -3481,11 +3476,11 @@ export default function App() {
             )}
             {setupReplayStage === 1 && (
               <>
-                <h2 className="font-display font-bold text-[22px] m-0">Connect to the network</h2>
+                <h2 className="font-display font-semibold text-[22px] m-0">Connect to the network</h2>
                 <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Relay nodes store your sealed mailboxes; hubs list live nodes. Comma-separate multiple nodes.</p>
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Relay node(s)</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Relay node(s)</label>
                 <input className="field font-mono !text-[13px]" placeholder="host:port or https://relay.example.workers.dev" value={wizardNode} onChange={(e) => setWizardNode(e.target.value)} />
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Hub directory</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Hub directory</label>
                 <input className="field font-mono !text-[13px]" placeholder="hub.example:4002" value={wizardHubAddr} onChange={(e) => setWizardHubAddr(e.target.value)} />
                 <input className="field font-mono !text-[13px]" placeholder="Hub fingerprint (recommended)" value={wizardHubFp} onChange={(e) => setWizardHubFp(e.target.value)} />
                 <div className="flex gap-2 items-center">
@@ -3498,7 +3493,7 @@ export default function App() {
             )}
             {setupReplayStage === 2 && (
               <>
-                <h2 className="font-display font-bold text-[22px] m-0 text-center">Your identity card</h2>
+                <h2 className="font-display font-semibold text-[22px] m-0 text-center">Your identity card</h2>
                 <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed text-center">Share it so others can add you and see your profile picture.</p>
                 <div className="flex justify-center py-1">
                   <IdentityCard name={snap.display_name || "roat user"} userid={snap.userid ?? ""} senderKeyId={snap.sender_key_id} picB64={snap.profile_pic_b64} />
@@ -3520,7 +3515,7 @@ export default function App() {
 
       {showRackInfo && infoRackState && (
         <div className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => setShowRackInfo(false)}>
-        <aside role="dialog" aria-modal="true" aria-label="Server info" className="w-[560px] max-w-[96vw] max-h-[88vh] rounded-xl bg-[#1a1a1a] panel-grad shadow-2xl ring-1 ring-white/[0.06] flex flex-col min-h-0 fade-in" onClick={(e) => e.stopPropagation()}>
+        <aside role="dialog" aria-modal="true" aria-label="Server info" className="w-[560px] max-w-[96vw] max-h-[88vh] rounded-xl bg-[#1a1a1a] shadow-2xl ring-1 ring-white/[0.06] flex flex-col min-h-0 fade-in" onClick={(e) => e.stopPropagation()}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06] shrink-0">
             <span className="font-semibold text-sm">Server info</span>
             <button className="icon-btn !w-8 !h-8" onClick={() => setShowRackInfo(false)} aria-label="Close rack info"><FiX size={16} /></button>
@@ -3528,7 +3523,7 @@ export default function App() {
           <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3 min-h-0">
             <div className="flex flex-col items-center gap-2 py-2">
               <Avatar userid={infoRackState.rack_id} size={84} picB64={rackPicDraft || infoRackState.pic_b64} />
-              <h4 className="font-display font-bold text-[20px] m-0 text-center">{infoRackState.name}</h4>
+              <h4 className="font-display font-semibold text-[20px] m-0 text-center">{infoRackState.name}</h4>
               <span className="text-[#8a8a8a] text-[13px] text-center">owner {nameOf(infoRackState.owner_userid)}{infoRackState.owner_userid === snap.userid ? " (you)" : ""} · {infoRackState.groups.length} channels · {infoRackState.members.length} members{infoRackState.created_ms ? ` · created ${new Date(infoRackState.created_ms).toLocaleDateString()}` : ""} · revision {infoRackState.revision}</span>
               {infoRackState.description && <p className="text-[#d4d4d4] text-sm m-0 text-center leading-relaxed px-2">{infoRackState.description}</p>}
             </div>
@@ -3540,12 +3535,12 @@ export default function App() {
             )}
             {infoRackState.owner_userid === snap.userid && (
               <>
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Server name</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Server name</label>
                 <div className="flex gap-2">
                   <input className="field flex-1" value={rackNameDraft} onChange={(e) => setRackNameDraft(e.target.value)} />
                   <button className="btn" disabled={!rackNameDraft.trim() || rackNameDraft === infoRackState.name || busy} onClick={() => void act(async () => { await call("rename_rack", { rackId: infoRackState.rack_id, name: rackNameDraft }); }, "Server renamed")}>Save</button>
                 </div>
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Description</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Description</label>
                 <textarea className="field" rows={2} placeholder="What is this server about?" value={rackDescDraft} onChange={(e) => setRackDescDraft(e.target.value)} />
                 <div className="flex items-center gap-2">
                   <button className="btn !py-1.5 !text-sm" disabled={busy} onClick={() => rackPicInputRef.current?.click()}>Upload picture</button>
@@ -3556,7 +3551,7 @@ export default function App() {
                 <button className="btn self-start" disabled={busy} onClick={() => openGroupModalForRack(infoRackState.rack_id)}><FiPlus size={15} /> New channel in server</button>
               </>
             )}
-            <label className="text-[13px] font-bold text-[#d4d4d4] mt-1">Groups</label>
+            <label className="text-[13px] font-semibold text-[#d4d4d4] mt-1">Groups</label>
             <div className="flex flex-col gap-0.5">
               {infoRackState.groups.map((rg, gi) => {
                 const known = groups.find((g) => g.group_id === rg.group_id);
@@ -3567,10 +3562,10 @@ export default function App() {
                     <button className="flex items-center gap-2.5 flex-1 min-w-0 text-left" onClick={() => { if (isMember) void openConv(`group:${rg.group_id}`); else showToast("You're not a member of this group"); }}>
                       <Avatar userid={rg.group_id} size={34} />
                       <span className="flex flex-col min-w-0 flex-1">
-                        <span className="text-sm font-semibold truncate">{known?.name ?? rg.name}{infoRackState.default_group_id === rg.group_id && <span className="text-[10px] font-bold" style={{ color: "var(--accent)" }}> · default</span>}</span>
+                        <span className="text-sm font-semibold truncate">{known?.name ?? rg.name}{infoRackState.default_group_id === rg.group_id && <span className="text-[11px] font-semibold" style={{ color: "var(--accent)" }}> · default</span>}</span>
                         <span className="text-[11px] text-[#a3a3a3]">{known ? `${known.members.length} members` : "Not a member"}{rg.category ? ` · ${rg.category}` : ""}</span>
                       </span>
-                      {gu > 0 && <span className="badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-bold flex items-center justify-center shrink-0">{gu}</span>}
+                      {gu > 0 && <span className="badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-semibold flex items-center justify-center shrink-0">{gu}</span>}
                     </button>
                     {infoRackState.owner_userid === snap.userid && (<>
                       <button className="icon-btn !w-7 !h-7 shrink-0" title="Move up" disabled={gi === 0 || busy} onClick={() => void act(async () => { await call("move_group_in_rack", { rackId: infoRackState.rack_id, groupId: rg.group_id, up: true }); })}>↑</button>
@@ -3590,7 +3585,7 @@ export default function App() {
             </div>
             {infoRackState.owner_userid === snap.userid && (
               <>
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Add existing group</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Add existing group</label>
                 <div className="flex flex-col gap-0.5 max-h-36 overflow-y-auto">
                   {groups.filter((g) => g.members.includes(snap.userid ?? "") && !infoRackState.groups.some((rg) => rg.group_id === g.group_id)).map((g) => (
                     <label key={g.group_id} className="flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-white/[0.04] cursor-pointer select-none">
@@ -3603,7 +3598,7 @@ export default function App() {
                 <button className="btn self-start" disabled={!rackGroupSel.length || busy} onClick={() => void act(async () => { const ids = [...rackGroupSel]; for (const gid of ids) await call("add_group_to_rack", { rackId: infoRackState.rack_id, groupId: gid }); setRackGroupSel([]); }, "Group(s) added to rack")}>Add selected{rackGroupSel.length ? ` (${rackGroupSel.length})` : ""}</button>
               </>
             )}
-            <label className="text-[13px] font-bold text-[#d4d4d4] mt-1">Members</label>
+            <label className="text-[13px] font-semibold text-[#d4d4d4] mt-1">Members</label>
             <div className="flex flex-col gap-0.5">
               {infoRackState.members.map((uid) => (
                 <div key={uid} tabIndex={0} role="button" aria-label={`View profile of ${nameOf(uid)}`} className="flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-white/[0.04] cursor-pointer" onClick={() => { setProfileUser(uid); setModal("profile"); }} onKeyDown={(ev) => { if (ev.target !== ev.currentTarget) return; if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setProfileUser(uid); setModal("profile"); } }}>
@@ -3612,7 +3607,7 @@ export default function App() {
                     <strong className="text-sm font-semibold truncate">{nameOf(uid)}{uid === snap.userid ? " (you)" : ""}</strong>
                     <span className="text-xs text-[#a3a3a3] font-mono truncate">{shortId(uid)}</span>
                   </span>
-                  {uid === infoRackState.owner_userid && <span className="text-[11px] font-bold bg-white/10 rounded px-1.5 py-0.5 shrink-0">owner</span>}
+                  {uid === infoRackState.owner_userid && <span className="text-[11px] font-semibold bg-white/10 rounded px-1.5 py-0.5 shrink-0">owner</span>}
                   {infoRackState.owner_userid === snap.userid && uid !== snap.userid && (rackMemberRemoveArm === uid ? (
                     <button className="btn !py-1 !px-2.5 !text-xs !bg-[#5c2323] !text-[#ffb4a8] shrink-0" disabled={busy} onClick={(e) => { e.stopPropagation(); void act(async () => { await call("remove_rack_member", { rackId: infoRackState.rack_id, userid: uid }); setRackMemberRemoveArm(null); }, "Member removed"); }}>Remove?</button>
                   ) : (
@@ -3623,7 +3618,7 @@ export default function App() {
             </div>
             {infoRackState.owner_userid === snap.userid && (
               <>
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Add members</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Add members</label>
                 <div className="flex flex-col gap-0.5 max-h-36 overflow-y-auto">
                   {contacts.filter((c) => !infoRackState.members.includes(c.userid)).map((c) => (
                     <label key={c.userid} className="flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-white/[0.04] cursor-pointer select-none">
@@ -3634,7 +3629,7 @@ export default function App() {
                   ))}
                 </div>
                 <button className="btn self-start" disabled={!rackMemberSel.length || busy} onClick={() => void act(async () => { const ids = [...rackMemberSel]; for (const uid of ids) await call("add_rack_member", { rackId: infoRackState.rack_id, userid: uid }); setRackMemberSel([]); }, "Member(s) added")}>Add selected{rackMemberSel.length ? ` (${rackMemberSel.length})` : ""}</button>
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Invite by contact card</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Invite by contact card</label>
                 <textarea className="field font-mono !text-xs" rows={3} placeholder="Paste a contact card to invite someone new" value={rackCardText} onChange={(e) => setRackCardText(e.target.value)} onPaste={pasteCardHandler(setRackCardText)} />
                 <button className="btn self-start" disabled={!rackCardText.trim() || busy} onClick={() => void (async () => { try { setBusy(true); const r = await call<{ userid: string }>("add_contact", { card: rackCardText, name: "" }); await call("add_rack_member", { rackId: infoRackState.rack_id, userid: r.userid }); setRackCardText(""); await refresh(); showToast("Member invited"); } catch (e) { setError(String(e)); } finally { setBusy(false); } })()}>Invite from card</button>
                 <button className="btn self-start" disabled={busy} onClick={() => void act(async () => { const code = await call<string>("export_invite", { kind: "rack", id: infoRackState.rack_id }); await copyText(code, "Server invite copied"); })}>Copy invite</button>
@@ -3669,9 +3664,9 @@ export default function App() {
 
       {modal && (
         <div className="fixed inset-0 bg-black/70 fade-in flex items-center justify-center z-50 p-4" onClick={() => { setModal(null); setGroupForRack(null); }}>
-          <div role="dialog" aria-modal="true" aria-label={modal === "settings" ? "Settings" : modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "group" ? "Create group" : modal === "forward" ? "Forward message" : modal === "profile" ? "Profile" : modal === "rack" ? "New server" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : modal === "invite" ? "Join by invite" : "Dialog"} className={`${modal === "settings" ? "w-[1080px] h-[760px] overflow-hidden roat-settings" : "w-[480px] overflow-y-auto"} max-w-[96vw] max-h-[94vh] rounded-xl bg-[#1a1a1a] panel-grad p-6 shadow-2xl ring-1 ring-white/[0.06] flex flex-col gap-3 fade-in`} onClick={(e) => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-label={modal === "settings" ? "Settings" : modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "group" ? "Create group" : modal === "forward" ? "Forward message" : modal === "profile" ? "Profile" : modal === "rack" ? "New server" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : modal === "invite" ? "Join by invite" : "Dialog"} className={`${modal === "settings" ? "w-[1080px] h-[760px] overflow-hidden roat-settings" : "w-[480px] overflow-y-auto"} max-w-[96vw] max-h-[94vh] rounded-xl bg-[#1a1a1a] p-6 shadow-2xl ring-1 ring-white/[0.06] flex flex-col gap-3 fade-in`} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
-              <h3 className="font-display font-bold text-[19px] m-0">
+              <h3 className="font-display font-semibold text-[19px] m-0">
                 {modal === "card" ? "My contact card" : modal === "add" ? "Add a person" : modal === "forward" ? "Forward message" : modal === "info" ? "Info" : modal === "group" ? "Create group" : modal === "addnode" ? "Add node" : modal === "addhub" ? "Add hub" : modal === "invite" ? "Join by invite" : modal === "profile" ? "Profile" : modal === "rack" ? "New server" : "Settings"}
               </h3>
               <button className="icon-btn" onClick={() => { setModal(null); setGroupForRack(null); }} aria-label="Close"><FiX size={19} /></button>
@@ -3705,7 +3700,7 @@ export default function App() {
               <>
                 <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">A server organizes your groups like channels. You're the server owner: only you edit the server, its channels list and its members.</p>
                 <input className="field" placeholder="Server name" value={rackName} onChange={(e) => setRackName(e.target.value)} autoFocus />
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Members (optional)</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Members (optional)</label>
                 <div className="flex flex-col gap-0.5 max-h-40 overflow-y-auto">
                   {contacts.map((c) => (
                     <label key={c.userid} className="flex items-center gap-3 px-2 py-2 rounded-md hover:bg-white/[0.04] cursor-pointer select-none">
@@ -3716,14 +3711,14 @@ export default function App() {
                   ))}
                   {contacts.length === 0 && <p className="text-[#a3a3a3] text-xs px-1 py-2">Add a person first, then create a rack with them.</p>}
                 </div>
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Groups to include (optional)</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Groups to include (optional)</label>
                 <div className="flex flex-col gap-0.5 max-h-36 overflow-y-auto">
                   {groups.filter((g) => g.members.includes(snap.userid ?? "")).map((g) => (
                     <label key={g.group_id} className="flex items-center gap-3 px-2 py-2 rounded-md hover:bg-white/[0.04] cursor-pointer select-none">
                       <input type="checkbox" checked={rackGroupsSel.includes(g.group_id)} className="w-4 h-4 accent-neutral-300 shrink-0" onChange={(e) => setRackGroupsSel((v) => e.target.checked ? [...v, g.group_id] : v.filter((x) => x !== g.group_id))} />
                       <Avatar name={g.name} userid={g.group_id} size={34} />
                       <span className="text-sm font-medium truncate flex-1">{g.name}</span>
-                      {g.owner_userid === snap.userid && <span className="text-[11px] font-bold bg-white/10 rounded px-1.5 py-0.5">owner</span>}
+                      {g.owner_userid === snap.userid && <span className="text-[11px] font-semibold bg-white/10 rounded px-1.5 py-0.5">owner</span>}
                     </label>
                   ))}
                   {groups.length === 0 && <p className="text-[#a3a3a3] text-xs px-1 py-2">No groups yet — you can add some later from rack info.</p>}
@@ -3736,9 +3731,9 @@ export default function App() {
               <>
                 <div className="flex flex-col items-center gap-2 py-2">
                   <Avatar name={profileName} userid={profileUser} size={92} picB64={profileContact?.pic_b64 ?? profileReq?.pic_b64 ?? profileDetail?.pic_b64} />
-                  <h4 className="font-display font-bold text-[22px] m-0 text-center">{profileName}</h4>
-                  {profileContact?.pending && <span className="text-[11px] font-bold bg-white/10 rounded px-2 py-0.5">friend request sent · pending</span>}
-                  {!profileContact && <span className="text-[11px] font-bold bg-white/10 rounded px-2 py-0.5">not in your contacts yet</span>}
+                  <h4 className="font-display font-semibold text-[22px] m-0 text-center">{profileName}</h4>
+                  {profileContact?.pending && <span className="text-[11px] font-semibold bg-white/10 rounded px-2 py-0.5">friend request sent · pending</span>}
+                  {!profileContact && <span className="text-[11px] font-semibold bg-white/10 rounded px-2 py-0.5">not in your contacts yet</span>}
                   <span className="text-[#a3a3a3] text-xs font-mono break-all text-center px-4">{profileUser}</span>
                 </div>
                 <div className="flex gap-2 justify-center flex-wrap">
@@ -3756,7 +3751,7 @@ export default function App() {
                 </div>
                 {profileReq && (
                   <div className="bg-[#111111] rounded-md p-4 flex flex-col gap-2">
-                    <p className="font-bold text-sm m-0">Friend request</p>
+                    <p className="font-semibold text-sm m-0">Friend request</p>
                     <p className="text-[#8a8a8a] text-xs m-0 leading-relaxed">They sent you their contact card. Accept to pin their keys and add them as a contact.</p>
                     <div className="flex gap-2">
                       <button className="btn-primary flex-1 justify-center !py-2" disabled={busy} onClick={() => void act(async () => { await call("accept_friend_request", { userid: profileUser }); setModal(null); }, "Friend added")}>Accept request</button>
@@ -3766,7 +3761,7 @@ export default function App() {
                 )}
                 {(profileRecipKey || profileSenderKey) && (
                   <div className="bg-[#111111] rounded-md p-4 flex flex-col gap-2">
-                    <p className="flex items-center gap-2 font-bold text-sm m-0 text-[#d4d4d4]"><FiShield size={16} /> Fingerprints</p>
+                    <p className="flex items-center gap-2 font-semibold text-sm m-0 text-[#d4d4d4]"><FiShield size={16} /> Fingerprints</p>
                     {profileRecipKey && <p className="font-mono text-xs text-[#8a8a8a] m-0 break-all">Recipient key<br /><span className="text-[#e8e5e0]">{profileRecipKey}</span></p>}
                     {profileSenderKey && <p className="font-mono text-xs text-[#8a8a8a] m-0 break-all">Signer key<br /><span className="text-[#e8e5e0]">{profileSenderKey}</span></p>}
                     <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Compare these out-of-band to verify this is the right person.</p>
@@ -3774,7 +3769,7 @@ export default function App() {
                 )}
                 {profileGroups.length > 0 && (
                   <div className="flex flex-col gap-1.5">
-                    <p className="text-[13px] font-bold text-[#d4d4d4] m-0">Shared groups</p>
+                    <p className="text-[13px] font-semibold text-[#d4d4d4] m-0">Shared groups</p>
                     {profileGroups.map((g) => (
                       <button key={g.group_id} className="flex items-center gap-3 px-2 py-2 rounded-md hover:bg-white/[0.04] text-left w-full" onClick={() => { setModal(null); void openConv(`group:${g.group_id}`); }}>
                         <Avatar name={g.name} userid={g.group_id} size={36} />
@@ -3829,7 +3824,7 @@ export default function App() {
                 <p className="text-sm m-0 leading-relaxed text-[#8a8a8a]">Name your group and pick members. Invites are sent as sealed messages.</p>
                 {groupForRack && <p className="text-xs text-[#8a8a8a] m-0">This group will be added to <strong className="text-[#d4d4d4]">{racks.find((r) => r.rack_id === groupForRack)?.name ?? "the rack"}</strong>.</p>}
                 <input aria-label="Group name" className="field" placeholder="Group name" value={groupName} onChange={(e) => setGroupName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && groupName.trim() && groupMembers.length > 0 && !busy) void act(async () => { const r = await call<{ group_id: string }>("create_group", { name: groupName, memberUserids: groupMembers }); if (groupForRack) { try { await call("add_group_to_rack", { rackId: groupForRack, groupId: r.group_id }); } catch { /* ignore */ } } setGroupName(""); setGroupMembers([]); setGroupForRack(null); setModal(null); }, "Group created"); }} autoFocus />
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Members</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Members</label>
                 <div className="flex flex-col gap-0.5 max-h-56 overflow-y-auto">
                   {contacts.map((c) => (
                     <label key={c.userid} className="flex items-center gap-3 px-2 py-2 rounded-md hover:bg-white/[0.04] cursor-pointer select-none">
@@ -3881,7 +3876,7 @@ export default function App() {
             {modal === "addnode" && (
               <>
                 <p className="text-sm m-0 leading-relaxed text-[#8a8a8a]">Add a relay node by address. It will store sealed mailboxes for you and your contacts.</p>
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Node address (host:port or https://…)</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Node address (host:port or https://…)</label>
                 <input className="field font-mono !text-[13px]" placeholder="203.0.113.7:4001 or https://relay.example.workers.dev" value={nodeAddrInput} onChange={(e) => setNodeAddrInput(e.target.value)} autoFocus />
                 <button className="btn-primary" disabled={!nodeAddrInput.trim() || busy} onClick={() => void act(async () => { await call("set_relays", { addrsCsv: [...(snap.nodes ?? []), nodeAddrInput.trim()].join(",") }); setNodeAddrInput(""); setModal(null); }, "Node added")}>Add node</button>
               </>
@@ -3889,9 +3884,9 @@ export default function App() {
             {modal === "addhub" && (
               <>
                 <p className="text-sm m-0 leading-relaxed text-[#8a8a8a]">Add a hub directory by address and fingerprint. The hub must prove its key on every reply.</p>
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Hub address (host:port)</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Hub address (host:port)</label>
                 <input className="field font-mono !text-[13px]" placeholder="hub.example:4002" value={hubAddrInput} onChange={(e) => setHubAddrInput(e.target.value)} autoFocus />
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Fingerprint</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Fingerprint</label>
                 <input className="field font-mono !text-[13px]" placeholder="Hub pubkey fingerprint (recommended)" value={hubFpInput} onChange={(e) => setHubFpInput(e.target.value)} />
                 <p className="text-[#a3a3a3] text-xs m-0">Shown as hub_id in the hub log. Leave empty to accept any hub key (less safe).</p>
                 <button className="btn-primary" disabled={!hubAddrInput.trim() || busy} onClick={() => void act(async () => { const entry = hubFpInput.trim() ? `${hubAddrInput.trim()}@${hubFpInput.trim()}` : hubAddrInput.trim(); await call("set_hubs", { csv: [...(snap.hubs ?? []), entry].join(",") }); setHubAddrInput(""); setHubFpInput(""); setModal(null); }, "Hub added, directory refreshed")}>Save hub</button>
@@ -3922,16 +3917,16 @@ export default function App() {
               </div>
               <div key={settingsTab} className="roat-settings-content flex-1 min-w-0 flex flex-col gap-3 overflow-y-auto min-h-0 pr-1 pb-1 fade-in">
                 <div className="shrink-0">
-                  <h4 className="font-display font-bold text-[20px] m-0">{SETTINGS_META[settingsTab].title}</h4>
+                  <h4 className="font-display font-semibold text-[20px] m-0">{SETTINGS_META[settingsTab].title}</h4>
                   <p className="text-[#8a8a8a] text-[13px] m-0 mt-1">{SETTINGS_META[settingsTab].desc}</p>
                 </div>
-                <div className="bg-[#262626] panel-grad rounded-lg p-4 flex flex-col gap-3 ring-1 ring-white/[0.05]">
+                <div className="bg-[#262626] rounded-lg p-4 flex flex-col gap-3 ring-1 ring-white/[0.05]">
                 {settingsTab === "general" && (<>
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Display name</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Display name</label>
                 <input className="field" value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} placeholder="Your name" />
                 <button className="btn self-start" disabled={busy} onClick={() => void act(async () => { await call("set_display_name", { name: nameDraft }); }, "Name saved")}>Save name</button>
                 <div className="h-px bg-white/[0.06]" />
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Profile picture</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Profile picture</label>
                 <div className="flex items-center gap-4">
                   <Avatar name={snap.display_name || "You"} userid={snap.userid ?? "you"} size={64} picB64={snap.profile_pic_b64} />
                   <div className="flex flex-col gap-2 min-w-0">
@@ -3943,13 +3938,13 @@ export default function App() {
                   </div>
                 </div>
                 <input ref={profilePicInputRef} type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadProfilePic(f); e.target.value = ""; }} />
-                <label className="text-[13px] font-bold text-[#d4d4d4] mt-2">Your user ID</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4] mt-2">Your user ID</label>
                 <p className="font-mono text-xs break-all m-0 bg-[#111111] rounded-md px-3.5 py-3">{snap.userid}</p>
                 <button className="btn self-start" onClick={() => void act(async () => { setCardText(await call<string>("export_card")); setModal("card"); })}><FiCopy size={15} /> Share my contact card</button>
                 </>)}
 
                 {settingsTab === "network" && (<>
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Relay nodes</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Relay nodes</label>
                 <p className="text-[#a3a3a3] text-xs m-0">Nodes store your sealed mailboxes. Clients deposit to up to 3 replicas picked by recipient hash.</p>
                 <div className="grid grid-cols-2 gap-2">
                   {(snap.nodes ?? []).map((addr) => {
@@ -3960,7 +3955,7 @@ export default function App() {
                     <div key={addr} className="bg-[#1a1a1a] rounded-md p-3 flex flex-col gap-1.5 min-w-0">
                       <div className="flex items-center gap-2">
                         <span className={`w-3 h-3 rounded-[4px] shrink-0 ${dotCls}`} title={dotTitle} aria-label={dotTitle} />
-                        <span className="text-[10px] font-bold tracking-wide bg-white/10 rounded px-1.5 py-0.5">NODE</span>
+                        <span className="text-[11px] font-semibold tracking-wide bg-white/10 rounded px-1.5 py-0.5">NODE</span>
                         <span className="flex-1" />
                         <button className="icon-btn !w-6 !h-6" title="Copy node address" onClick={() => void copyText(addr, "Node address copied")}><FiCopy size={12} /></button>
                         {nodeRemoveArm === addr ? (
@@ -3982,7 +3977,7 @@ export default function App() {
                   <button className="btn" disabled={busy} onClick={() => void act(async () => { await call("refresh_directory"); }, "Directory refreshed")}>Refresh directory</button>
                 </div>
 
-                <label className="text-[13px] font-bold text-[#d4d4d4] mt-2">Hubs (directory)</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4] mt-2">Hubs (directory)</label>
                 <p className="text-[#a3a3a3] text-xs m-0">Hubs list live relay nodes by signed heartbeat directory. They never see your messages.</p>
                 <div className="grid grid-cols-2 gap-2">
                   {(snap.hubs ?? []).map((h) => {
@@ -3990,7 +3985,7 @@ export default function App() {
                     return (
                       <div key={h} className="bg-[#1a1a1a] rounded-md p-3 flex flex-col gap-1.5 min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="text-[10px] font-bold tracking-wide bg-white/10 rounded px-1.5 py-0.5">HUB</span>
+                          <span className="text-[11px] font-semibold tracking-wide bg-white/10 rounded px-1.5 py-0.5">HUB</span>
                           <span className="flex-1" />
                           <button className="icon-btn !w-6 !h-6" title="Copy hub address + fingerprint" onClick={() => void copyText(h, "Hub copied")}><FiCopy size={12} /></button>
                           {nodeRemoveArm === `hub:${h}` ? (
@@ -4000,7 +3995,7 @@ export default function App() {
                           )}
                         </div>
                         <span className="font-mono text-xs break-all">{addr}</span>
-                        {fp && <span className="font-mono text-[10px] text-[#a3a3a3] truncate" title={fp}>fp {fp.slice(0, 12)}...</span>}
+                        {fp && <span className="font-mono text-[11px] text-[#a3a3a3] truncate" title={fp}>fp {fp.slice(0, 12)}...</span>}
                       </div>
                     );
                   })}
@@ -4008,7 +4003,7 @@ export default function App() {
                 </div>
 
                 {(snap.discovered?.length ?? 0) > 0 && (<>
-                <label className="text-[13px] font-bold text-[#d4d4d4] mt-2">Discovered via hubs</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4] mt-2">Discovered via hubs</label>
                 <p className="text-[#a3a3a3] text-xs m-0">Live nodes from hub directories. Add one to pin it as your relay.</p>
                 <div className="grid grid-cols-2 gap-2">
                   {snap.discovered!.map((d) => {
@@ -4016,7 +4011,7 @@ export default function App() {
                     return (
                       <div key={d.addr + d.type} className="bg-[#1a1a1a] rounded-md p-3 flex flex-col gap-1.5 min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="text-[10px] font-bold tracking-wide bg-white/10 rounded px-1.5 py-0.5">{d.type.toUpperCase()}</span>
+                          <span className="text-[11px] font-semibold tracking-wide bg-white/10 rounded px-1.5 py-0.5">{d.type.toUpperCase()}</span>
                           <span className="flex-1" />
                           <span className="text-[11px] text-[#a3a3a3]">{d.capacity} slots{d.region ? ` - ${d.region}` : ""}</span>
                         </div>
@@ -4110,7 +4105,7 @@ export default function App() {
                   <div><p className="text-sm font-semibold m-0">Accent color</p><p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Primary buttons, badges and your bubbles</p></div>
                   <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
                     {ACCENT_PRESETS.map((p) => (
-                      <button key={p.id} title={p.name} onClick={() => { setAccentPresetId(p.id); setAccentCustom(""); }} className={`w-8 h-8 rounded-full transition-transform hover:scale-110 ${!accentCustom && accentPresetId === p.id ? "ring-2 ring-white/70 ring-offset-2 ring-offset-[#262626]" : ""}`} style={{ background: p.accent }} />
+                      <button key={p.id} title={p.name} onClick={() => { setAccentPresetId(p.id); setAccentCustom(""); }} className={`w-8 h-8 rounded-full ${!accentCustom && accentPresetId === p.id ? "ring-2 ring-white/70 ring-offset-2 ring-offset-[#262626]" : ""}`} style={{ background: p.accent }} />
                     ))}
                     <input type="color" title="Custom accent" value={accentCustom || "#38bdf8"} onChange={(e) => setAccentCustom(e.target.value)} className="w-8 h-8 rounded-full cursor-pointer bg-transparent border border-white/20 p-0.5" />
                   </div>
@@ -4158,7 +4153,7 @@ export default function App() {
                   </div>
                 </div>
                 <div className="h-px bg-white/[0.06]" />
-                <label className="text-[13px] font-bold text-[#d4d4d4]">API key</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">API key</label>
                 <input className="field font-mono !text-[13px]" type="password" autoComplete="off" placeholder={gifProvider === "klippy" ? "Klippy API key" : "GIPHY API key"} value={gifApiKey} onChange={(e) => setGifApiKey(e.target.value)} />
                 <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">
                   Stored only on this device and sent only to {gifProvider === "klippy" ? "Klippy" : "GIPHY"} when you search. Get a free key:{" "}
@@ -4172,7 +4167,7 @@ export default function App() {
                 </div>
                 <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">GIFs are sent as links and preview inline in the chat — no download, no size limit. Favorites below work without any API key.</p>
                 <div className="h-px bg-white/[0.06]" />
-                <label className="text-[13px] font-bold text-[#d4d4d4]">Favorite GIFs</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4]">Favorite GIFs</label>
                 <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Saved on this device — usable in the picker anytime, no API key needed. Star a search result to save it here, or add a direct GIF/image URL:</p>
                 <div className="flex gap-2">
                   <input className="field font-mono !text-xs flex-1 min-w-0" placeholder="https://…/fun.gif" value={favGifUrl} onChange={(e) => setFavGifUrl(e.target.value)} />
@@ -4223,7 +4218,7 @@ export default function App() {
                 </div>
                 </>)}
                 {settingsTab === "lock" && (<>
-                <label className="text-[13px] font-bold text-[#d4d4d4] mt-2">App lock</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4] mt-2">App lock</label>
                 <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Optional PIN for this device screen only. Your identity stays sealed by your recovery phrase underneath, and this device still unlocks automatically after a restart until the PIN was enabled.</p>
                 {!snap.lock_enabled ? (
                   <>
@@ -4243,7 +4238,7 @@ export default function App() {
                       <button className="btn !text-[#ff8a7a]" disabled={busy || !pinCurrent}
                         onClick={() => void act(async () => { await call("remove_lock_pin", { currentPin: pinCurrent }); setPinCurrent(""); }, "App lock removed")}>Remove lock</button>
                     </div>
-                    <label className="text-[13px] font-bold text-[#d4d4d4]">Auto-lock after inactivity</label>
+                    <label className="text-[13px] font-semibold text-[#d4d4d4]">Auto-lock after inactivity</label>
                     <select className="field" style={{ colorScheme: resolvedTheme === "light" ? "light" : "dark" }} value={String(snap.lock_timeout_sec ?? 0)}
                       onChange={(e) => void act(async () => { await call("set_lock_timeout", { sec: Number(e.target.value) }); })}>
                       <option value="0">Never</option>
@@ -4257,13 +4252,13 @@ export default function App() {
 
                 </>)}
                 {settingsTab === "advanced" && (<>
-                <label className="text-[13px] font-bold text-[#d4d4d4] mt-2">Advanced</label>
+                <label className="text-[13px] font-semibold text-[#d4d4d4] mt-2">Advanced</label>
                 <div className="bg-[#111111] rounded-md p-4 flex flex-col gap-3">
-                  <p className="font-bold text-sm m-0">First-time setup</p>
+                  <p className="font-semibold text-sm m-0">First-time setup</p>
                   <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Replay the welcome flow: theme, accent, wallpaper, font, network nodes/hubs, and your identity card.</p>
                   <button className="btn self-start" onClick={openSetupReplay}>Open first-time setup</button>
                   <div className="h-px bg-white/10 my-1" />
-                  <p className="font-bold text-sm m-0">Backup</p>
+                  <p className="font-semibold text-sm m-0">Backup</p>
                   <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Export your encrypted state file to Downloads. Keep it with your recovery phrase: the backup alone cannot unlock without it.</p>
                   <button className="btn self-start" disabled={busy} onClick={() => void act(async () => { const r = await call<{ path: string }>("export_state_backup"); showToast(`Backup saved: ${r.path}`); })}>Export backup</button>
                   <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Import a backup replaces this device's current account state. Afterwards unlock with the recovery phrase for that backup.</p>
@@ -4276,7 +4271,7 @@ export default function App() {
                     {importArmed ? "Tap again to import backup" : "Import backup"}
                   </button>
                   <div className="h-px bg-white/10 my-1" />
-                  <p className="font-bold text-sm m-0 text-[#ff8a7a]">Forget account</p>
+                  <p className="font-semibold text-sm m-0 text-[#ff8a7a]">Forget account</p>
                   <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Removes your identity, chats and device key from this device only. The same recovery phrase can restore the identity anywhere else.</p>
                   {resetButton}
                 </div>
@@ -4284,7 +4279,7 @@ export default function App() {
                 {settingsTab === "about" && (<>
                 <div className="flex flex-col items-center gap-3 py-4">
                   <img src="/logo.png" alt="roat logo" className="w-20 h-20 rounded-md shadow-lg select-none" />
-                  <p className="font-display font-bold text-[26px] m-0">roat</p>
+                  <p className="font-display font-semibold text-[26px] m-0">roat</p>
                   <p className="text-[#8a8a8a] text-sm text-center m-0 max-w-[340px] leading-relaxed">Seed-only decentralized messenger with xsro-sealed messages and relay mailboxes. Version {appVersion || "0.1.0"}</p>
                   <p className="text-[#666666] text-[11px] m-0">Interface designed with LavUIX</p>
                   <button className="btn !py-1.5 !text-sm" onClick={() => void copyText(diagnosticsText(), "Diagnostics copied")}>Copy diagnostics</button>
@@ -4306,7 +4301,7 @@ export default function App() {
                 {updInfo && (
                   <div className="bg-[#1a1a1a] rounded-md p-4 flex items-center gap-3">
                     <div className="flex-1 min-w-0">
-                      <p className="font-bold text-sm m-0">Version {updInfo.tag} is available</p>
+                      <p className="font-semibold text-sm m-0">Version {updInfo.tag} is available</p>
                       <p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Downloaded, installed and restarted automatically.</p>
                     </div>
                     <div className="flex flex-col items-end gap-1 shrink-0">
@@ -4318,7 +4313,7 @@ export default function App() {
                 </>)}
                 {settingsTab === "security" && (<>
                 <div className="bg-[#111111] rounded-md p-4 mt-2 flex flex-col gap-2">
-                  <p className="flex items-center gap-2 font-bold text-sm m-0 text-[#d4d4d4]"><FiShield size={16} /> Security</p>
+                  <p className="flex items-center gap-2 font-semibold text-sm m-0 text-[#d4d4d4]"><FiShield size={16} /> Security</p>
                   <p className="font-mono text-xs text-[#8a8a8a] m-0 break-all">Recipient key<br /><span className="text-[#e8e5e0]">{snap.recipient_key_id}</span></p>
                   <p className="font-mono text-xs text-[#8a8a8a] m-0 break-all">Signer key<br /><span className="text-[#e8e5e0]">{snap.sender_key_id}</span></p>
                   <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">There is no forward secrecy in the xsro envelope yet, so recorded messages decrypt if a recipient key leaks. This device stays unlocked with an encrypted device key stored only here; delete device.key in the app data folder to require the phrase again.</p>
@@ -4354,7 +4349,7 @@ export default function App() {
             {ctxMenu.kind === "msg" && ctxMenu.msg && (<>
               <div className="flex flex-wrap items-center justify-center gap-1 py-1.5 border-b border-white/[0.06] mb-1">
                 {REACTIONS.map((em) => (
-                  <button key={em} className="text-xl hover:scale-125 transition-transform px-1" disabled={reactionBusy} onClick={() => { void toggleReaction(ctxMenu.conv, ctxMenu.msg!, em); setCtxMenu(null); }}>{em}</button>
+                  <button key={em} className="text-xl rounded px-1 hover:bg-white/10 transition-colors" disabled={reactionBusy} onClick={() => { void toggleReaction(ctxMenu.conv, ctxMenu.msg!, em); setCtxMenu(null); }}>{em}</button>
                 ))}
               </div>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setReplyMsg(ctxMenu.msg!); setEditMsg(null); setCtxMenu(null); composerRef.current?.focus(); }}><FiCornerUpLeft size={15} /> Reply</button>
@@ -4375,7 +4370,7 @@ export default function App() {
             {ctxMenu.kind === "chat" && ctxEntry && (<>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { void openConv(ctxMenu.conv); setCtxMenu(null); }}><FiMessage size={15} /> Open chat</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setInfoConv(ctxMenu.conv); setShowInfoPane(true); setCtxMenu(null); }}><FiUser size={15} /> View profile</button>
-              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("set_pinned", { conv: ctxMenu.conv, pinned: !ctxEntry.pinned }); }); }}>{ctxEntry.pinned ? <FiPinFill size={15} /> : <FiPin size={15} />} {ctxEntry.pinned ? "Unpin chat" : "Pin chat"}</button>
+              <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("set_pinned", { conv: ctxMenu.conv, pinned: !ctxEntry.pinned }); }); }}>{ctxEntry.pinned ? <FiPin size={15} /> : <FiPin size={15} />} {ctxEntry.pinned ? "Unpin chat" : "Pin chat"}</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("set_archived", { conv: ctxMenu.conv, archived: !ctxEntry.archived }); }); }}><FiArchive size={15} /> {ctxEntry.archived ? "Unarchive chat" : "Archive chat"}</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("set_muted", { conv: ctxMenu.conv, muted: !ctxEntry.muted }); }); }}><FiBell size={15} /> {ctxEntry.muted ? "Unmute chat" : "Mute chat"}</button>
               <button className="flex items-center gap-2.5 px-2.5 py-2 rounded text-left text-sm hover:bg-white/[0.06] w-full" onClick={() => { setCtxMenu(null); void act(async () => { await call("read_conversation", { conv: ctxMenu.conv }); }); }}><FiCheck size={15} /> Mark as read</button>

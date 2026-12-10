@@ -1679,30 +1679,51 @@ fn install_update(
             c.arg("/S");
             c
         };
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: never flash a terminal
+        // No CREATE_NO_WINDOW here: NSIS /S and msiexec /passive are already
+        // window-light, and hiding the console would also hide installer
+        // failures (e.g. UAC declined), leaving the app to exit as if the
+        // update had worked.
         cmd.spawn()
             .map_err(|e| format!("launch installer failed: {e}"))?;
         app.exit(0);
     }
     #[cfg(target_os = "linux")]
     {
+        fn find_in_path(prog: &str) -> Option<std::path::PathBuf> {
+            let path = std::env::var_os("PATH")?;
+            std::env::split_paths(&path)
+                .map(|d| d.join(prog))
+                .find(|p| p.is_file())
+        }
         let lower = asset_name.to_ascii_lowercase();
         if lower.ends_with(".deb") || lower.ends_with(".rpm") {
-            let (prog, args): (&str, &[&str]) = if lower.ends_with(".deb") {
-                ("dpkg", &["-i"][..])
+            let pkexec = find_in_path("pkexec").ok_or_else(|| {
+                "pkexec not found — install the downloaded package manually, or install polkit"
+                    .to_string()
+            })?;
+            // apt-get resolves the .deb's library dependencies; a bare
+            // `dpkg -i` fails outright when one is missing. rpm -U is fine.
+            let (prog, args): (&str, Vec<&str>) = if lower.ends_with(".deb") {
+                if find_in_path("apt-get").is_some() {
+                    ("apt-get", vec!["install", "-y"])
+                } else {
+                    ("dpkg", vec!["-i"])
+                }
             } else {
-                ("rpm", &["-U"][..])
+                ("rpm", vec!["-U"])
             };
-            let status = std::process::Command::new("pkexec")
+            let status = std::process::Command::new(&pkexec)
                 .arg(prog)
-                .args(args)
+                .args(&args)
                 .arg(dest)
                 .status()
                 .map_err(|e| format!("install failed: {e}"))?;
             if !status.success() {
                 let _ = std::fs::remove_file(dest);
-                return Err("install failed (package manager exited nonzero)".into());
+                return Err(format!(
+                    "install failed ({prog} exited nonzero) — try the manual download in Settings > Updates"
+                )
+                .into());
             }
             let _ = std::process::Command::new("roat").spawn();
         } else {

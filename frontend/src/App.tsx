@@ -245,8 +245,11 @@ function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 function isNewerVersion(latest: string, current: string): boolean {
-  const a = latest.split(".").map((n) => parseInt(n, 10) || 0);
-  const b = current.split(".").map((n) => parseInt(n, 10) || 0);
+  // Strip any -prerelease/+build suffix so "0.6.5-beta1" compares as 0.6.5
+  // (the backend does the authoritative compare before installing).
+  const core = (s: string) => s.trim().replace(/^v/, "").split(/[-+]/)[0];
+  const a = core(latest).split(".").map((n) => parseInt(n, 10) || 0);
+  const b = core(current).split(".").map((n) => parseInt(n, 10) || 0);
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
     if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
   }

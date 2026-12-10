@@ -1,14 +1,10 @@
 <div align="center">
 
-<img src="frontend/public/logo.png" alt="roat logo" width="112" />
+<img src="assets/readme/hero.png" alt="roat — a decentralized messenger with no accounts and no central server. Seed-phrase identity, messages sealed end-to-end, relays that can't read your mail." width="100%" />
 
-# roat
+[![Release](https://img.shields.io/github/v/tag/TriponOSS/roat?label=release&color=3dd68c)](https://github.com/TriponOSS/roat/releases) ![Rust](https://img.shields.io/badge/rust-1.87%2B-orange) ![Tauri](https://img.shields.io/badge/tauri-v2-blue) ![License](https://img.shields.io/badge/license-MIT-green)
 
-**A decentralized messenger with no accounts and no central server.**
-
-Identity is a seed phrase. Messages are sealed end-to-end. Relay nodes only carry opaque mailboxes.
-
-![Rust](https://img.shields.io/badge/rust-1.87%2B-orange) ![Tauri](https://img.shields.io/badge/tauri-v2-blue) ![License](https://img.shields.io/badge/license-MIT-green)
+**[Download](https://github.com/TriponOSS/roat/releases)** · [Why roat](#why-roat) · [Features](#features) · [Quick start](#quick-start) · [Security model](#security-model--read-this)
 
 </div>
 
@@ -20,19 +16,17 @@ roat is a peer-to-peer messenger for people and groups. There is no account data
 
 Messages travel through volunteer **relay nodes** that keep sealed mailboxes. A relay can store and forward envelopes, but it cannot read them, forge senders, or link a message to its contents. **Hubs** are an optional directory layer: they list live relay nodes by signed heartbeat so clients can discover relays without hardcoding addresses. Hubs never see messages.
 
-```
-                 +-------------------+
-   you (app)     |  xsro-sealed DM   |     friend (app)
-  -------------->|  relay mailbox    |--------------.
-                 |  (stores opaque)  |
-                 +-------------------+
-                          ^
-             signed node directory (heartbeat)
-                          |
-                    +-----------+
-                    |   Hub     |  directory only, no mail
-                    +-----------+
-```
+<div align="center"><img src="assets/readme/architecture.png" alt="You seal a message on your device, a relay mailbox stores the opaque envelope, and your friend unseals it on theirs. A hub only lists live relays by signed heartbeat." width="100%" /></div>
+
+## Why roat
+
+|  | Big-platform messengers | roat |
+| --- | --- | --- |
+| **Account** | Email or phone number, stored in their database | None — your identity is a 24-word seed phrase generated on your device |
+| **Servers** | Company-run; one party controls (and can cut off) the network | Volunteer relay nodes — anyone can run one, including you |
+| **Who can read your messages** | The platform's servers hold and process them | Nobody in between — messages are sealed on your device and only unsealed on the recipient's |
+| **Recovery** | Password reset via email/SMS | Phrase only. Lose it and the identity is gone — no reset, no escrow, by design |
+| **Source** | Closed | MIT, self-hostable: the same binary is the app, a relay node, or a hub |
 
 ## Features
 
@@ -46,6 +40,8 @@ Messages travel through volunteer **relay nodes** that keep sealed mailboxes. A 
 - **Self-hostable** — the same binary runs as the desktop app, a relay node, or a hub: `roat`, `roat --node`, `roat --hub`. Deployment-only source lives in [TriponOSS/roat-node](https://github.com/TriponOSS/roat-node).
 
 ## Quick start
+
+Grab a prebuilt Windows or Linux build from [GitHub Releases](https://github.com/TriponOSS/roat/releases), or build from source:
 
 Prerequisites: Rust (1.87+), Node.js 22+, and on Linux the Tauri prerequisites (`webkit2gtk-4.1`, `gtk3`, `libsoup3`, `librsvg`, `patchelf`).
 

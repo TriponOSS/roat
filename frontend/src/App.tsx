@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense, type
 import { listen } from "@tauri-apps/api/event";
 const QRCodeLazy = lazy(() => import("react-qr-code"));
 import { FiArchive, FiBell, FiMic, FiCopy, FiCornerUpLeft, FiDownload, FiEdit2, FiEye, FiFileText, FiGlobe, FiInfo, FiLock, FiPaperclip, FiPin, FiPlus, FiRefreshCw, FiSearch, FiSend, FiSettings, FiShare2, FiShield, FiSliders, FiSmile, FiTrash2, FiUpload, FiUser, FiUserPlus, FiUsers, FiX, FiMessage, FiMoreHorizontal } from "./icons";
-import { Toggle, Avatar, MatrixRain, IdentityCard, WindowChrome, LazyImage, Rings, dataUrl, ReactionChips, CtxMenuOverlay, LightboxOverlay } from "./components";
+import { Toggle, Avatar, MatrixRain, IdentityCard, WindowChrome, LazyImage, InlineVideo, Rings, dataUrl, ReactionChips, CtxMenuOverlay, LightboxOverlay } from "./components";
 import { renderMarkdown } from "./markdown";
 import { call, isServerInviteKind, normalizeSnapshot } from "./api";
 import type { InvitePreview, GifItem, Msg, Snapshot, PendingFile, Entry, Modal, SettingsTab, CtxMenu } from "./types";
@@ -195,7 +195,7 @@ export default function App() {
   const [expandedServers, setExpandedServers] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem("roat_expanded_servers") || "{}"); } catch { return {}; } });
   useEffect(() => { try { localStorage.setItem("roat_expanded_servers", JSON.stringify(expandedServers)); } catch { /* ignore */ } }, [expandedServers]);
   useEffect(() => {
-    const list = snap?.servers ?? snap?.racks;
+    const list = snap?.servers;
     if (!list?.length) return;
     const ids = new Set(list.map((r) => r.server_id));
     setExpandedServers((prev) => {
@@ -878,7 +878,7 @@ export default function App() {
       }
       seenMsgIdsRef.current = map;
       prevReqCountRef.current = (snap?.friend_requests ?? []).length;
-      prevUnacceptedServersRef.current = ((snap?.servers ?? snap?.racks) ?? []).filter((r) => !r.accepted).length;
+      prevUnacceptedServersRef.current = ((snap?.servers) ?? []).filter((r) => !r.accepted).length;
     };
     if (!snap || !snap.unlocked) return;
     if (!seededRef.current) {
@@ -900,7 +900,7 @@ export default function App() {
     const reqCount = (snap.friend_requests ?? []).length;
     const newRequest = reqCount > prevReqCountRef.current;
     prevReqCountRef.current = reqCount;
-    const unacceptedServers = ((snap.servers ?? snap.racks) ?? []).filter((r) => !r.accepted).length;
+    const unacceptedServers = ((snap.servers) ?? []).filter((r) => !r.accepted).length;
     const newServerInvite = unacceptedServers > prevUnacceptedServersRef.current;
     prevUnacceptedServersRef.current = unacceptedServers;
     if (!notifEnabledRef.current) return;
@@ -1744,9 +1744,9 @@ export default function App() {
   // ---------- main ----------
   const contacts = snap.contacts ?? [];
   const groups = snap.groups ?? [];
-  const servers = snap.servers ?? snap.racks ?? [];
+  const servers = snap.servers ?? [];
   const serversSorted = [...servers].sort((a, b) => a.name.localeCompare(b.name));
-  const serverChannelIds = new Set(servers.filter((r) => r.accepted).flatMap((r) => r.groups.map((g) => g.group_id)));
+  const serverChannelIds = new Set(servers.filter((r) => r.accepted).flatMap((r) => r.channels.map((g) => g.group_id)));
   const infoServerState = servers.find((r) => r.server_id === infoServer);
   const nameOf = (userid?: string) => {
     if (!userid) return "";
@@ -2030,6 +2030,8 @@ export default function App() {
       <div className="mb-1.5">
         {m.file.mime.startsWith("image/") ? (
           <LazyImage src={dataUrl(m.file.mime, m.file.data_b64)} alt={m.file.name} onClick={() => setLightbox({ src: dataUrl(m.file!.mime, m.file!.data_b64), name: m.file!.name, size: m.file!.size, conv, msgId: m.id })} />
+        ) : m.file.mime.startsWith("video/") ? (
+          <InlineVideo mime={m.file.mime} b64={m.file.data_b64} />
         ) : m.file.mime.startsWith("audio/") ? (
           <audio controls preload="metadata" src={dataUrl(m.file.mime, m.file.data_b64)} className="w-full max-w-[280px]" />
         ) : (
@@ -2154,10 +2156,10 @@ export default function App() {
             ))}
             {showServers && serversSorted.length > 0 && mainEntries.length > 0 && <div aria-hidden="true" className="w-8 h-0.5 rounded bg-white/15 my-1.5" />}
             {showServers && serversSorted.slice(0, 8).map((server) => {
-              const sUnread = server.groups.reduce((n, rg) => n + unreadOf(`group:${rg.group_id}`), 0);
-              const sActive = server.groups.some((rg) => selected === `group:${rg.group_id}`);
+              const sUnread = server.channels.reduce((n, rg) => n + unreadOf(`group:${rg.group_id}`), 0);
+              const sActive = server.channels.some((rg) => selected === `group:${rg.group_id}`);
               return (
-                <button key={server.server_id} title={`${server.name}${sUnread > 0 ? ` — ${sUnread} unread` : ""}`} aria-label={`${server.name}${sUnread > 0 ? `, ${sUnread} unread` : ""}`} className="group/rail relative rounded-full transition-opacity" onClick={() => { const dg = server.groups.find((g) => g.group_id === server.default_group_id); const knownD = dg ? groups.find((g) => g.group_id === dg.group_id) : undefined; if (server.accepted && dg && knownD?.members.includes(snap.userid ?? "")) void openConv(`group:${dg.group_id}`); else { setSidebarWidth(340); sidebarWidthRef.current = 340; try { localStorage.setItem("roat_sidebar_width", "340"); } catch { /* ignore */ } } }}>
+                <button key={server.server_id} title={`${server.name}${sUnread > 0 ? ` — ${sUnread} unread` : ""}`} aria-label={`${server.name}${sUnread > 0 ? `, ${sUnread} unread` : ""}`} className="group/rail relative rounded-full transition-opacity" onClick={() => { const dg = server.channels.find((g) => g.group_id === server.default_group_id); const knownD = dg ? groups.find((g) => g.group_id === dg.group_id) : undefined; if (server.accepted && dg && knownD?.members.includes(snap.userid ?? "")) void openConv(`group:${dg.group_id}`); else { setSidebarWidth(340); sidebarWidthRef.current = 340; try { localStorage.setItem("roat_sidebar_width", "340"); } catch { /* ignore */ } } }}>
                   {discordRail && (sActive || sUnread > 0) && <span aria-hidden="true" className="absolute -left-[9px] top-1/2 -translate-y-1/2 w-1 rounded-full bg-white transition-all" style={{ height: sActive ? 36 : 12 }} />}
                   <Avatar userid={server.server_id} size={40} picB64={server.pic_b64} squircle={discordRail && sActive} />
                   {showServerBadges && sUnread > 0 && <span className="badge-accent absolute -bottom-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-semibold flex items-center justify-center ring-2 ring-[#1a1a1a]">{sUnread > 99 ? "99+" : sUnread}</span>}
@@ -2223,11 +2225,11 @@ export default function App() {
               </div>
               {serversSorted.map((server) => {
                 const expanded = expandedServers[server.server_id] !== false;
-                const rUnread = server.groups.reduce((n, rg) => n + unreadOf(`group:${rg.group_id}`), 0);
+                const rUnread = server.channels.reduce((n, rg) => n + unreadOf(`group:${rg.group_id}`), 0);
                 return (
                   <div key={server.server_id} className="flex flex-col">
                     <div className="flex items-center gap-1 px-3 py-1.5 rounded-md hover:bg-white/[0.04]">
-                      <button aria-expanded={expanded} aria-label={server.name} className="flex items-center gap-2.5 flex-1 min-w-0 text-left" onClick={() => { const dg = server.groups.find((g) => g.group_id === server.default_group_id); const knownD = dg ? groups.find((g) => g.group_id === dg.group_id) : undefined; if (server.accepted && dg && knownD?.members.includes(snap.userid ?? "")) void openConv(`group:${dg.group_id}`); else setExpandedServers((p) => ({ ...p, [server.server_id]: !(p[server.server_id] !== false) })); }}>
+                      <button aria-expanded={expanded} aria-label={server.name} className="flex items-center gap-2.5 flex-1 min-w-0 text-left" onClick={() => { const dg = server.channels.find((g) => g.group_id === server.default_group_id); const knownD = dg ? groups.find((g) => g.group_id === dg.group_id) : undefined; if (server.accepted && dg && knownD?.members.includes(snap.userid ?? "")) void openConv(`group:${dg.group_id}`); else setExpandedServers((p) => ({ ...p, [server.server_id]: !(p[server.server_id] !== false) })); }}>
                         <Avatar userid={server.server_id} size={32} picB64={server.pic_b64} />
                         <span className="text-sm font-semibold truncate flex-1">{server.name}{!server.accepted ? <span className="text-[11px] text-[#8a8a8a] font-medium"> · invite</span> : ""}</span>
                         {showServerBadges && rUnread > 0 && <span className="badge-pop badge-accent min-w-5 h-5 px-1.5 rounded text-[11px] font-semibold flex items-center justify-center shrink-0">{rUnread}</span>}
@@ -2238,11 +2240,11 @@ export default function App() {
                       )}
                       <button className="icon-btn !w-8 !h-8 shrink-0" title="Server info" aria-label="Server info" onClick={() => openServerInfo(server.server_id)}><FiInfo size={15} /></button>
                     </div>
-                    {expanded && server.groups.map((rg, gi) => {
+                    {expanded && server.channels.map((rg, gi) => {
                       const known = groups.find((g) => g.group_id === rg.group_id);
                       const isMember = !!known && known.members.includes(snap.userid ?? "");
                       const gu = unreadOf(`group:${rg.group_id}`);
-                      const prevCat = gi > 0 ? server.groups[gi - 1].category : undefined;
+                      const prevCat = gi > 0 ? server.channels[gi - 1].category : undefined;
                       return (
                         <div key={rg.group_id}>
                           {rg.category && rg.category !== prevCat && <div className="pl-[52px] pr-3 pt-2 pb-0.5 text-[11px] font-bold uppercase tracking-wider text-[#8a8a8a]">{rg.category}</div>}
@@ -2474,7 +2476,7 @@ export default function App() {
               )}
               {pendingFiles.map((pf, pfIndex) => (
                 <div key={pfIndex} className="flex items-center justify-between bg-[#1a1a1a] rounded-t-xl px-3.5 py-2 mb-0 border-b border-white/[0.04]">
-                  <span className="flex items-center gap-2 text-sm min-w-0">{pf.mime.startsWith("image/") ? <img src={dataUrl(pf.mime, pf.data_b64)} alt={pf.name} className="w-9 h-9 rounded object-cover shrink-0" /> : <FiFileText size={16} className="text-[#d4d4d4] shrink-0" />}<span className="truncate">{pf.name}</span><span className="text-[#8a8a8a] text-xs shrink-0">{fmtBytes(pf.size)}</span></span>
+                  <span className="flex items-center gap-2 text-sm min-w-0">{pf.mime.startsWith("image/") ? <img src={dataUrl(pf.mime, pf.data_b64)} alt={pf.name} className="w-9 h-9 rounded object-cover shrink-0" /> : pf.mime.startsWith("video/") ? <video src={dataUrl(pf.mime, pf.data_b64)} muted playsInline preload="metadata" aria-label={pf.name} className="w-14 h-9 rounded object-cover shrink-0 bg-black" /> : <FiFileText size={16} className="text-[#d4d4d4] shrink-0" />}<span className="truncate">{pf.name}</span><span className="text-[#8a8a8a] text-xs shrink-0">{fmtBytes(pf.size)}</span></span>
                   <button type="button" aria-label="Remove attachment" title="Remove attachment" className="icon-btn !w-8 !h-8 shrink-0" onClick={() => setPendingFiles((v) => v.filter((_, i) => i !== pfIndex))}><FiX size={15} /></button>
                 </div>
               ))}
@@ -2963,7 +2965,7 @@ export default function App() {
             <div className="flex flex-col items-center gap-2 py-2">
               <Avatar userid={infoServerState.server_id} size={84} picB64={serverPicDraft || infoServerState.pic_b64} />
               <h4 className="font-display font-semibold text-[20px] m-0 text-center">{infoServerState.name}</h4>
-              <span className="text-[#8a8a8a] text-[13px] text-center">owner {nameOf(infoServerState.owner_userid)}{infoServerState.owner_userid === snap.userid ? " (you)" : ""} · {infoServerState.groups.length} channels · {infoServerState.members.length} members{infoServerState.created_ms ? ` · created ${new Date(infoServerState.created_ms).toLocaleDateString()}` : ""} · revision {infoServerState.revision}</span>
+              <span className="text-[#8a8a8a] text-[13px] text-center">owner {nameOf(infoServerState.owner_userid)}{infoServerState.owner_userid === snap.userid ? " (you)" : ""} · {infoServerState.channels.length} channels · {infoServerState.members.length} members{infoServerState.created_ms ? ` · created ${new Date(infoServerState.created_ms).toLocaleDateString()}` : ""} · revision {infoServerState.revision}</span>
               {infoServerState.description && <p className="text-[#d4d4d4] text-sm m-0 text-center leading-relaxed px-2">{infoServerState.description}</p>}
             </div>
             {!infoServerState.accepted && infoServerState.members.includes(snap.userid ?? "") && (
@@ -2992,7 +2994,7 @@ export default function App() {
             )}
             <label className="text-[13px] font-semibold text-[#d4d4d4] mt-1">Channels</label>
             <div className="flex flex-col gap-0.5">
-              {infoServerState.groups.map((rg, gi) => {
+              {infoServerState.channels.map((rg, gi) => {
                 const known = groups.find((g) => g.group_id === rg.group_id);
                 const isMember = !!known && known.members.includes(snap.userid ?? "");
                 const gu = unreadOf(`group:${rg.group_id}`);
@@ -3008,7 +3010,7 @@ export default function App() {
                     </button>
                     {infoServerState.owner_userid === snap.userid && (<>
                       <button className="icon-btn !w-8 !h-8 shrink-0" title="Move up" aria-label="Move up" disabled={gi === 0 || busy} onClick={() => void act(async () => { await call("move_channel_in_server", { serverId: infoServerState.server_id, groupId: rg.group_id, up: true }); })}>↑</button>
-                      <button className="icon-btn !w-8 !h-8 shrink-0" title="Move down" aria-label="Move down" disabled={gi === infoServerState.groups.length - 1 || busy} onClick={() => void act(async () => { await call("move_channel_in_server", { serverId: infoServerState.server_id, groupId: rg.group_id, up: false }); })}>↓</button>
+                      <button className="icon-btn !w-8 !h-8 shrink-0" title="Move down" aria-label="Move down" disabled={gi === infoServerState.channels.length - 1 || busy} onClick={() => void act(async () => { await call("move_channel_in_server", { serverId: infoServerState.server_id, groupId: rg.group_id, up: false }); })}>↓</button>
                       <input key={rg.category ?? ""} defaultValue={rg.category ?? ""} placeholder="Category" aria-label="Channel category" className="field !w-24 !py-1 !text-xs shrink-0" onBlur={(e) => { const v = e.target.value.trim(); if (v !== (rg.category ?? "")) void act(async () => { await call("set_server_channel_category", { serverId: infoServerState.server_id, groupId: rg.group_id, category: v }); }, "Category saved"); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
                       <button className="icon-btn !w-8 !h-8 shrink-0" title={infoServerState.default_group_id === rg.group_id ? "Remove as default channel" : "Make default channel"} aria-label="Toggle default channel" style={infoServerState.default_group_id === rg.group_id ? { color: "var(--accent)" } : undefined} onClick={() => void act(async () => { await call("set_server_default_channel", { serverId: infoServerState.server_id, groupId: infoServerState.default_group_id === rg.group_id ? "" : rg.group_id }); }, "Default channel updated")}>★</button>
                       {serverChannelRemoveArm === rg.group_id ? (
@@ -3020,13 +3022,13 @@ export default function App() {
                   </div>
                 );
               })}
-              {infoServerState.groups.length === 0 && <p className="text-[#a3a3a3] text-xs px-1 py-1">No channels in this server yet{infoServerState.owner_userid === snap.userid ? " — add one below or create a new channel." : "."}</p>}
+              {infoServerState.channels.length === 0 && <p className="text-[#a3a3a3] text-xs px-1 py-1">No channels in this server yet{infoServerState.owner_userid === snap.userid ? " — add one below or create a new channel." : "."}</p>}
             </div>
             {infoServerState.owner_userid === snap.userid && (
               <>
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Add existing channel</label>
                 <div className="flex flex-col gap-0.5 max-h-36 overflow-y-auto">
-                  {groups.filter((g) => g.members.includes(snap.userid ?? "") && !infoServerState.groups.some((rg) => rg.group_id === g.group_id)).map((g) => (
+                  {groups.filter((g) => g.members.includes(snap.userid ?? "") && !infoServerState.channels.some((rg) => rg.group_id === g.group_id)).map((g) => (
                     <label key={g.group_id} className="flex items-center gap-3 px-2 py-1.5 rounded-md hover:bg-white/[0.04] cursor-pointer select-none">
                       <input type="checkbox" checked={serverChannelSel.includes(g.group_id)} className="w-4 h-4 accent-neutral-300 shrink-0" onChange={(e) => setServerChannelSel((v) => e.target.checked ? [...v, g.group_id] : v.filter((x) => x !== g.group_id))} />
                       <Avatar userid={g.group_id} size={30} />

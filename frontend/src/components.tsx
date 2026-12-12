@@ -239,6 +239,33 @@ export function LazyImage({ src, alt, onClick }: { src: string; alt: string; onC
   );
 }
 
+// Inline video attachment, played in place like audio. Blob URL instead of
+// a data: URL: some WebViews buffer data: videos whole-file and break
+// seeking, blobs stream/seek normally. Revoked on unmount.
+export function InlineVideo({ mime, b64 }: { mime: string; b64: string }) {
+  const url = useMemo(() => {
+    try {
+      const bin = atob(b64.replace(/\s/g, ""));
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return URL.createObjectURL(new Blob([bytes], { type: mime }));
+    } catch {
+      return dataUrl(mime, b64);
+    }
+  }, [mime, b64]);
+  useEffect(() => () => { if (url.startsWith("blob:")) URL.revokeObjectURL(url); }, [url]);
+  return (
+    <video
+      controls
+      preload="metadata"
+      playsInline
+      src={url}
+      onDoubleClick={(e) => e.stopPropagation()}
+      className="block w-full max-w-[420px] max-h-72 rounded-md my-1 bg-black"
+    />
+  );
+}
+
 // Inline spoiler: blurred until clicked (Discord-style ||text||).
 export function Spoiler({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);

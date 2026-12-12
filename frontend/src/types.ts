@@ -2,7 +2,7 @@
 export interface Contact { userid: string; name: string; pending?: boolean; pic_b64?: string; recipient_key_id?: string; sender_key_id?: string; relay_addr?: string | null; relay_state?: string }
 export interface GroupMemberDetail { userid: string; recipient_key_id: string; sender_key_id: string; pic_b64?: string }
 export interface Group { group_id: string; name: string; accepted: boolean; members: string[]; members_detail?: GroupMemberDetail[]; owner_userid: string; revision: number; relay_state?: string }
-export interface Server { server_id: string; rack_id?: string; channels?: { group_id: string; name: string; category?: string }[]; name: string; owner_userid: string; revision: number; accepted: boolean; members: string[]; members_detail?: { userid: string; pic_b64?: string }[]; groups: { group_id: string; name: string; category?: string }[]; pic_b64?: string; description?: string; default_group_id?: string; created_ms?: number }
+export interface Server { server_id: string; channels: { group_id: string; name: string; category?: string }[]; name: string; owner_userid: string; revision: number; accepted: boolean; members: string[]; members_detail?: { userid: string; pic_b64?: string }[]; pic_b64?: string; description?: string; default_group_id?: string; created_ms?: number }
 export interface InvitePreview { kind: string; id: string; name: string; owner_userid: string; owner_name: string; nodes: string[]; member_count: number; revision: number; already_known: boolean; accepted: boolean }
 export interface FriendRequest { userid: string; name: string; ts: number; pic_b64?: string; recipient_key_id?: string; sender_key_id?: string }
 export interface GifItem { preview: string; full: string; title: string }
@@ -25,7 +25,7 @@ export interface Snapshot {
   pinned?: string[]; archived?: string[]; muted?: string[]; typing?: string[]; auto_available?: boolean;
   friend_requests?: FriendRequest[];
   profile_pic_b64?: string;
-  servers?: Server[]; racks?: Server[]; // racks = legacy backend key, same payload
+  servers?: Server[];
   ui_locked?: boolean; lock_enabled?: boolean; lock_timeout_sec?: number;
   drafts?: Record<string, string>;
 }

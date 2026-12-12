@@ -15,8 +15,8 @@ fn member(id: &Identity) -> GroupMember {
 }
 
 #[tokio::test]
-async fn rack_sync_and_hostile_paths() {
-    let dir = std::env::temp_dir().join(format!("roat-rack-test-{}", std::process::id()));
+async fn server_sync_and_hostile_paths() {
+    let dir = std::env::temp_dir().join(format!("roat-server-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -56,45 +56,45 @@ async fn rack_sync_and_hostile_paths() {
         carol.identity.userid.clone(),
     );
 
-    // --- rack invite / accept preserves pending until Join ---
+    // --- server invite / accept preserves pending until Join ---
     let rid = alice
-        .create_rack("crew", std::slice::from_ref(&bu))
+        .create_server("crew", std::slice::from_ref(&bu))
         .await
         .unwrap();
     bob.poll_all().await.unwrap();
     assert!(
         bob.state
-            .racks
+            .servers
             .get(&rid)
             .map(|r| !r.accepted)
             .unwrap_or(false),
-        "rack invite pending"
+        "server invite pending"
     );
-    bob.accept_rack(&rid).await.unwrap();
+    bob.accept_server(&rid).await.unwrap();
     alice.poll_all().await.unwrap(); // rack_accepted processed
 
-    // --- channel added to rack; adding a rack member syncs them into it ---
+    // --- channel added to server; adding a server member syncs them into it ---
     let gid = alice
         .create_group("announce", std::slice::from_ref(&bu))
         .await
         .unwrap();
     bob.poll_all().await.unwrap();
     bob.accept_group(&gid).unwrap();
-    alice.add_group_to_rack(&rid, &gid).await.unwrap();
+    alice.add_channel_to_server(&rid, &gid).await.unwrap();
     bob.poll_all().await.unwrap();
 
-    alice.add_rack_member(&rid, &cu).await.unwrap();
+    alice.add_server_member(&rid, &cu).await.unwrap();
     carol.poll_all().await.unwrap();
     assert!(
         carol
             .state
-            .racks
+            .servers
             .get(&rid)
             .map(|r| !r.accepted)
             .unwrap_or(false),
-        "carol rack invite pending"
+        "carol server invite pending"
     );
-    carol.accept_rack(&rid).await.unwrap();
+    carol.accept_server(&rid).await.unwrap();
     alice.poll_all().await.unwrap(); // rack_accepted -> resync channels
     carol.poll_all().await.unwrap();
     assert!(
@@ -104,7 +104,7 @@ async fn rack_sync_and_hostile_paths() {
             .get(&gid)
             .map(|g| !g.accepted)
             .unwrap_or(false),
-        "carol should have a pending channel invite from rack sync"
+        "carol should have a pending channel invite from server sync"
     );
     carol.accept_group(&gid).unwrap();
     alice.send_group(&gid, "welcome carol").await.unwrap();
@@ -117,8 +117,8 @@ async fn rack_sync_and_hostile_paths() {
         .unwrap_or_default();
     assert!(chist.iter().any(|x| x.body == "welcome carol"));
 
-    // --- removing a rack member removes them from owned channels ---
-    alice.remove_rack_member(&rid, &cu).await.unwrap();
+    // --- removing a server member removes them from owned channels ---
+    alice.remove_server_member(&rid, &cu).await.unwrap();
     assert!(
         alice
             .state

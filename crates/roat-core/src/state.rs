@@ -165,24 +165,28 @@ pub struct OutboxEntry {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-pub struct RackGroupRef {
+pub struct ServerGroupRef {
     pub group_id: String,
     pub name: String,
-    /// Optional sidebar category header inside the rack ("" = uncategorized).
+    /// Optional sidebar category header inside the server ("" = uncategorized).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub category: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-pub struct RackDescriptor {
-    pub rack_id: String,
+pub struct ServerDescriptor {
+    /// Wire name stays "rack_id": descriptors are owner-signed over their
+    /// JSON bytes, so renaming the key would break verification of every
+    /// descriptor minted by older clients.
+    #[serde(rename = "rack_id")]
+    pub server_id: String,
     pub name: String,
     pub owner_userid: String,
     pub owner_signer_public: SignerPublic,
     pub revision: u64,
     pub created_ms: u64,
     pub members: Vec<GroupMember>,
-    pub groups: Vec<RackGroupRef>,
+    pub groups: Vec<ServerGroupRef>,
     /// Server picture (JPEG, base64url). Excluded from signed bytes (like
     /// member pics) so older clients still verify; only the owner-bound
     /// envelope sender can set it.
@@ -202,7 +206,7 @@ pub struct RackDescriptor {
     pub sig_pq_b64: String,
 }
 
-impl RackDescriptor {
+impl ServerDescriptor {
     pub fn signing_bytes(&self) -> Vec<u8> {
         let mut clone = self.clone();
         clone.sig_ed_b64 = String::new();
@@ -219,7 +223,7 @@ impl RackDescriptor {
         for g in clone.groups.iter_mut() {
             g.category.clear();
         }
-        serde_json::to_vec(&clone).expect("rack descriptor json")
+        serde_json::to_vec(&clone).expect("server descriptor json")
     }
     pub fn member(&self, userid: &str) -> Option<&GroupMember> {
         self.members.iter().find(|m| m.userid == userid)
@@ -227,12 +231,12 @@ impl RackDescriptor {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-pub struct RackState {
-    pub descriptor: RackDescriptor,
+pub struct ServerState {
+    pub descriptor: ServerDescriptor,
     pub accepted: bool,
 }
 
-/// A pasteable group/rack invitation: the (pic-stripped, owner-signed)
+/// A pasteable group/server invitation: the (pic-stripped, owner-signed)
 /// descriptor plus the relay node addresses the inviter uses, so redeeming
 /// bootstraps a fresh install that shares no node with the group yet.
 /// Personal by design: the descriptor must already list the redeemer as a
@@ -240,14 +244,16 @@ pub struct RackState {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct InviteCode {
     pub v: u32,
-    /// "group" or "rack".
+    /// "group" or "server" (wire value "rack" for pre-rename codes).
     pub kind: String,
     /// Relay addresses (`host:port` or `https://...`) to add on redeem.
     pub nodes: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub descriptor: Option<GroupDescriptor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rack: Option<RackDescriptor>,
+    /// Wire name stays "rack" so codes minted by older clients still decode.
+    #[serde(rename = "rack")]
+    pub server: Option<ServerDescriptor>,
 }
 
 pub const MAX_INVITE_NODES: usize = 8;
@@ -271,12 +277,12 @@ impl InviteCode {
         }
         match code.kind.as_str() {
             "group" => {
-                if code.descriptor.is_none() || code.rack.is_some() {
+                if code.descriptor.is_none() || code.server.is_some() {
                     return Err("group invite missing its descriptor".into());
                 }
             }
             "rack" | "server" => {
-                if code.rack.is_none() || code.descriptor.is_some() {
+                if code.server.is_none() || code.descriptor.is_some() {
                     return Err("server invite missing its descriptor".into());
                 }
             }
@@ -332,9 +338,9 @@ pub struct AppState {
     /// My own profile picture (JPEG, base64url), shared on my contact card.
     #[serde(default)]
     pub profile_pic_b64: String,
-    /// Group racks (containers listing groups), by rack_id.
-    #[serde(default)]
-    pub racks: BTreeMap<String, RackState>,
+    /// Group servers (containers listing groups), by server_id.
+    #[serde(default, alias = "racks")]
+    pub servers: BTreeMap<String, ServerState>,
     /// Unsent composer drafts by conversation id (inside sealed state).
     #[serde(default)]
     pub drafts: BTreeMap<String, String>,
@@ -361,7 +367,7 @@ impl Default for AppState {
             lock_timeout_sec: 0,
             friend_requests: Vec::new(),
             profile_pic_b64: String::new(),
-            racks: BTreeMap::new(),
+            servers: BTreeMap::new(),
             drafts: BTreeMap::new(),
             muted: Vec::new(),
         }

@@ -6,7 +6,7 @@ use roat_core::state::{AppState, InviteCode};
 use tokio::net::TcpListener;
 
 #[tokio::test]
-async fn invite_redeem_group_and_rack() {
+async fn invite_redeem_group_and_server() {
     let dir = std::env::temp_dir().join(format!("roat-invite-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -120,18 +120,18 @@ async fn invite_redeem_group_and_rack() {
     bob.redeem_invite(&code).unwrap();
     assert!(bob.state.groups.get(&gid).unwrap().accepted);
 
-    // --- rack invite: redeem -> accept tells owner -> channels sync ---
+    // --- server invite: redeem -> accept tells owner -> channels sync ---
     let rid = alice
-        .create_rack("crew", std::slice::from_ref(&bu))
+        .create_server("crew", std::slice::from_ref(&bu))
         .await
         .unwrap();
     let chid = alice
         .create_group("announce", std::slice::from_ref(&bu))
         .await
         .unwrap();
-    alice.add_group_to_rack(&rid, &chid).await.unwrap();
-    alice.add_rack_member(&rid, &cu).await.unwrap();
-    let rcode = alice.make_invite_rack(&rid).unwrap();
+    alice.add_channel_to_server(&rid, &chid).await.unwrap();
+    alice.add_server_member(&rid, &cu).await.unwrap();
+    let rcode = alice.make_invite_server(&rid).unwrap();
 
     let rpreview = carol.preview_invite(&rcode).unwrap();
     assert_eq!(rpreview.kind, "rack");
@@ -142,11 +142,11 @@ async fn invite_redeem_group_and_rack() {
     assert!(
         carol
             .state
-            .racks
+            .servers
             .get(&rid)
             .map(|r| !r.accepted)
             .unwrap_or(false),
-        "rack pending until Join"
+        "server pending until Join"
     );
     carol.poll_all().await.unwrap(); // register carol's mailbox (see above)
                                      // Alice's channel invite to carol was queued in her outbox with
@@ -157,12 +157,12 @@ async fn invite_redeem_group_and_rack() {
     for entry in alice.state.outbox.iter_mut() {
         entry.next_attempt_ms = 0;
     }
-    carol.accept_rack(&rid).await.unwrap();
+    carol.accept_server(&rid).await.unwrap();
     alice.poll_all().await.unwrap(); // delivers queued invites; rack_accepted sync is a no-op
     carol.poll_all().await.unwrap();
     assert!(
         carol.state.groups.contains_key(&chid),
-        "channel invite delivered after rack accept"
+        "channel invite delivered after server accept"
     );
     carol.accept_group(&chid).unwrap();
     alice.send_group(&chid, "welcome via invite").await.unwrap();

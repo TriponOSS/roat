@@ -27,6 +27,10 @@ struct Inner {
     directory: Vec<DescriptorRecord>,
     /// Client-side PIN lock engaged (core stays loaded; commands blocked).
     ui_locked: bool,
+    /// Last-known lock_enabled from the sealed state. The poll loop takes
+    /// the core out of Inner for network sync, so status/lock decisions
+    /// during that window read this cache instead of the missing core.
+    session_lock_enabled: bool,
     /// Failed unlock_pin attempts since last success; drives lockout.
     pin_failed_attempts: u32,
     /// unlock_pin refused until this epoch-ms (exponential lockout).
@@ -181,11 +185,11 @@ fn groups_value(core: &Core) -> Vec<Value> {
 
 fn servers_value(core: &Core) -> Vec<Value> {
     core.state
-        .racks
+        .servers
         .values()
         .map(|r| {
             json!({
-                "server_id": r.descriptor.rack_id,
+                "server_id": r.descriptor.server_id,
                 "name": r.descriptor.name,
                 "owner_userid": r.descriptor.owner_userid,
                 "revision": r.descriptor.revision,
@@ -210,7 +214,7 @@ fn friend_requests_value(core: &Core) -> Vec<Value> {
         .collect()
 }
 
-fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> Value {
+fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord], ui_locked: bool) -> Value {
     let contacts = contacts_value(core);
     let groups = groups_value(core);
     let servers = servers_value(core);
@@ -239,7 +243,7 @@ fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord]) -> 
             .filter(|(_, expiry)| **expiry > roat_core::identity::now_ms())
             .map(|(u, _)| u.clone())
             .collect::<Vec<_>>(),
-        "ui_locked": false,
+        "ui_locked": ui_locked,
         "lock_enabled": core.state.lock_enabled,
         "lock_timeout_sec": core.state.lock_timeout_sec,
         "profile_pic_b64": core.state.profile_pic_b64,
@@ -273,6 +277,25 @@ async fn status_value(shared: &SharedState) -> Value {
             "groups": groups_value(core),
             "servers": servers_value(core),
             "friend_requests": friend_requests_value(core),
+        }),
+        None if inner.state_key.is_some() => json!({
+            // Session loaded but core is out with the poll loop: still
+            // unlocked (and PIN-locked if the UI lock is engaged). Lists
+            // are empty here; the next successful snapshot refills them.
+            "unlocked": true,
+            "has_saved": true,
+            "ui_locked": inner.ui_locked,
+            "lock_enabled": inner.session_lock_enabled,
+            "lock_timeout_sec": 0,
+            "auto_available": auto_available,
+            "auth_mode": inner.auth_mode.clone().unwrap_or_else(|| "seed+device".to_string()),
+            "nodes": [],
+            "node_status": [],
+            "outbox_len": 0,
+            "contacts": [],
+            "groups": [],
+            "servers": [],
+            "friend_requests": [],
         }),
         None => json!({
             "unlocked": false,
@@ -326,6 +349,18 @@ fn ensure_ui_unlocked(inner: &Inner) -> Result<(), String> {
         Err("locked".into())
     } else {
         Ok(())
+    }
+}
+
+/// Error for commands that need the core while it is absent. When a session
+/// is loaded (state_key set) the core is only missing because the poll loop
+/// holds it for network sync: that is "core_busy" (frontend retries), never
+/// a real lock. Without a session it is a genuine "locked".
+fn busy_or_locked(inner: &Inner) -> String {
+    if inner.state_key.is_some() {
+        "core_busy".to_string()
+    } else {
+        "locked".to_string()
     }
 }
 
@@ -537,7 +572,7 @@ async fn get_snapshot(state: tauri::State<'_, SharedState>) -> Result<Value, Str
     let inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     match &inner.core {
-        Some(core) => Ok(snapshot(core, &inner.hubs, &inner.directory)),
+        Some(core) => Ok(snapshot(core, &inner.hubs, &inner.directory, inner.ui_locked)),
         // Core is briefly out of Inner while the poll loop syncs in the
         // background (boot first tick included). That is not a lock: the
         // session exists (state_key set), the frontend just retries.
@@ -569,6 +604,7 @@ async fn init_identity(
     // creation returns immediately instead of waiting on the network.
     let mut core = Core::new(identity, roat_core::state::AppState::default(), nodes);
     core.state.display_name = display_name;
+    let session_lock_enabled = core.state.lock_enabled;
     let userid = core.identity.userid.clone();
     let device_key = {
         let inner = state.inner.lock().await;
@@ -579,6 +615,7 @@ async fn init_identity(
         let mut inner = state.inner.lock().await;
         inner.core = Some(core);
         inner.auth_mode = Some(mode.to_string());
+        inner.session_lock_enabled = session_lock_enabled;
         inner.directory = Vec::new();
         inner.state_key = Some(state_key);
         inner.device_key_bytes = Some(device_key);
@@ -659,11 +696,13 @@ async fn unlock(
     let nodes = load_nodes(&config_dir.to_string_lossy());
     // Installed below without waiting on the network; spawn_poll's first
     // tick refreshes the directory and polls in the background.
+    let session_lock_enabled = state_data.lock_enabled;
     let core = Core::new(identity, state_data, nodes);
     {
         let mut inner = state.inner.lock().await;
         inner.core = Some(core);
         inner.auth_mode = Some("seed+device".to_string());
+        inner.session_lock_enabled = session_lock_enabled;
         inner.directory = Vec::new();
         inner.state_key = Some(state_key);
         inner.device_key_bytes = Some(device_key);
@@ -705,11 +744,13 @@ async fn unlock_auto(
     let nodes = load_nodes(&config_dir.to_string_lossy());
     // Installed below without waiting on the network; spawn_poll's first
     // tick refreshes the directory and polls in the background.
+    let session_lock_enabled = state_data.lock_enabled;
     let core = Core::new(identity, state_data, nodes);
     {
         let mut inner = state.inner.lock().await;
         inner.core = Some(core);
         inner.auth_mode = Some("seed+device".to_string());
+        inner.session_lock_enabled = session_lock_enabled;
         inner.directory = Vec::new();
         inner.state_key = Some(state_key);
         inner.device_key_bytes = Some(device_key);
@@ -732,7 +773,10 @@ async fn delete_conversation(
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.state.history.remove(&conv);
     if let Some(gid) = conv.strip_prefix("group:") {
         core.state.groups.remove(gid);
@@ -757,7 +801,10 @@ async fn set_lock_pin(
     ensure_ui_unlocked(&inner)?;
     let hash = hash_pin(&pin)?;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     if let Some(existing) = core.state.lock_pin_hash.clone() {
         let cur = current_pin.ok_or("current PIN required")?;
         if !verify_pin(&cur, &existing) {
@@ -766,6 +813,7 @@ async fn set_lock_pin(
     }
     core.state.lock_pin_hash = Some(hash);
     core.state.lock_enabled = true;
+    inner.session_lock_enabled = true;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -778,13 +826,17 @@ async fn remove_lock_pin(
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     let existing = core.state.lock_pin_hash.clone().ok_or("no PIN set")?;
     if !verify_pin(&current_pin, &existing) {
         return Err("current PIN is wrong".into());
     }
     core.state.lock_pin_hash = None;
     core.state.lock_enabled = false;
+    inner.session_lock_enabled = false;
     inner.ui_locked = false;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
@@ -795,7 +847,10 @@ async fn set_lock_timeout(state: tauri::State<'_, SharedState>, sec: u64) -> Res
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.state.lock_timeout_sec = sec;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
@@ -804,11 +859,10 @@ async fn set_lock_timeout(state: tauri::State<'_, SharedState>, sec: u64) -> Res
 #[tauri::command]
 async fn lock_ui(state: tauri::State<'_, SharedState>) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
-    let enabled = inner
-        .core
-        .as_ref()
-        .map(|c| c.state.lock_enabled)
-        .unwrap_or(false);
+    let enabled = match &inner.core {
+        Some(c) => c.state.lock_enabled,
+        None => inner.session_lock_enabled && inner.state_key.is_some(),
+    };
     if enabled {
         inner.ui_locked = true;
     }
@@ -822,11 +876,13 @@ async fn unlock_pin(state: tauri::State<'_, SharedState>, pin: String) -> Result
     if now < inner.pin_locked_until_ms {
         return Err("too many failed attempts; try again later".into());
     }
-    let hash = inner
-        .core
-        .as_ref()
-        .and_then(|c| c.state.lock_pin_hash.clone())
-        .ok_or("no lock PIN set")?;
+    let hash = match inner.core.as_ref() {
+        Some(c) => c.state.lock_pin_hash.clone(),
+        // Poll loop briefly holds the core; frontend retries core_busy.
+        None if inner.state_key.is_some() => return Err("core_busy".into()),
+        None => None,
+    }
+    .ok_or("no lock PIN set")?;
     if !verify_pin(&pin, &hash) {
         inner.pin_failed_attempts += 1;
         if inner.pin_failed_attempts >= 5 {
@@ -852,6 +908,7 @@ async fn forget_account(state: tauri::State<'_, SharedState>) -> Result<(), Stri
     inner.state_key = None;
     inner.device_key_bytes = None;
     inner.ui_locked = false;
+    inner.session_lock_enabled = false;
     inner.auth_mode = None;
     inner.gen += 1;
     let _ = std::fs::remove_file(&sealed_path);
@@ -863,6 +920,9 @@ async fn forget_account(state: tauri::State<'_, SharedState>) -> Result<(), Stri
 async fn delete_device_key(state: tauri::State<'_, SharedState>) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
     let path = state.device_key_path(&inner);
     let _ = std::fs::remove_file(&path);
     inner.device_key_bytes = None;
@@ -877,7 +937,7 @@ async fn export_state_backup(state: tauri::State<'_, SharedState>) -> Result<Val
     let inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     if inner.core.is_none() {
-        return Err("locked".into());
+        return Err(busy_or_locked(&inner));
     }
     let src = inner.data_dir.join("state.sealed");
     let bytes = std::fs::read(&src).map_err(|e| format!("no saved state: {e}"))?;
@@ -955,6 +1015,7 @@ async fn import_state_backup(
     inner.state_key = None;
     inner.device_key_bytes = None;
     inner.ui_locked = false;
+    inner.session_lock_enabled = false;
     inner.auth_mode = None;
     inner.gen += 1;
     Ok(())
@@ -969,7 +1030,10 @@ async fn set_hubs(state: tauri::State<'_, SharedState>, csv: String) -> Result<V
     save_hubs_file(&config_dir.join("hubs.json").to_string_lossy(), &hubs)?;
     inner.hubs = hubs.clone();
     let cfg_str = config_dir.to_string_lossy().to_string();
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     let directory_records = refresh_directory_inner(core, &hubs, &cfg_str).await;
     let n = core.nodes.len();
     inner.directory = directory_records;
@@ -983,7 +1047,10 @@ async fn refresh_directory(state: tauri::State<'_, SharedState>) -> Result<Value
     ensure_ui_unlocked(&inner)?;
     let hubs = inner.hubs.clone();
     let cfg_str = inner.config_dir.to_string_lossy().to_string();
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     let directory_records = refresh_directory_inner(core, &hubs, &cfg_str).await;
     let n = core.nodes.len();
     inner.directory = directory_records;
@@ -1020,7 +1087,10 @@ async fn add_contact(
 ) -> Result<Value, String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     let c = core.add_contact(&card, &name).map_err(|e| e.to_string())?;
     let out = json!({"userid": c.userid, "name": c.name});
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
@@ -1043,7 +1113,10 @@ async fn send_dm(
     let file = file_from_parts(file_name, file_mime, file_data_b64)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     let msgid = core
         .send_dm_rich(
             &to_userid,
@@ -1070,7 +1143,10 @@ async fn send_edit(
     check_body_len(&body)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.send_edit(&conv, &target_id, &body, mentions.unwrap_or_default())
         .await
         .map_err(|e| e.to_string())?;
@@ -1086,7 +1162,10 @@ async fn send_delete_msg(
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.send_delete(&conv, &target_id)
         .await
         .map_err(|e| e.to_string())?;
@@ -1106,7 +1185,10 @@ async fn send_reaction(
     }
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.send_reaction(&conv, &target_id, &emoji)
         .await
         .map_err(|e| e.to_string())?;
@@ -1118,7 +1200,10 @@ async fn send_reaction(
 async fn send_typing(state: tauri::State<'_, SharedState>, conv: String) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     let _ = core.send_typing_conv(&conv).await;
     Ok(())
 }
@@ -1130,7 +1215,10 @@ async fn send_typing_stop(
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     let _ = core.send_typing_stop_conv(&conv).await;
     Ok(())
 }
@@ -1144,7 +1232,10 @@ async fn forward_msg(
 ) -> Result<Value, String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     let msgid = core
         .forward_message(&src_conv, &msg_id, &dest_conv)
         .await
@@ -1161,7 +1252,10 @@ async fn set_pinned(
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.set_pinned(&conv, pinned);
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
@@ -1175,7 +1269,10 @@ async fn set_archived(
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.set_archived(&conv, archived);
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
@@ -1189,7 +1286,10 @@ async fn download_attachment(
 ) -> Result<Value, String> {
     let inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_ref().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_ref().expect("checked above");
     let msg = core.find_msg(&conv, &msg_id).ok_or("message not found")?;
     let file = msg.file.clone().ok_or("message has no attachment")?;
     let safe_name: String = file
@@ -1221,7 +1321,10 @@ async fn download_attachment(
 async fn poll_now(state: tauri::State<'_, SharedState>) -> Result<Value, String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     let n = core.poll_all().await.map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(json!({"processed": n}))
@@ -1234,7 +1337,10 @@ async fn read_conversation(
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.mark_read(&conv).await.map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
@@ -1250,7 +1356,10 @@ async fn create_group(
     check_member_count(&member_userids)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     let gid = core
         .create_group(&name, &member_userids)
         .await
@@ -1266,7 +1375,10 @@ async fn accept_group(
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.accept_group(&group_id).map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
@@ -1284,10 +1396,13 @@ async fn export_invite(
 ) -> Result<String, String> {
     let inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_ref().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_ref().expect("checked above");
     match kind.as_str() {
         "group" => core.make_invite_group(&id).map_err(|e| e.to_string()),
-        "rack" | "server" => core.make_invite_rack(&id).map_err(|e| e.to_string()),
+        "rack" | "server" => core.make_invite_server(&id).map_err(|e| e.to_string()),
         _ => Err("unknown invite kind".into()),
     }
 }
@@ -1301,7 +1416,10 @@ async fn preview_invite(
 ) -> Result<Value, String> {
     let inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_ref().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_ref().expect("checked above");
     let preview = core.preview_invite(&code).map_err(|e| e.to_string())?;
     serde_json::to_value(&preview).map_err(|e| e.to_string())
 }
@@ -1318,7 +1436,10 @@ async fn redeem_invite(
     ensure_ui_unlocked(&inner)?;
     let config_dir = inner.config_dir.clone();
     let (preview, nodes_added, all_nodes) = {
-        let core = inner.core.as_mut().ok_or("locked")?;
+        if inner.core.is_none() {
+            return Err(busy_or_locked(&inner));
+        }
+        let core = inner.core.as_mut().expect("checked above");
         let r = core.redeem_invite(&code).map_err(|e| e.to_string())?;
         let all = core
             .nodes
@@ -1359,7 +1480,10 @@ async fn send_group(
     let file = file_from_parts(file_name, file_mime, file_data_b64)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     let msgid = core
         .send_group_rich(
             &group_id,
@@ -1383,7 +1507,10 @@ async fn add_group_member(
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.add_member(&group_id, &userid)
         .await
         .map_err(|e| e.to_string())?;
@@ -1399,7 +1526,10 @@ async fn remove_group_member(
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.remove_member(&group_id, &userid)
         .await
         .map_err(|e| e.to_string())?;
@@ -1416,7 +1546,10 @@ async fn rename_group(
     check_display_name(&name)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.rename_group(&group_id, &name)
         .await
         .map_err(|e| e.to_string())?;
@@ -1428,7 +1561,10 @@ async fn rename_group(
 async fn leave_group(state: tauri::State<'_, SharedState>, group_id: String) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.leave_group(&group_id)
         .await
         .map_err(|e| e.to_string())?;
@@ -1466,7 +1602,10 @@ async fn set_display_name(
     check_display_name(&name)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.state.display_name = name;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
@@ -1479,7 +1618,10 @@ async fn send_friend_request(
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.send_friend_request(&to_userid)
         .await
         .map_err(|e| e.to_string())?;
@@ -1494,7 +1636,10 @@ async fn accept_friend_request(
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.accept_friend_request(&userid)
         .await
         .map_err(|e| e.to_string())?;
@@ -1509,7 +1654,10 @@ async fn decline_friend_request(
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.decline_friend_request(&userid);
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
@@ -1816,7 +1964,7 @@ async fn update_now(
 }
 
 #[tauri::command]
-async fn create_rack(
+async fn create_server(
     state: tauri::State<'_, SharedState>,
     name: String,
     member_userids: Vec<String>,
@@ -1825,9 +1973,12 @@ async fn create_rack(
     check_member_count(&member_userids)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     let rid = core
-        .create_rack(&name, &member_userids)
+        .create_server(&name, &member_userids)
         .await
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
@@ -1835,15 +1986,18 @@ async fn create_rack(
 }
 
 #[tauri::command]
-async fn convert_group_to_rack(
+async fn convert_group_to_server(
     state: tauri::State<'_, SharedState>,
     group_id: String,
 ) -> Result<Value, String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     let rid = core
-        .convert_group_to_rack(&group_id)
+        .convert_group_to_server(&group_id)
         .await
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
@@ -1851,11 +2005,14 @@ async fn convert_group_to_rack(
 }
 
 #[tauri::command]
-async fn accept_rack(state: tauri::State<'_, SharedState>, rack_id: String) -> Result<(), String> {
+async fn accept_server(state: tauri::State<'_, SharedState>, server_id: String) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
-    core.accept_rack(&rack_id)
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
+    core.accept_server(&server_id)
         .await
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
@@ -1863,16 +2020,19 @@ async fn accept_rack(state: tauri::State<'_, SharedState>, rack_id: String) -> R
 }
 
 #[tauri::command]
-async fn rename_rack(
+async fn rename_server(
     state: tauri::State<'_, SharedState>,
-    rack_id: String,
+    server_id: String,
     name: String,
 ) -> Result<(), String> {
     check_display_name(&name)?;
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
-    core.rename_rack(&rack_id, &name)
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
+    core.rename_server(&server_id, &name)
         .await
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
@@ -1880,15 +2040,18 @@ async fn rename_rack(
 }
 
 #[tauri::command]
-async fn add_group_to_rack(
+async fn add_channel_to_server(
     state: tauri::State<'_, SharedState>,
-    rack_id: String,
+    server_id: String,
     group_id: String,
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
-    core.add_group_to_rack(&rack_id, &group_id)
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
+    core.add_channel_to_server(&server_id, &group_id)
         .await
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
@@ -1896,15 +2059,18 @@ async fn add_group_to_rack(
 }
 
 #[tauri::command]
-async fn remove_group_from_rack(
+async fn remove_channel_from_server(
     state: tauri::State<'_, SharedState>,
-    rack_id: String,
+    server_id: String,
     group_id: String,
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
-    core.remove_group_from_rack(&rack_id, &group_id)
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
+    core.remove_channel_from_server(&server_id, &group_id)
         .await
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
@@ -1912,16 +2078,19 @@ async fn remove_group_from_rack(
 }
 
 #[tauri::command]
-async fn move_group_in_rack(
+async fn move_channel_in_server(
     state: tauri::State<'_, SharedState>,
-    rack_id: String,
+    server_id: String,
     group_id: String,
     up: bool,
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
-    core.move_group_in_rack(&rack_id, &group_id, up)
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
+    core.move_channel_in_server(&server_id, &group_id, up)
         .await
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
@@ -1929,15 +2098,18 @@ async fn move_group_in_rack(
 }
 
 #[tauri::command]
-async fn add_rack_member(
+async fn add_server_member(
     state: tauri::State<'_, SharedState>,
-    rack_id: String,
+    server_id: String,
     userid: String,
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
-    core.add_rack_member(&rack_id, &userid)
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
+    core.add_server_member(&server_id, &userid)
         .await
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
@@ -1945,15 +2117,18 @@ async fn add_rack_member(
 }
 
 #[tauri::command]
-async fn remove_rack_member(
+async fn remove_server_member(
     state: tauri::State<'_, SharedState>,
-    rack_id: String,
+    server_id: String,
     userid: String,
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
-    core.remove_rack_member(&rack_id, &userid)
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
+    core.remove_server_member(&server_id, &userid)
         .await
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
@@ -1961,26 +2136,32 @@ async fn remove_rack_member(
 }
 
 #[tauri::command]
-async fn leave_rack(state: tauri::State<'_, SharedState>, rack_id: String) -> Result<(), String> {
+async fn leave_server(state: tauri::State<'_, SharedState>, server_id: String) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
-    core.leave_rack(&rack_id).await.map_err(|e| e.to_string())?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
+    core.leave_server(&server_id).await.map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
-async fn set_rack_profile(
+async fn set_server_profile(
     state: tauri::State<'_, SharedState>,
-    rack_id: String,
+    server_id: String,
     description: String,
     pic_b64: String,
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
-    core.set_rack_profile(&rack_id, &description, &pic_b64)
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
+    core.set_server_profile(&server_id, &description, &pic_b64)
         .await
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
@@ -1988,16 +2169,19 @@ async fn set_rack_profile(
 }
 
 #[tauri::command]
-async fn set_group_category(
+async fn set_server_channel_category(
     state: tauri::State<'_, SharedState>,
-    rack_id: String,
+    server_id: String,
     group_id: String,
     category: String,
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
-    core.set_group_category(&rack_id, &group_id, &category)
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
+    core.set_server_channel_category(&server_id, &group_id, &category)
         .await
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
@@ -2005,15 +2189,18 @@ async fn set_group_category(
 }
 
 #[tauri::command]
-async fn set_default_channel(
+async fn set_server_default_channel(
     state: tauri::State<'_, SharedState>,
-    rack_id: String,
+    server_id: String,
     group_id: String,
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
-    core.set_default_channel(&rack_id, &group_id)
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
+    core.set_server_default_channel(&server_id, &group_id)
         .await
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
@@ -2021,11 +2208,14 @@ async fn set_default_channel(
 }
 
 #[tauri::command]
-async fn delete_rack(state: tauri::State<'_, SharedState>, rack_id: String) -> Result<(), String> {
+async fn delete_server(state: tauri::State<'_, SharedState>, server_id: String) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
-    core.delete_rack(&rack_id)
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
+    core.delete_server(&server_id)
         .await
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
@@ -2043,131 +2233,6 @@ async fn delete_rack(state: tauri::State<'_, SharedState>, rack_id: String) -> R
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-async fn create_server(
-    state: tauri::State<'_, SharedState>,
-    name: String,
-    member_userids: Vec<String>,
-) -> Result<Value, String> {
-    create_rack(state, name, member_userids).await
-}
-
-#[tauri::command]
-async fn convert_group_to_server(
-    state: tauri::State<'_, SharedState>,
-    group_id: String,
-) -> Result<Value, String> {
-    convert_group_to_rack(state, group_id).await
-}
-
-#[tauri::command]
-async fn accept_server(
-    state: tauri::State<'_, SharedState>,
-    server_id: String,
-) -> Result<(), String> {
-    accept_rack(state, server_id).await
-}
-
-#[tauri::command]
-async fn rename_server(
-    state: tauri::State<'_, SharedState>,
-    server_id: String,
-    name: String,
-) -> Result<(), String> {
-    rename_rack(state, server_id, name).await
-}
-
-#[tauri::command]
-async fn add_channel_to_server(
-    state: tauri::State<'_, SharedState>,
-    server_id: String,
-    group_id: String,
-) -> Result<(), String> {
-    add_group_to_rack(state, server_id, group_id).await
-}
-
-#[tauri::command]
-async fn remove_channel_from_server(
-    state: tauri::State<'_, SharedState>,
-    server_id: String,
-    group_id: String,
-) -> Result<(), String> {
-    remove_group_from_rack(state, server_id, group_id).await
-}
-
-#[tauri::command]
-async fn move_channel_in_server(
-    state: tauri::State<'_, SharedState>,
-    server_id: String,
-    group_id: String,
-    up: bool,
-) -> Result<(), String> {
-    move_group_in_rack(state, server_id, group_id, up).await
-}
-
-#[tauri::command]
-async fn add_server_member(
-    state: tauri::State<'_, SharedState>,
-    server_id: String,
-    userid: String,
-) -> Result<(), String> {
-    add_rack_member(state, server_id, userid).await
-}
-
-#[tauri::command]
-async fn remove_server_member(
-    state: tauri::State<'_, SharedState>,
-    server_id: String,
-    userid: String,
-) -> Result<(), String> {
-    remove_rack_member(state, server_id, userid).await
-}
-
-#[tauri::command]
-async fn leave_server(
-    state: tauri::State<'_, SharedState>,
-    server_id: String,
-) -> Result<(), String> {
-    leave_rack(state, server_id).await
-}
-
-#[tauri::command]
-async fn set_server_profile(
-    state: tauri::State<'_, SharedState>,
-    server_id: String,
-    description: String,
-    pic_b64: String,
-) -> Result<(), String> {
-    set_rack_profile(state, server_id, description, pic_b64).await
-}
-
-#[tauri::command]
-async fn set_server_channel_category(
-    state: tauri::State<'_, SharedState>,
-    server_id: String,
-    group_id: String,
-    category: String,
-) -> Result<(), String> {
-    set_group_category(state, server_id, group_id, category).await
-}
-
-#[tauri::command]
-async fn set_server_default_channel(
-    state: tauri::State<'_, SharedState>,
-    server_id: String,
-    group_id: String,
-) -> Result<(), String> {
-    set_default_channel(state, server_id, group_id).await
-}
-
-#[tauri::command]
-async fn delete_server(
-    state: tauri::State<'_, SharedState>,
-    server_id: String,
-) -> Result<(), String> {
-    delete_rack(state, server_id).await
-}
-
-#[tauri::command]
 async fn set_starred(
     state: tauri::State<'_, SharedState>,
     conv: String,
@@ -2176,7 +2241,10 @@ async fn set_starred(
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.set_starred(&conv, &msg_id, starred)
         .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
@@ -2191,7 +2259,10 @@ async fn set_muted(
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.set_muted(&conv, muted);
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
@@ -2253,7 +2324,10 @@ async fn get_drafts(
 ) -> Result<std::collections::BTreeMap<String, String>, String> {
     let inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_ref().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_ref().expect("checked above");
     Ok(core.state.drafts.clone())
 }
 
@@ -2275,7 +2349,10 @@ async fn set_drafts(
     }
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.state.drafts = drafts;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
@@ -2294,7 +2371,10 @@ async fn set_profile_pic(
     }
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
-    let core = inner.core.as_mut().ok_or("locked")?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_mut().expect("checked above");
     core.state.profile_pic_b64 = pic_b64;
     core.broadcast_profile_update().await;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
@@ -2336,6 +2416,7 @@ pub fn run() {
                     state_key: None,
                     device_key_bytes: None,
                     ui_locked: false,
+                    session_lock_enabled: false,
                     pin_failed_attempts: 0,
                     pin_locked_until_ms: 0,
                     hubs: load_hubs_file(&config_dir.join("hubs.json").to_string_lossy()),
@@ -2439,4 +2520,132 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running roat");
+}
+
+// Legacy *_rack command aliases: the *_server commands above are the
+// real impls; these keep pre-rename frontends working.
+
+#[tauri::command]
+async fn create_rack(
+    state: tauri::State<'_, SharedState>,
+    name: String,
+    member_userids: Vec<String>,
+) -> Result<Value, String> {
+    create_server(state, name, member_userids).await
+}
+
+#[tauri::command]
+async fn convert_group_to_rack(
+    state: tauri::State<'_, SharedState>,
+    group_id: String,
+) -> Result<Value, String> {
+    convert_group_to_server(state, group_id).await
+}
+
+#[tauri::command]
+async fn accept_rack(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+) -> Result<(), String> {
+    accept_server(state, server_id).await
+}
+
+#[tauri::command]
+async fn rename_rack(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+    name: String,
+) -> Result<(), String> {
+    rename_server(state, server_id, name).await
+}
+
+#[tauri::command]
+async fn add_group_to_rack(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+    group_id: String,
+) -> Result<(), String> {
+    add_channel_to_server(state, server_id, group_id).await
+}
+
+#[tauri::command]
+async fn remove_group_from_rack(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+    group_id: String,
+) -> Result<(), String> {
+    remove_channel_from_server(state, server_id, group_id).await
+}
+
+#[tauri::command]
+async fn move_group_in_rack(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+    group_id: String,
+    up: bool,
+) -> Result<(), String> {
+    move_channel_in_server(state, server_id, group_id, up).await
+}
+
+#[tauri::command]
+async fn add_rack_member(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+    userid: String,
+) -> Result<(), String> {
+    add_server_member(state, server_id, userid).await
+}
+
+#[tauri::command]
+async fn remove_rack_member(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+    userid: String,
+) -> Result<(), String> {
+    remove_server_member(state, server_id, userid).await
+}
+
+#[tauri::command]
+async fn leave_rack(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+) -> Result<(), String> {
+    leave_server(state, server_id).await
+}
+
+#[tauri::command]
+async fn set_rack_profile(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+    description: String,
+    pic_b64: String,
+) -> Result<(), String> {
+    set_server_profile(state, server_id, description, pic_b64).await
+}
+
+#[tauri::command]
+async fn delete_rack(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+) -> Result<(), String> {
+    delete_server(state, server_id).await
+}
+
+#[tauri::command]
+async fn set_group_category(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+    group_id: String,
+    category: String,
+) -> Result<(), String> {
+    set_server_channel_category(state, server_id, group_id, category).await
+}
+
+#[tauri::command]
+async fn set_default_channel(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+    group_id: String,
+) -> Result<(), String> {
+    set_server_default_channel(state, server_id, group_id).await
 }

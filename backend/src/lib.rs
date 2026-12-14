@@ -2226,7 +2226,10 @@ async fn set_server_default_channel(
 }
 
 #[tauri::command]
-async fn delete_server(state: tauri::State<'_, SharedState>, server_id: String) -> Result<(), String> {
+async fn delete_server(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     if inner.core.is_none() {
@@ -2624,10 +2627,7 @@ async fn remove_rack_member(
 }
 
 #[tauri::command]
-async fn leave_rack(
-    state: tauri::State<'_, SharedState>,
-    server_id: String,
-) -> Result<(), String> {
+async fn leave_rack(state: tauri::State<'_, SharedState>, server_id: String) -> Result<(), String> {
     leave_server(state, server_id).await
 }
 

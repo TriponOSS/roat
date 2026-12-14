@@ -134,7 +134,7 @@ async fn invite_redeem_group_and_server() {
     let rcode = alice.make_invite_server(&rid).unwrap();
 
     let rpreview = carol.preview_invite(&rcode).unwrap();
-    assert_eq!(rpreview.kind, "rack");
+    assert_eq!(rpreview.kind, "server");
     assert_eq!(rpreview.name, "crew");
 
     carol.redeem_invite(&rcode).unwrap();

@@ -1596,7 +1596,11 @@ impl Core {
         self.update_server(desc).await
     }
 
-    pub async fn set_server_default_channel(&mut self, server_id: &str, group_id: &str) -> Result<()> {
+    pub async fn set_server_default_channel(
+        &mut self,
+        server_id: &str,
+        group_id: &str,
+    ) -> Result<()> {
         let mut desc = self.own_server_desc(server_id)?;
         if !group_id.is_empty() && !desc.groups.iter().any(|g| g.group_id == group_id) {
             return Err("group not in server".into());
@@ -1678,7 +1682,11 @@ impl Core {
         Ok(())
     }
 
-    pub async fn remove_channel_from_server(&mut self, server_id: &str, group_id: &str) -> Result<()> {
+    pub async fn remove_channel_from_server(
+        &mut self,
+        server_id: &str,
+        group_id: &str,
+    ) -> Result<()> {
         let mut desc = self.own_server_desc(server_id)?;
         let before = desc.groups.len();
         desc.groups.retain(|g| g.group_id != group_id);

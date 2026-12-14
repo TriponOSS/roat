@@ -214,7 +214,12 @@ fn friend_requests_value(core: &Core) -> Vec<Value> {
         .collect()
 }
 
-fn snapshot(core: &Core, hubs: &[HubConfig], directory: &[DescriptorRecord], ui_locked: bool) -> Value {
+fn snapshot(
+    core: &Core,
+    hubs: &[HubConfig],
+    directory: &[DescriptorRecord],
+    ui_locked: bool,
+) -> Value {
     let contacts = contacts_value(core);
     let groups = groups_value(core);
     let servers = servers_value(core);
@@ -572,7 +577,12 @@ async fn get_snapshot(state: tauri::State<'_, SharedState>) -> Result<Value, Str
     let inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     match &inner.core {
-        Some(core) => Ok(snapshot(core, &inner.hubs, &inner.directory, inner.ui_locked)),
+        Some(core) => Ok(snapshot(
+            core,
+            &inner.hubs,
+            &inner.directory,
+            inner.ui_locked,
+        )),
         // Core is briefly out of Inner while the poll loop syncs in the
         // background (boot first tick included). That is not a lock: the
         // session exists (state_key set), the frontend just retries.
@@ -2005,7 +2015,10 @@ async fn convert_group_to_server(
 }
 
 #[tauri::command]
-async fn accept_server(state: tauri::State<'_, SharedState>, server_id: String) -> Result<(), String> {
+async fn accept_server(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     if inner.core.is_none() {
@@ -2136,14 +2149,19 @@ async fn remove_server_member(
 }
 
 #[tauri::command]
-async fn leave_server(state: tauri::State<'_, SharedState>, server_id: String) -> Result<(), String> {
+async fn leave_server(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     if inner.core.is_none() {
         return Err(busy_or_locked(&inner));
     }
     let core = inner.core.as_mut().expect("checked above");
-    core.leave_server(&server_id).await.map_err(|e| e.to_string())?;
+    core.leave_server(&server_id)
+        .await
+        .map_err(|e| e.to_string())?;
     state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     Ok(())
 }

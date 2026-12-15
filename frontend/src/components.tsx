@@ -158,7 +158,7 @@ export function MatrixRain({ className = "", speed = 1, interval = 50 }: { class
 // The identity / share card, styled like a credit card with a matrix-rain
 // background, EMV chip, contactless waves and your 12x12 generated avatar.
 export function IdentityCard({ name, userid, senderKeyId, picB64 }: { name: string; userid: string; senderKeyId?: string; picB64?: string }) {
-  const num = (userid.replace(/^roat1/, "").toUpperCase().match(/.{1,4}/g) ?? []).join("   ");
+  const num = (userid.replace(/^roat1/, "").toUpperCase().match(/.{1,4}/g) ?? []).slice(0, 6).join("   ");
   return (
     <div className="credit-card relative w-full max-w-[430px] aspect-[1.586] rounded-2xl overflow-hidden shadow-[0_8px_24px_rgba(0,0,0,0.4)] ring-1 ring-emerald-300/20 text-left select-none shrink-0" style={{ background: "#0a1f11" }}>
       <MatrixRain className="absolute inset-0 w-full h-full opacity-55" />
@@ -189,7 +189,7 @@ export function IdentityCard({ name, userid, senderKeyId, picB64 }: { name: stri
           </div>
           <div className="text-right shrink-0">
             <p className="text-[8.5px] font-semibold tracking-[0.28em] text-emerald-200/60 m-0">SIGNER KEY</p>
-            <p className="font-mono text-[11px] m-0 text-emerald-50/90">{senderKeyId ? `${senderKeyId.slice(0, 10)}…` : "—"}</p>
+            <p className="font-mono text-[11px] m-0 text-emerald-50/90">{senderKeyId ? `${senderKeyId.slice(0, 6)}…` : "—"}</p>
           </div>
         </div>
       </div>

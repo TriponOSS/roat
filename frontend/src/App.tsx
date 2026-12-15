@@ -7,6 +7,7 @@ import { renderMarkdown } from "./markdown";
 import { call, isServerInviteKind, normalizeSnapshot } from "./api";
 import type { InvitePreview, GifItem, Msg, Snapshot, PendingFile, Entry, Modal, SettingsTab, CtxMenu } from "./types";
 import { shortId, fmtTime, fmtListTime, fmtBytes, dayLabel, isNewerVersion, mediaKind, hexMix, inkFor } from "./utils";
+import { scanQrImage } from "./qrScan";
 import { REACTIONS, REACTION_NAMES, EMOJI_CATS, EMOJI_CAT_ICONS, SKIN_TONES, withTone } from "./emoji";
 import { FONT_OPTIONS, ACCENT_PRESETS } from "./appearance";
 
@@ -395,6 +396,42 @@ export default function App() {
       if (ex && ex !== t.trim()) { e.preventDefault(); set(ex); showToast("Contact card detected"); }
     };
   }
+
+  // Decode a QR code from a pasted / uploaded image and hand the text to `set`.
+  // Returns false when the image holds no readable QR, so callers can warn.
+  async function scanQrInto(file: Blob, set: (v: string) => void): Promise<boolean> {
+    try {
+      const text = await scanQrImage(file);
+      if (!text) { showToast("No QR code found in that image"); return false; }
+      set(extractCard(text));
+      showToast("QR code scanned");
+      return true;
+    } catch (e) {
+      setError(String(e));
+      return false;
+    }
+  }
+  function pasteQrHandler(set: (v: string) => void) {
+    return (e: { clipboardData: DataTransfer; preventDefault: () => void }) => {
+      for (const it of e.clipboardData.items) {
+        if (it.kind === "file" && it.type.startsWith("image/")) {
+          const f = it.getAsFile();
+          if (f) { e.preventDefault(); void scanQrInto(f, set); return; }
+        }
+      }
+    };
+  }
+  // Hidden file input shared by every "Scan QR" button: decode the picked image.
+  const qrFileRef = useRef<HTMLInputElement | null>(null);
+  const qrTargetRef = useRef<((v: string) => void) | null>(null);
+  function pickQrImage(set: (v: string) => void) {
+    qrTargetRef.current = set;
+    qrFileRef.current?.click();
+  }
+  const qrFileInput = (
+    <input ref={qrFileRef} type="file" accept="image/*" className="hidden" aria-hidden="true" tabIndex={-1}
+      onChange={(e) => { const f = e.target.files?.[0]; const set = qrTargetRef.current; e.target.value = ""; if (f && set) void scanQrInto(f, set); }} />
+  );
 
   const fireNotify = useCallback(async (title: string, body: string) => {
     try {
@@ -3122,10 +3159,12 @@ export default function App() {
                   <div className="bg-white rounded-lg p-2 shrink-0">
                     {snap.userid && (<Suspense fallback={<div className="skeleton w-[176px] h-[176px] rounded-lg" />}><QRCodeLazy value={snap.userid} size={176} bgColor="#ffffff" fgColor="#111111" /></Suspense>)}
                   </div>
-                  <p className="text-[#8a8a8a] text-xs m-0 leading-relaxed max-w-[240px]">Scan to compare user IDs out-of-band. The card text below carries your keys.</p>
+                  <p className="text-[#8a8a8a] text-xs m-0 leading-relaxed max-w-[240px]">Scan to compare user IDs out-of-band. The card text carries your keys.</p>
                 </div>
-                <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Share the card and the other person adds you. The QR carries your user ID for out-of-band comparison; the card text carries your keys.</p>
-                <textarea aria-label="Your contact card" className="field font-mono !text-xs" readOnly value={cardText} rows={6} />
+                <details className="text-[#8a8a8a] text-xs">
+                  <summary className="cursor-pointer select-none">Card text</summary>
+                  <textarea aria-label="Your contact card" className="field font-mono !text-xs mt-2" readOnly value={cardText} rows={4} />
+                </details>
                 <div className="flex gap-2">
                   <button className="btn-primary flex-1" onClick={() => { void copyText(cardText, "Contact card copied"); }}>
                     <FiCopy size={15} /> Copy card
@@ -3232,8 +3271,9 @@ export default function App() {
             {modal === "add" && (
               <>
                 <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Paste a contact card someone shared with you. Their signing key gets pinned, so only their keys can message you.</p>
-                <textarea aria-label="Contact card" className="field font-mono !text-xs" placeholder="Paste contact card" value={addCard} onChange={(e) => setAddCard(e.target.value)} onPaste={pasteCardHandler(setAddCard)} onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && addCard.trim() && !busy) void act(async () => { await call("add_contact", { card: addCard, name: addName }); setAddCard(""); setAddName(""); setModal(null); }, "Person added"); }} rows={6} autoFocus />
+                <textarea aria-label="Contact card" className="field font-mono !text-xs" placeholder="Paste contact card, or paste/drop a QR image" value={addCard} onChange={(e) => setAddCard(e.target.value)} onPaste={pasteCardHandler(setAddCard)} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { const f = e.dataTransfer.files?.[0]; if (f) { e.preventDefault(); void scanQrInto(f, setAddCard); } }} onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && addCard.trim() && !busy) void act(async () => { await call("add_contact", { card: addCard, name: addName }); setAddCard(""); setAddName(""); setModal(null); }, "Person added"); }} rows={6} autoFocus />
                 <input aria-label="Name for this contact (optional)" className="field" placeholder="Name for this contact (optional)" value={addName} onChange={(e) => setAddName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && addCard.trim() && !busy) void act(async () => { await call("add_contact", { card: addCard, name: addName }); setAddCard(""); setAddName(""); setModal(null); }, "Person added"); }} />
+                <button className="btn justify-center" onClick={() => pickQrImage(setAddCard)}><FiUpload size={15} /> Scan QR image</button>
                 <button className="btn-primary" disabled={!addCard.trim() || busy} onClick={() => void act(async () => {
                   await call("add_contact", { card: addCard, name: addName });
                   setAddCard(""); setAddName(""); setModal(null);
@@ -3284,7 +3324,7 @@ export default function App() {
             {modal === "invite" && (
               <>
                 <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Paste a group or server invite someone shared with you. It carries the owner-signed invite plus relay nodes — joining adds those nodes to your roat and joins you. This only works if the owner already added you as a member.</p>
-                <textarea aria-label="Invite code" className="field font-mono !text-xs" rows={6} placeholder="Paste group or server invite code" value={inviteText} onChange={(e) => { setInviteText(e.target.value); setInvitePreview(null); }} autoFocus />
+                <textarea aria-label="Invite code" className="field font-mono !text-xs" rows={6} placeholder="Paste group or server invite code, or scan its QR" value={inviteText} onChange={(e) => { setInviteText(e.target.value); setInvitePreview(null); }} onPaste={pasteQrHandler((v) => { setInviteText(v); setInvitePreview(null); })} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { const f = e.dataTransfer.files?.[0]; if (f) { e.preventDefault(); void scanQrInto(f, (v) => { setInviteText(v); setInvitePreview(null); }); } }} autoFocus />
                 {invitePreview && (
                   <div className="bg-[#111111] rounded-md p-4 flex flex-col gap-1.5">
                     <div className="flex items-center gap-2.5">
@@ -3301,7 +3341,10 @@ export default function App() {
                   </div>
                 )}
                 {!invitePreview && (
-                  <button className="btn-primary" disabled={!inviteText.trim() || busy} onClick={() => void act(async () => { setInvitePreview(await call<InvitePreview>("preview_invite", { code: inviteText.trim() })); })}>Preview invite</button>
+                  <div className="flex gap-2">
+                    <button className="btn flex-1" onClick={() => pickQrImage((v) => { setInviteText(v); setInvitePreview(null); })}><FiUpload size={15} /> Scan QR image</button>
+                    <button className="btn-primary flex-1" disabled={!inviteText.trim() || busy} onClick={() => void act(async () => { setInvitePreview(await call<InvitePreview>("preview_invite", { code: inviteText.trim() })); })}>Preview invite</button>
+                  </div>
                 )}
                 {invitePreview && (
                   <button className="btn-primary" disabled={busy} onClick={() => void act(async () => {
@@ -3838,7 +3881,7 @@ export default function App() {
       )}
       {lightbox && <LightboxOverlay lightbox={lightbox} onClose={() => setLightbox(null)} onDownload={() => void act(async () => { await call("download_attachment", { conv: lightbox.conv, msgId: lightbox.msgId }); }, "Saved to Downloads")} />}
 
-      {errEl}{toastEl}
+      {errEl}{toastEl}{qrFileInput}
       </div>
     </div>
   );

@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "vite --port 1420 --strictPort",
     "build": "tsc --noEmit && vite build",
-    "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:dev": "cd .. && tauri dev",
+    "tauri:build": "cd .. && tauri build"
   },
   "dependencies": {
     "@fontsource/funnel-display": "^5.3.0",

@@ -59,7 +59,7 @@ Nothing was dropped from history — every path below is still readable at the p
 | Desktop app | `v0.6.x` | `.github/workflows/release.yml` (tauri-action) | `.deb`, `.rpm`, AppImage, `.msi`, `setup.exe` |
 | Relay node | `node-v0.2.x` | `.github/workflows/node-release.yml` | `roat-linux-x64`, `roat-windows-x64.exe` |
 
-`v*` cannot match `node-v*`, so the two release workflows never fire for each other's tags. Both workflows publish drafts first; publishing is the rollout gate for the app download page and for node auto-updates.
+`v*` cannot match `node-v*`, so the two release workflows never fire for each other's tags. They differ in how they publish, and that difference is deliberate: the node workflow creates a **draft** (so publishing it is the manual rollout gate for node auto-updates, which only ever see published releases), while the app workflow publishes straight away, as the `v*` stream always has.
 
 ## Retiring the old repository
 

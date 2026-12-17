@@ -36,6 +36,8 @@ Version sync (Cargo workspace vs tauri.conf.json)
 
 4. `.github/workflows/release.yml` publishes the release and its installers. `scripts/install.sh` / `scripts/install.ps1` pull the latest release, so newly installed clients pick it up.
 
+The workflow refuses to build when the tag does not match the version in `Cargo.toml` (`[workspace.package]`) and `backend/tauri.conf.json`, so a mislabelled release fails in CI instead of shipping.
+
 ## Node releases
 
 Trigger: pushing a `node-vX.Y.Z` tag (the workflow filters `node-v*`) runs `.github/workflows/node-release.yml`.
@@ -53,6 +55,8 @@ It builds `cargo build --release --locked -p roat-node` on `ubuntu-latest` and `
    ```
 
 3. The workflow builds the binaries into a draft release. Review the assets in the GitHub UI and **publish** the draft to make it live.
+
+The workflow refuses to build when the tag does not match `version` in `node/Cargo.toml`, so a relay release cannot ship under a version the binary does not report.
 
 ### Rollout gate
 

@@ -22,6 +22,7 @@ jobs:
             bin: roat.exe
             asset: roat-windows-x64.exe
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -33,6 +34,14 @@ jobs:
       - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
           workspaces: ". -> target"
+
+      - name: Tag matches the roat-node version
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#node-v}"
+          pkg=$(sed -n 's/^version = "\(.*\)"/\1/p' node/Cargo.toml | head -1)
+          echo "tag=$tag node/Cargo.toml=$pkg"
+          test "$tag" = "$pkg"
 
       - name: Build roat-node
         run: cargo build --release --locked -p roat-node --target ${{ matrix.target }}

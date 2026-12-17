@@ -61,7 +61,31 @@ Nothing was dropped from history — every path below is still readable at the p
 
 `v*` cannot match `node-v*`, so the two release workflows never fire for each other's tags. Both workflows publish drafts first; publishing is the rollout gate for the app download page and for node auto-updates.
 
-## Next steps for the old repository
+## Retiring the old repository
 
-1. Archive `TriponOSS/roat-node` on GitHub (do not delete it: its `v0.1.0` release assets and issue links keep resolving).
-2. Its README is replaced with a pointer to `node/` in this repository.
+`TriponOSS/roat-node` stays reachable — archive it, do not delete it: its `v0.1.0` release assets, tag and issue links keep resolving only while the repository exists. Steps:
+
+1. Land the monorepo merge in `TriponOSS/roat` (`main`).
+2. Replace the old repository's `README.md` with the pointer below and push.
+3. GitHub → **Settings → General → Danger Zone → Archive this repository**, and update the description to `Moved to TriponOSS/roat — see node/`.
+
+The pointer README:
+
+```markdown
+# roat-node — moved
+
+This repository was merged into the roat monorepo and is **archived**. The relay node and hub now live in [`TriponOSS/roat/node/`](https://github.com/TriponOSS/roat/tree/main/node):
+
+- relay code, `Cargo.toml` (package `roat-node`, binary `roat`) — `node/`
+- container image — `node/Dockerfile`, `node/docker-compose.yml`
+- systemd units — `node/deploy/`
+- install / update scripts — `node/scripts/`
+- guides — [`docs/self-hosting/`](https://github.com/TriponOSS/roat/tree/main/docs/self-hosting)
+
+The full history of this repository is preserved inside the monorepo under `node/`
+(imported with `git subtree add`), and the last release cut here (`v0.1.0`) is kept
+as the tag `node-v0.1.0` in the monorepo. Relay releases continue as `node-v*` tags
+from [`TriponOSS/roat`](https://github.com/TriponOSS/roat/releases).
+
+Issues and pull requests: please open them against [`TriponOSS/roat`](https://github.com/TriponOSS/roat/issues).
+```

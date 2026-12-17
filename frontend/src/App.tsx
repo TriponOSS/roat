@@ -474,7 +474,7 @@ export default function App() {
     } catch (e) {
       setUpdBusy(false);
       setUpdError(`Update failed: ${String(e)}`);
-      showToast("Update failed — see Settings > Updates");
+      showToast("Update failed. See Settings > Updates");
     }
   }
 
@@ -502,7 +502,7 @@ export default function App() {
           showToast(`Updating roat to ${r.tag}…`);
           void performUpdate();
         } else {
-          showToast(manual ? `Update available: ${r.tag}` : `Update available: ${r.tag} — see Settings > Updates`);
+          showToast(manual ? `Update available: ${r.tag}` : `Update available: ${r.tag}. See Settings > Updates`);
         }
       } else {
         setUpdInfo(null);
@@ -969,11 +969,11 @@ export default function App() {
     } catch (e) {
       const raw = String(e);
       setError(
-        raw === "locked" ? "roat is locked — unlock and try again."
-        : raw === "core_busy" ? "Syncing mailboxes — try again in a moment."
+        raw === "locked" ? "roat is locked. Unlock and try again."
+        : raw === "core_busy" ? "Syncing mailboxes. Try again in a moment."
         : raw.includes("invalid recovery phrase") || raw.includes("wrong passphrase") || raw.includes("wrong recovery phrase") ? "That recovery phrase doesn't unlock this account."
-        : raw.includes("card userid does not match") ? "This card doesn't match its user ID — ask them to resend it."
-        : raw.includes("unknown contact") ? "You don't have this person's keys yet — exchange contact cards first."
+        : raw.includes("card userid does not match") ? "This card doesn't match its user ID. Ask them to resend it."
+        : raw.includes("unknown contact") ? "You don't have this person's keys yet. Exchange contact cards first."
         : raw,
       );
     } finally {
@@ -1404,7 +1404,7 @@ export default function App() {
     const pre = composer && !/\s$/.test(composer) ? " " : "";
     insertEmoji(`${pre}${g.full} `);
     setShowGif(false);
-    showToast("GIF link added — press send");
+    showToast("GIF link added. Press send");
   }
 
   async function testGifKey() {
@@ -1412,7 +1412,7 @@ export default function App() {
     setGifTestMsg("");
     try {
       const results = await fetchGifs("", gifProvider, gifApiKey, 1);
-      setGifTestMsg(results.length ? "Connection OK — GIFs are ready." : "Connected, but no results came back.");
+      setGifTestMsg(results.length ? "Connection OK. GIFs are ready." : "Connected, but no results came back.");
     } catch (e) {
       setGifTestMsg(`Failed: ${String(e)}`);
     } finally {
@@ -1453,7 +1453,7 @@ export default function App() {
         const b64 = await blobToB64(blob);
         const ext = blob.type.includes("mp4") ? "m4a" : blob.type.includes("ogg") ? "ogg" : "webm";
         setPendingFiles((v) => [...v, { name: `voice-${Date.now()}.${ext}`, mime: blob.type || "audio/webm", size: blob.size, data_b64: b64 }].slice(0, 10));
-        showToast("Voice note attached — press send");
+        showToast("Voice note attached. Press send");
         composerRef.current?.focus();
       })();
     };
@@ -1632,7 +1632,7 @@ export default function App() {
           {setupStage === 1 && (
             <>
               <h2 className="font-display font-semibold text-[22px] m-0">Connect to the network</h2>
-              <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Relay nodes store your sealed mailboxes; hubs list live nodes. Both are optional now — add or change them anytime in Settings &gt; Network.</p>
+              <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Relay nodes store your sealed mailboxes; hubs list live nodes. Both are optional; add or change them anytime in Settings &gt; Network.</p>
               <label className="text-[13px] font-semibold text-[#d4d4d4]">Relay node (optional)</label>
               <input className="field font-mono !text-[13px]" aria-label="Relay node address" placeholder="host:port or https://relay.example.workers.dev" value={wizardNode} onChange={(e) => setWizardNode(e.target.value)} />
               <label className="text-[13px] font-semibold text-[#d4d4d4]">Hub directory (optional)</label>
@@ -1912,7 +1912,7 @@ export default function App() {
     let addFailed = false;
     if (serverId) { try { await call("add_channel_to_server", { serverId, groupId: r.group_id }); } catch { addFailed = true; } }
     setGroupName(""); setGroupMembers([]); setNewChannelServerId(null); setModal(null);
-    if (addFailed) throw "Channel created, but it could not be added to the server — add it from server info";
+    if (addFailed) throw "Channel created, but it could not be added to the server. Add it from server info";
   }
 
   function openSetupReplay() {
@@ -1974,7 +1974,7 @@ export default function App() {
           className="relative mx-auto my-1 cursor-pointer w-fit block bg-transparent border-0 p-0"
         >
           <Avatar name={e.title} userid={e.avatarId} size={44} picB64={e.contact?.pic_b64} />
-          {e.relayState === "err" && <span role="img" aria-label="Relay node unreachable" className="absolute -bottom-0.5 -left-0.5 w-3 h-3 rounded-[4px] bg-[#ff8a7a] ring-2 ring-[#1a1a1a]" title="Relay node unreachable — chat frozen until it returns" />}
+          {e.relayState === "err" && <span role="img" aria-label="Relay node unreachable" className="absolute -bottom-0.5 -left-0.5 w-3 h-3 rounded-[4px] bg-[#ff8a7a] ring-2 ring-[#1a1a1a]" title="Relay node unreachable, chat frozen until it returns" />}
           {e.unread > 0 &&           <span className="absolute -bottom-0.5 -right-0.5 min-w-5 h-5 px-1 rounded badge-pop badge-accent bg-[#e5e5e5] text-black text-[11px] font-semibold flex items-center justify-center ring-2 ring-[#1a1a1a]">{e.unread}</span>}
           {e.pinned && <span className="absolute -top-1 -right-1 text-[#d4d4d4]"><FiPin size={12} /></span>}
         </button>
@@ -1995,16 +1995,16 @@ export default function App() {
         <div className="roat-entry-text flex flex-col min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
             <strong className="text-[15px] font-semibold truncate flex-1">{e.title}</strong>
-            {e.relayState === "err" && <span role="img" aria-label="Relay node unreachable" className="w-2.5 h-2.5 rounded-[3px] bg-[#ff8a7a] shrink-0" title="Relay node unreachable — chat frozen until it returns" />}
+            {e.relayState === "err" && <span role="img" aria-label="Relay node unreachable" className="w-2.5 h-2.5 rounded-[3px] bg-[#ff8a7a] shrink-0" title="Relay node unreachable, chat frozen until it returns" />}
             {e.relayState === "unknown" && <span role="img" aria-label="Relay node not checked yet" className="w-2.5 h-2.5 rounded-[3px] bg-[#8a8a8a]/40 shrink-0" title="Relay node not checked yet" />}
             {e.pinned && <span className="text-[#d4d4d4] shrink-0"><FiPin size={13} /></span>}
-            {e.muted && <span className="text-[#8a8a8a] shrink-0 opacity-60" title="Muted — no alerts from this chat"><FiBell size={13} /></span>}
+            {e.muted && <span className="text-[#8a8a8a] shrink-0 opacity-60" title="Muted, no alerts from this chat"><FiBell size={13} /></span>}
           </span>
           <span className={`text-[13px] truncate ${drafts[e.conv] ? "text-[#fb923c]" : e.unread > 0 && !active ? "text-white font-medium" : "text-[#8a8a8a]"}`}>{previewOf(e)}</span>
         </div>
-        <div className="roat-entry-meta flex flex-col items-end gap-1 shrink-0">
-          <span className="text-[11px] text-[#8a8a8a]">{e.last ? fmtListTime(e.last.ts) : ""}</span>
-          {e.unread > 0 && <span className="min-w-5 h-5 px-1.5 rounded badge-pop badge-accent bg-[#e5e5e5] text-black text-[11px] font-semibold flex items-center justify-center">{e.unread}</span>}
+        <div className="roat-entry-meta flex flex-col items-end gap-1 shrink-0 transition-opacity group-hover/item:opacity-0 group-focus-within/item:opacity-0">
+          <span className="text-[11px] tnum text-[#8a8a8a]">{e.last ? fmtListTime(e.last.ts) : ""}</span>
+          {e.unread > 0 && <span className="tnum min-w-5 h-5 px-1.5 rounded badge-pop badge-accent bg-[#e5e5e5] text-black text-[11px] font-semibold flex items-center justify-center">{e.unread}</span>}
         </div>
         <div className="absolute right-2 top-1/2 -translate-y-1/2 hidden group-hover/item:flex group-focus-within/item:flex gap-1 bg-[#262626] rounded-md p-0.5 shadow-lg">
           <button className="icon-btn !w-9 !h-9" title={e.pinned ? "Unpin" : "Pin"} aria-label={e.pinned ? "Unpin chat" : "Pin chat"} onClick={(ev) => { ev.stopPropagation(); void act(async () => { await call("set_pinned", { conv: e.conv, pinned: !e.pinned }); }); }}>
@@ -2111,7 +2111,7 @@ export default function App() {
             {!grouped && (
               <span className="flex items-baseline flex-wrap gap-x-2">
                 <strong className="text-[15px] font-semibold">{own ? (snap?.display_name || "You") : nameOf(m.from_userid)}</strong>
-                <span className="text-[11px] text-[#8a8a8a]" title={new Date(m.ts).toLocaleString()}>{fmtTime(m.ts)}</span>
+                <span className="text-[11px] tnum text-[#8a8a8a]" title={new Date(m.ts).toLocaleString()}>{fmtTime(m.ts)}</span>
                 {m.starred && <span className="text-[11px]" style={{ color: "var(--accent)" }} title="Starred">★</span>}
                 {m.edited && <span className="text-[11px] text-[#8a8a8a]">edited</span>}
               </span>
@@ -2136,10 +2136,10 @@ export default function App() {
           {selGroup && !own && <span className="block text-xs font-semibold text-[#d4d4d4] mb-0.5">{nameOf(m.from_userid)}</span>}
           {fileBlock}
           {bodyP}
-          <span className={`flex items-center justify-end gap-1 text-[11px] mt-1 ${own ? "text-white/60" : "text-[#8a8a8a]"}`}>
+          <span className={`flex items-center justify-end gap-1 text-[11px] tnum mt-1 ${own ? "text-white/60" : "text-[#8a8a8a]"}`}>
             {m.starred && <span title="Starred" style={{ color: "var(--accent)" }}>★</span>}
             {m.edited && <span>edited</span>}
-            <span title={new Date(m.ts).toLocaleString()}>{fmtTime(m.ts)}</span>
+            <span className="tnum" title={new Date(m.ts).toLocaleString()}>{fmtTime(m.ts)}</span>
             {ticks}
           </span>
           {<ReactionChips m={m} onToggle={(em) => void toggleReaction(conv, m, em)} />}
@@ -2196,7 +2196,7 @@ export default function App() {
               const sUnread = server.channels.reduce((n, rg) => n + unreadOf(`group:${rg.group_id}`), 0);
               const sActive = server.channels.some((rg) => selected === `group:${rg.group_id}`);
               return (
-                <button key={server.server_id} title={`${server.name}${sUnread > 0 ? ` — ${sUnread} unread` : ""}`} aria-label={`${server.name}${sUnread > 0 ? `, ${sUnread} unread` : ""}`} className="group/rail relative rounded-full transition-opacity" onClick={() => { const dg = server.channels.find((g) => g.group_id === server.default_group_id); const knownD = dg ? groups.find((g) => g.group_id === dg.group_id) : undefined; if (server.accepted && dg && knownD?.members.includes(snap.userid ?? "")) void openConv(`group:${dg.group_id}`); else { setSidebarWidth(340); sidebarWidthRef.current = 340; try { localStorage.setItem("roat_sidebar_width", "340"); } catch { /* ignore */ } } }}>
+                <button key={server.server_id} title={`${server.name}${sUnread > 0 ? `, ${sUnread} unread` : ""}`} aria-label={`${server.name}${sUnread > 0 ? `, ${sUnread} unread` : ""}`} className="group/rail relative rounded-full transition-opacity" onClick={() => { const dg = server.channels.find((g) => g.group_id === server.default_group_id); const knownD = dg ? groups.find((g) => g.group_id === dg.group_id) : undefined; if (server.accepted && dg && knownD?.members.includes(snap.userid ?? "")) void openConv(`group:${dg.group_id}`); else { setSidebarWidth(340); sidebarWidthRef.current = 340; try { localStorage.setItem("roat_sidebar_width", "340"); } catch { /* ignore */ } } }}>
                   {discordRail && (sActive || sUnread > 0) && <span aria-hidden="true" className="absolute -left-[9px] top-1/2 -translate-y-1/2 w-1 rounded-full bg-white transition-all" style={{ height: sActive ? 36 : 12 }} />}
                   <Avatar userid={server.server_id} size={40} picB64={server.pic_b64} squircle={discordRail && sActive} />
                   {showServerBadges && sUnread > 0 && <span className="badge-accent absolute -bottom-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-semibold flex items-center justify-center ring-2 ring-[#1a1a1a]">{sUnread > 99 ? "99+" : sUnread}</span>}
@@ -2253,7 +2253,7 @@ export default function App() {
             {unreadTotal > 0 && <button className="ml-auto px-2.5 py-1 rounded-full text-xs font-semibold bg-white/[0.06] text-[#8a8a8a] hover:text-white transition-colors" title="Mark all chats as read" onClick={() => void markAllRead()}>Mark all read</button>}
           </div>
         )}
-        <div className="flex-1 overflow-y-auto px-2 pb-2 flex flex-col gap-0.5 min-h-0">
+        <div className="scroll-pane flex-1 overflow-y-auto px-2 pb-2 flex flex-col gap-0.5 min-h-0">
           {!sidebarCollapsed && showServers && servers.length > 0 && (
             <>
               <div className="flex items-center gap-2 px-3 pt-2 pb-1">
@@ -2315,7 +2315,7 @@ export default function App() {
                     <Avatar name={r.name || shortId(r.userid)} userid={r.userid} size={40} picB64={r.pic_b64} />
                     <span className="flex flex-col min-w-0 flex-1">
                       <strong className="text-sm font-semibold truncate">{r.name || shortId(r.userid)}</strong>
-                      <span className="text-[11px] text-[#8a8a8a]">{fmtListTime(r.ts)} · wants to connect</span>
+                      <span className="text-[11px] tnum text-[#8a8a8a]">{fmtListTime(r.ts)} · wants to connect</span>
                     </span>
                   </button>
                   <div className="flex gap-2">
@@ -2354,7 +2354,7 @@ export default function App() {
                     <span className="text-sm font-semibold truncate">{conv.startsWith("group:") ? (groups.find((g) => `group:${g.group_id}` === conv)?.name ?? "Channel") : nameOf(conv)}</span>
                     <span className="text-[13px] text-[#8a8a8a] truncate">{m.deleted ? "Deleted message" : m.body || m.file?.name || "Attachment"}</span>
                   </span>
-                  <span className="text-[11px] text-[#8a8a8a] shrink-0">{fmtListTime(m.ts)}</span>
+                  <span className="text-[11px] tnum text-[#8a8a8a] shrink-0">{fmtListTime(m.ts)}</span>
                 </button>
               ))}
             </>
@@ -2377,7 +2377,7 @@ export default function App() {
             <Avatar name={snap.display_name || "You"} userid={snap.userid ?? "you"} size={32} picB64={snap.profile_pic_b64} />
             <div className="flex flex-col min-w-0 flex-1">
               <span className="text-[13px] font-semibold leading-tight truncate">{snap.display_name || "You"}</span>
-              <button type="button" className="text-left text-[11px] text-[#a3a3a3] truncate hover:text-white transition-colors" title={nodeCount === 0 ? "Open Settings > Network to add a relay" : "Network settings"} onClick={() => openSettings("network")}>{nodeCount > 0 ? `${nodeCount} relay${nodeCount > 1 ? "s" : ""} configured` : "No relay configured — tap to add one"}{snap.outbox_len ? ` - ${snap.outbox_len} queued` : ""}</button>
+              <button type="button" className="text-left text-[11px] text-[#a3a3a3] truncate hover:text-white transition-colors" title={nodeCount === 0 ? "Open Settings > Network to add a relay" : "Network settings"} onClick={() => openSettings("network")}>{nodeCount > 0 ? `${nodeCount} relay${nodeCount > 1 ? "s" : ""} configured` : "No relay configured. Tap to add one"}{snap.outbox_len ? ` · ${snap.outbox_len} queued` : ""}</button>
             </div>
             <button className="icon-btn" title="Share my card" aria-label="Share my card" onClick={() => void act(async () => { setCardText(await call<string>("export_card")); setModal("card"); })}><FiCopy size={16} /></button>
           </div>
@@ -2415,7 +2415,7 @@ export default function App() {
             {selRelayState === "err" && (
               <div className="px-4 py-2 bg-[#402020] text-[#ffb4a8] text-[13px] flex items-center gap-2">
                 <span className="w-2.5 h-2.5 rounded-[3px] bg-[#ff8a7a] shrink-0" />
-                Relay node unreachable — this chat is frozen. Sent messages queue sealed and deliver when it returns.
+                Relay node unreachable. This chat is frozen; sent messages queue sealed and deliver when it returns.
               </div>
             )}
 
@@ -2438,7 +2438,7 @@ export default function App() {
                   <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#a3a3a3] pointer-events-none"><FiSearch size={15} /></span>
                   <input aria-label="Search messages" className="field !bg-[#262626]" style={{ paddingLeft: 38 }} placeholder="Search messages" value={chatQuery} onChange={(e) => { setChatQuery(e.target.value); setChatSearchIdx(0); }} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); jumpToMatch(e.shiftKey ? -1 : 1); } else if (e.key === "Escape") { setShowChatSearch(false); setChatQuery(""); } }} autoFocus />
                 </div>
-                <span className="text-xs text-[#8a8a8a]">{chatQ ? (history.length ? `${chatSearchIdx + 1}/${history.length}` : "0/0") : ""}</span>
+                <span className="text-[11px] tnum text-[#8a8a8a]">{chatQ ? (history.length ? `${chatSearchIdx + 1}/${history.length}` : "0/0") : ""}</span>
                 <button className="icon-btn !w-8 !h-8 text-sm" title="Previous match" aria-label="Previous match" disabled={!chatQ || history.length === 0} onClick={() => jumpToMatch(-1)}>↑</button>
                 <button className="icon-btn !w-8 !h-8 text-sm" title="Next match" aria-label="Next match" disabled={!chatQ || history.length === 0} onClick={() => jumpToMatch(1)}>↓</button>
                 <button type="button" aria-label="Close search" title="Close search" className="icon-btn" onClick={() => { setShowChatSearch(false); setChatQuery(""); }}><FiX size={17} /></button>
@@ -2451,7 +2451,7 @@ export default function App() {
               aria-label="Messages"
               ref={msgScrollRef}
               onScroll={(e) => { const el = e.currentTarget; const stick = el.scrollHeight - el.scrollTop - el.clientHeight < 180; stickRef.current = stick; setStickBottom((prev) => (prev === stick ? prev : stick)); }}
-              className="flex-1 overflow-y-auto px-5 py-4 flex flex-col gap-1.5 min-h-0 relative"
+              className="scroll-pane flex-1 overflow-y-auto px-5 py-4 flex flex-col gap-1.5 min-h-0 relative"
               style={{
                 backgroundColor: chatBg || undefined,
                 backgroundImage: wallpaperPattern === "dots" ? `radial-gradient(${resolvedTheme === "light" ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.035)"} 1px, transparent 1px)` : wallpaperPattern === "grid" ? `linear-gradient(${resolvedTheme === "light" ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.035)"} 1px, transparent 1px), linear-gradient(90deg, ${resolvedTheme === "light" ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.035)"} 1px, transparent 1px)` : wallpaperPattern === "gradient" ? "radial-gradient(1000px 520px at 85% -10%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 60%), radial-gradient(800px 520px at -10% 110%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 55%)" : undefined,
@@ -2552,7 +2552,7 @@ export default function App() {
                   <div className="overflow-y-auto max-h-[300px] px-2.5 pb-2.5 min-h-[140px]">
                     {favGifs.length > 0 && (
                       <>
-                        <p className="text-[11px] font-semibold text-[#8a8a8a] pt-1 pb-1.5 m-0">Favorites — no API key needed</p>
+                        <p className="text-[11px] font-semibold text-[#8a8a8a] pt-1 pb-1.5 m-0">Favorites · no API key needed</p>
                         <div className="grid grid-cols-2 gap-2 pb-2.5">
                           {favGifs.map((g) => (
                             <button key={g.full} title={g.title} onClick={() => insertGifLink(g)} className="rounded-md overflow-hidden block w-full transition-opacity hover:opacity-90">
@@ -2730,7 +2730,7 @@ export default function App() {
             <span className="font-semibold text-sm">{infoGroup ? (infoIsChannel ? "Channel info" : "Group info") : "User info"}</span>
             <button className="icon-btn !w-8 !h-8" onClick={() => setShowInfoPane(false)} aria-label="Close info pane"><FiX size={16} /></button>
           </div>
-          <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3 min-h-0">
+          <div className="scroll-pane flex-1 overflow-y-auto p-4 flex flex-col gap-3 min-h-0">
             {infoGroup && (
               <>
                 <div className="flex flex-col items-center gap-2 py-2">
@@ -2798,7 +2798,7 @@ export default function App() {
                     disabled={busy}
                     onClick={() => {
                       if (!convertArmed) { setConvertArmed(true); showToast("Tap again to create a server from this group"); return; }
-                      void act(async () => { await call("convert_group_to_server", { groupId: infoGroup.group_id }); setConvertArmed(false); }, "Server created — find it in the Servers section");
+                      void act(async () => { await call("convert_group_to_server", { groupId: infoGroup.group_id }); setConvertArmed(false); }, "Server created. Find it in the Servers section");
                     }}
                   >
                     {convertArmed ? "Tap again to convert to server" : "Convert to server"}
@@ -2832,7 +2832,7 @@ export default function App() {
                   <p className="font-mono text-xs text-[#8a8a8a] m-0 break-all">Signer key<br /><span className="text-[#e8e5e0]">{infoContact.sender_key_id}</span></p>
                   <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Only these keys can send you messages. Compare out-of-band to verify identity.</p>
                 </div>
-                {infoContact.pending && <p className="text-xs bg-[#262626] rounded-md px-3 py-2 m-0 leading-relaxed">Friend request sent — waiting for them to accept. They become a normal contact once they do.</p>}
+                {infoContact.pending && <p className="text-xs bg-[#262626] rounded-md px-3 py-2 m-0 leading-relaxed">Friend request sent. Waiting for them to accept. They become a normal contact once they do.</p>}
                 <div className="flex gap-2">
                   <button className="btn flex-1 justify-center" onClick={() => { setProfileUser(infoContact.userid); setModal("profile"); }}><FiUser size={15} /> View profile</button>
                   {infoContact.pending && <button className="btn flex-1 justify-center" onClick={() => void act(async () => { await call("send_friend_request", { toUserid: infoContact.userid }); }, "Friend request sent")}>Resend request</button>}
@@ -2896,7 +2896,7 @@ export default function App() {
                       <span className="text-sm font-semibold truncate">{title}</span>
                       <span className="text-xs text-[#8a8a8a] truncate">{snippet}</span>
                     </span>
-                    <span className="text-[11px] text-[#a3a3a3] shrink-0">{fmtListTime(r.m.ts)}</span>
+                    <span className="text-[11px] tnum text-[#a3a3a3] shrink-0">{fmtListTime(r.m.ts)}</span>
                   </button>
                 );
               })}
@@ -2923,7 +2923,7 @@ export default function App() {
             {setupReplayStage === 0 && (
               <>
                 <h2 className="font-display font-semibold text-[22px] m-0">Make it yours</h2>
-                <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Theme, accent, wallpaper and font — same choices as the welcome flow, applied instantly.</p>
+                <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Theme, accent, wallpaper and font: the same choices as the welcome flow, applied instantly.</p>
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Theme</label>
                 <div className="flex bg-[#111111] rounded-md p-0.5 self-start">
                   {([["dark", "Dark"], ["light", "Light"], ["amoled", "AMOLED"], ["system", "System"]] as const).map(([v, l]) => (
@@ -2998,7 +2998,7 @@ export default function App() {
             <span className="font-semibold text-sm">Server info</span>
             <button className="icon-btn !w-8 !h-8" onClick={() => setShowServerInfo(false)} aria-label="Close server info"><FiX size={16} /></button>
           </div>
-          <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3 min-h-0">
+          <div className="scroll-pane flex-1 overflow-y-auto p-4 flex flex-col gap-3 min-h-0">
             <div className="flex flex-col items-center gap-2 py-2">
               <Avatar userid={infoServerState.server_id} size={84} picB64={serverPicDraft || infoServerState.pic_b64} />
               <h4 className="font-display font-semibold text-[20px] m-0 text-center">{infoServerState.name}</h4>
@@ -3059,7 +3059,7 @@ export default function App() {
                   </div>
                 );
               })}
-              {infoServerState.channels.length === 0 && <p className="text-[#a3a3a3] text-xs px-1 py-1">No channels in this server yet{infoServerState.owner_userid === snap.userid ? " — add one below or create a new channel." : "."}</p>}
+              {infoServerState.channels.length === 0 && <p className="text-[#a3a3a3] text-xs px-1 py-1">No channels in this server yet{infoServerState.owner_userid === snap.userid ? ". Add one below or create a new channel." : "."}</p>}
             </div>
             {infoServerState.owner_userid === snap.userid && (
               <>
@@ -3178,7 +3178,7 @@ export default function App() {
 
             {modal === "server" && (
               <>
-                <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">A server is home for a community: channels inside it, one member list. You're the owner — only you edit the server, its channels and its members.</p>
+                <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">A server is home for a community: channels inside it, one member list. You're the owner: only you edit the server, its channels and its members.</p>
                 <input className="field" aria-label="Server name" placeholder="Server name" value={serverName} onChange={(e) => setServerName(e.target.value)} autoFocus />
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Members (optional)</label>
                 <div className="flex flex-col gap-0.5 max-h-40 overflow-y-auto">
@@ -3201,9 +3201,9 @@ export default function App() {
                       {g.owner_userid === snap.userid && <span className="text-[11px] font-semibold bg-white/10 rounded px-1.5 py-0.5">owner</span>}
                     </label>
                   ))}
-                  {groups.length === 0 && <p className="text-[#a3a3a3] text-xs px-1 py-2">No channels yet — you can add some later from server info.</p>}
+                  {groups.length === 0 && <p className="text-[#a3a3a3] text-xs px-1 py-2">No channels yet. You can add some later from server info.</p>}
                 </div>
-                <button className="btn-primary" disabled={!serverName.trim() || busy} onClick={() => void act(async () => { const r = await call<{ server_id: string }>("create_server", { name: serverName.trim(), memberUserids: serverMembers }); let failed = 0; for (const gid of serverChannelsSel) { try { await call("add_channel_to_server", { serverId: r.server_id, groupId: gid }); } catch { failed++; } } setServerName(""); setServerMembers([]); setServerChannelsSel([]); setModal(null); if (failed) throw `Server created, but ${failed} channel(s) could not be added — add them from server info`; }, "Server created")}>Create server</button>
+                <button className="btn-primary" disabled={!serverName.trim() || busy} onClick={() => void act(async () => { const r = await call<{ server_id: string }>("create_server", { name: serverName.trim(), memberUserids: serverMembers }); let failed = 0; for (const gid of serverChannelsSel) { try { await call("add_channel_to_server", { serverId: r.server_id, groupId: gid }); } catch { failed++; } } setServerName(""); setServerMembers([]); setServerChannelsSel([]); setModal(null); if (failed) throw `Server created, but ${failed} channel(s) could not be added. Add them from server info`; }, "Server created")}>Create server</button>
               </>
             )}
 
@@ -3323,7 +3323,7 @@ export default function App() {
 
             {modal === "invite" && (
               <>
-                <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Paste a group or server invite someone shared with you. It carries the owner-signed invite plus relay nodes — joining adds those nodes to your roat and joins you. This only works if the owner already added you as a member.</p>
+                <p className="text-[#8a8a8a] text-sm m-0 leading-relaxed">Paste a group or server invite someone shared with you. It carries the owner-signed invite plus relay nodes. Joining adds those nodes to your roat and joins you. This only works if the owner already added you as a member.</p>
                 <textarea aria-label="Invite code" className="field font-mono !text-xs" rows={6} placeholder="Paste group or server invite code, or scan its QR" value={inviteText} onChange={(e) => { setInviteText(e.target.value); setInvitePreview(null); }} onPaste={pasteQrHandler((v) => { setInviteText(v); setInvitePreview(null); })} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { const f = e.dataTransfer.files?.[0]; if (f) { e.preventDefault(); void scanQrInto(f, (v) => { setInviteText(v); setInvitePreview(null); }); } }} autoFocus />
                 {invitePreview && (
                   <div className="bg-[#111111] rounded-md p-4 flex flex-col gap-1.5">
@@ -3673,10 +3673,10 @@ export default function App() {
                   <button className="btn" disabled={!gifApiKey || gifTesting} onClick={() => void testGifKey()}>{gifTesting ? "Testing..." : "Test connection"}</button>
                   {gifTestMsg && <span className="text-xs text-[#8a8a8a]">{gifTestMsg}</span>}
                 </div>
-                <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">GIFs are sent as links and preview inline in the chat — no download, no size limit. Favorites below work without any API key.</p>
+                <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">GIFs are sent as links and preview inline in the chat: no download, no size limit. Favorites below work without any API key.</p>
                 <div className="h-px bg-white/[0.06]" />
                 <label className="text-[13px] font-semibold text-[#d4d4d4]">Favorite GIFs</label>
-                <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Saved on this device — usable in the picker anytime, no API key needed. Star a search result to save it here, or add a direct GIF/image URL:</p>
+                <p className="text-[#a3a3a3] text-xs m-0 leading-relaxed">Saved on this device, usable in the picker anytime, no API key needed. Star a search result to save it here, or add a direct GIF/image URL:</p>
                 <div className="flex gap-2">
                   <input className="field font-mono !text-xs flex-1 min-w-0" aria-label="Favorite GIF URL" placeholder="https://…/fun.gif" value={favGifUrl} onChange={(e) => setFavGifUrl(e.target.value)} />
                   <button className="btn !py-1.5 !text-sm shrink-0" disabled={!favGifUrl.trim()} onClick={() => { const u = favGifUrl.trim(); if (mediaKind(u) !== "image") { showToast("Paste a direct GIF/image URL"); return; } toggleFavGif({ full: u, preview: u, title: "Favorite" }); setFavGifUrl(""); showToast("Saved to favorites"); }}>Add</button>
@@ -3791,7 +3791,7 @@ export default function App() {
                   <p className="text-[#8a8a8a] text-sm text-center m-0 max-w-[340px] leading-relaxed">Seed-only decentralized messenger with xsro-sealed messages and relay mailboxes. Version {appVersion || "0.1.0"}</p>
                   <p className="text-[#8a8a8a] text-[11px] m-0">Interface designed with LavUIX</p>
                   <button className="btn !py-1.5 !text-sm" onClick={() => void copyText(diagnosticsText(), "Diagnostics copied")}>Copy diagnostics</button>
-                  <p className="text-[#8a8a8a] text-[11px] m-0 text-center max-w-[340px]">Version, relay/hub status and counts only — never your phrase, keys or messages.</p>
+                  <p className="text-[#8a8a8a] text-[11px] m-0 text-center max-w-[340px]">Version, relay/hub status and counts only. Never your phrase, keys or messages.</p>
                 </div>
                 </>)}
                 {settingsTab === "updates" && (<>

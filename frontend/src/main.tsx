@@ -67,10 +67,26 @@ class AppBoundary extends React.Component<
   }
 }
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <AppBoundary>
-      <App />
-    </AppBoundary>
-  </React.StrictMode>,
-);
+// Dev-only browser preview: `npm run dev`, then http://localhost:1420/?preview
+// renders the real UI against a fixture snapshot (src/devPreview.ts) so layout
+// work needs no Rust build. Outside the dev server this branch is dead code.
+const previewWanted =
+  import.meta.env.DEV &&
+  !("__TAURI_INTERNALS__" in window) &&
+  new URLSearchParams(window.location.search).has("preview");
+
+void (async () => {
+  if (previewWanted) {
+    // Dynamic on purpose: a static import would bundle the fixture snapshot
+    // into every production build. The gate above is compile-time (DEV).
+    const { installPreview } = await import("./devPreview");
+    installPreview();
+  }
+  ReactDOM.createRoot(document.getElementById("root")!).render(
+    <React.StrictMode>
+      <AppBoundary>
+        <App />
+      </AppBoundary>
+    </React.StrictMode>,
+  );
+})();

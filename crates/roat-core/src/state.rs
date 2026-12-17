@@ -447,15 +447,15 @@ fn default_seal_mode() -> String {
 }
 
 fn seal_key(password: &str, salt: &[u8]) -> Result<[u8; 32], String> {
-    use argon2::password_hash::SaltString;
-    use argon2::{Argon2, PasswordHasher};
-    let salt_str = SaltString::encode_b64(salt).map_err(|e| e.to_string())?;
-    let hash = Argon2::default()
-        .hash_password(password.as_bytes(), &salt_str)
-        .map_err(|e| e.to_string())?;
-    let output = hash.hash.expect("argon2 output");
+    use argon2::Argon2;
+    // argon2 0.6 dropped `SaltString` and keeps a parsed `PasswordHash` opaque,
+    // so derive straight into the key buffer. Same Argon2id, same raw salt bytes
+    // and same `Argon2::default()` params as the old PHC path, which took the
+    // hash field verbatim: keys for existing sealed files do not change.
     let mut key = [0u8; 32];
-    key.copy_from_slice(&output.as_bytes()[..32]);
+    Argon2::default()
+        .hash_password_into(password.as_bytes(), salt, &mut key)
+        .map_err(|e| e.to_string())?;
     Ok(key)
 }
 
@@ -493,10 +493,10 @@ fn write_sealed_file(
     let mut nonce = vec![0u8; 24];
     getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
     let plain = serde_json::to_vec(state).map_err(|e| e.to_string())?;
-    let cipher = XChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(key));
+    let cipher = XChaCha20Poly1305::new_from_slice(key).expect("32-byte chacha key");
     let data = cipher
         .encrypt(
-            chacha20poly1305::XNonce::from_slice(&nonce),
+            &chacha20poly1305::XNonce::try_from(&nonce[..]).expect("24-byte xchacha nonce"),
             plain.as_slice(),
         )
         .map_err(|e| e.to_string())?;
@@ -556,10 +556,10 @@ pub fn load_sealed_with_key(
     let nonce = xsro_rs::b64u_decode_strict(&file.nonce_b64).map_err(|e| e.to_string())?;
     check_nonce(&nonce)?;
     let data = xsro_rs::b64u_decode_strict(&file.data_b64).map_err(|e| e.to_string())?;
-    let cipher = XChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(key));
+    let cipher = XChaCha20Poly1305::new_from_slice(key).expect("32-byte chacha key");
     let plain = cipher
         .decrypt(
-            chacha20poly1305::XNonce::from_slice(&nonce),
+            &chacha20poly1305::XNonce::try_from(&nonce[..]).expect("24-byte xchacha nonce"),
             data.as_slice(),
         )
         .map_err(|_| "wrong passphrase".to_string())?;
@@ -590,10 +590,10 @@ pub fn load_sealed_with_mode(path: &str, password: &str) -> Result<(AppState, St
     check_nonce(&nonce)?;
     let data = xsro_rs::b64u_decode_strict(&file.data_b64).map_err(|e| e.to_string())?;
     let key = seal_key(password, &salt)?;
-    let cipher = XChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(&key));
+    let cipher = XChaCha20Poly1305::new_from_slice(&key[..]).expect("32-byte chacha key");
     let plain = cipher
         .decrypt(
-            chacha20poly1305::XNonce::from_slice(&nonce),
+            &chacha20poly1305::XNonce::try_from(&nonce[..]).expect("24-byte xchacha nonce"),
             data.as_slice(),
         )
         .map_err(|_| "wrong passphrase".to_string())?;
@@ -628,9 +628,12 @@ fn xenc(key: &[u8; 32], plain: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String> {
     use chacha20poly1305::XChaCha20Poly1305;
     let mut nonce = vec![0u8; 24];
     getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
-    let cipher = XChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(key));
+    let cipher = XChaCha20Poly1305::new_from_slice(key).expect("32-byte chacha key");
     let data = cipher
-        .encrypt(chacha20poly1305::XNonce::from_slice(&nonce), plain)
+        .encrypt(
+            &chacha20poly1305::XNonce::try_from(&nonce[..]).expect("24-byte xchacha nonce"),
+            plain,
+        )
         .map_err(|e| e.to_string())?;
     Ok((nonce, data))
 }
@@ -646,9 +649,12 @@ fn xdec(key: &[u8; 32], nonce: &[u8], data: &[u8]) -> Result<Vec<u8>, String> {
     use chacha20poly1305::aead::{Aead, KeyInit};
     use chacha20poly1305::XChaCha20Poly1305;
     check_nonce(nonce)?;
-    let cipher = XChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(key));
+    let cipher = XChaCha20Poly1305::new_from_slice(key).expect("32-byte chacha key");
     cipher
-        .decrypt(chacha20poly1305::XNonce::from_slice(nonce), data)
+        .decrypt(
+            &chacha20poly1305::XNonce::try_from(nonce).expect("24-byte xchacha nonce"),
+            data,
+        )
         .map_err(|_| "wrong recovery phrase".to_string())
 }
 

@@ -391,18 +391,20 @@ fn check_member_count(members: &[String]) -> Result<(), String> {
 }
 
 fn hash_pin(pin: &str) -> Result<String, String> {
-    use argon2::password_hash::{PasswordHasher, SaltString};
+    use argon2::password_hash::PasswordHasher;
     let mut salt = [0u8; 16];
     getrandom::fill(&mut salt).map_err(|e| e.to_string())?;
-    let salt_str = SaltString::encode_b64(&salt).map_err(|e| e.to_string())?;
+    // argon2 0.6 takes the salt as raw bytes; the PHC string it returns carries
+    // the same salt it always did, so stored PIN hashes keep verifying.
     let hash = argon2::Argon2::default()
-        .hash_password(pin.as_bytes(), &salt_str)
+        .hash_password_with_salt(pin.as_bytes(), &salt)
         .map_err(|e| e.to_string())?;
     Ok(hash.to_string())
 }
 
 fn verify_pin(pin: &str, phc: &str) -> bool {
-    use argon2::password_hash::{PasswordHash, PasswordVerifier};
+    use argon2::password_hash::phc::PasswordHash;
+    use argon2::password_hash::PasswordVerifier;
     let Ok(hash) = PasswordHash::new(phc) else {
         return false;
     };

@@ -14,7 +14,9 @@ use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Key};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use ed25519_dalek::{Signature as EdSignature, SigningKey as EdSigningKey, Verifier as _};
+// `VerifyingKey::verify` is inherent as of ed25519-dalek 3.0, so the
+// `Verifier` trait does not need importing here (the ml-dsa one below does).
+use ed25519_dalek::{Signature as EdSignature, SigningKey as EdSigningKey};
 use hmac::{Hmac, Mac};
 use ml_dsa::{MlDsa87, Signature as PqSignature, SigningKey as PqSigningKey};
 use serde::{Deserialize, Serialize};

@@ -11,7 +11,7 @@
 //! seed forms OpenSSL stores in PKCS#8 PEMs.
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Key};
+use aes_gcm::{Aes256Gcm, Nonce};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 // `VerifyingKey::verify` is inherent as of ed25519-dalek 3.0, so the
@@ -471,8 +471,10 @@ fn combine_hybrid(ss_pq: &[u8], ss_t: &[u8], ct_t: &[u8], ek_t: &[u8]) -> Vec<u8
 }
 
 fn seal_with(ctx: &HpkeContext, aad: &[u8], plaintext: &[u8]) -> Vec<u8> {
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&ctx.key));
-    let nonce = aes_gcm::aead::generic_array::GenericArray::clone_from_slice(&ctx.base_nonce);
+    // aead 0.6 dropped the `generic_array` re-export: keys and 12-byte nonces are
+    // `hybrid_array::Array` values now, built from slices via `try_from`.
+    let cipher = Aes256Gcm::new_from_slice(&ctx.key).expect("32-byte aes-gcm key");
+    let nonce = Nonce::try_from(&ctx.base_nonce[..]).expect("12-byte aes-gcm nonce");
     cipher
         .encrypt(
             &nonce,
@@ -488,8 +490,10 @@ fn open_with(ctx: &HpkeContext, aad: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>
     if ciphertext.len() < 16 {
         return Err(Error::InvalidEnvelope);
     }
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&ctx.key));
-    let nonce = aes_gcm::aead::generic_array::GenericArray::clone_from_slice(&ctx.base_nonce);
+    // aead 0.6 dropped the `generic_array` re-export: keys and 12-byte nonces are
+    // `hybrid_array::Array` values now, built from slices via `try_from`.
+    let cipher = Aes256Gcm::new_from_slice(&ctx.key).expect("32-byte aes-gcm key");
+    let nonce = Nonce::try_from(&ctx.base_nonce[..]).expect("12-byte aes-gcm nonce");
     cipher
         .decrypt(
             &nonce,

@@ -7,21 +7,10 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(deps)"
-    ignore:
-      # hkdf 0.13, sha3 0.12 and aes-gcm 0.11 all move to the digest 0.11 /
-      # aead 0.6 generation, which is still pre-release while this workspace is
-      # on digest 0.10 (`sha2` 0.10, `hmac` 0.12, `aes-gcm` 0.10, `sha3` 0.10).
-      # Each one fails to compile on its own: hkdf with 15 trait-bound errors in
-      # roat-core, sha3 with E0599 on `Sha3_256::new`, aes-gcm with E0433
-      # (`generic_array` is gone from `aead`). The HMAC/AEAD stack has to move
-      # together, so hold all three until `digest` 0.11 and `aead` 0.6 are
-      # stable, then remove these rules together with the upgrade.
-      - dependency-name: "hkdf"
-        versions: [">=0.13.0"]
-      - dependency-name: "sha3"
-        versions: [">=0.12.0"]
-      - dependency-name: "aes-gcm"
-        versions: [">=0.11.0"]
+    # The digest 0.11 / aead 0.6 generation (sha2, hmac, hkdf, sha3, aes-gcm,
+    # chacha20poly1305, argon2) was migrated as one change: the crates in it are
+    # released stable, but each bump fails on its own because they must move
+    # together. No holds are needed now that the workspace is on that generation.
 
   - package-ecosystem: npm
     directory: "/frontend"

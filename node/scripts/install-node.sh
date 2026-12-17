@@ -61,6 +61,8 @@ install -m 0755 "$(dirname "$0")/run-node.sh" /usr/local/bin/roat-node-watchdog.
 install -m 0755 "$(dirname "$0")/update-node.sh" /usr/local/bin/roat-node-update.sh
 mkdir -p /usr/local/lib/roat-node
 [ -f /usr/local/lib/roat-node/version ] || printf 'manual\n' > /usr/local/lib/roat-node/version
+command -v python3 >/dev/null 2>&1 \
+  || echo "warning: python3 not found - the auto-updater needs it to query releases (install python3 or set ROAT_UPDATE_TAG)" >&2
 
 if [ -d /run/systemd/system ] || command -v systemctl >/dev/null 2>&1 && systemctl is-system-running >/dev/null 2>&1; then
   # Generate the unit with printf from the already-validated values (no sed

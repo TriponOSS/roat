@@ -21,6 +21,9 @@
 # containers/orchestrators restart themselves), ROAT_LOCAL_BINARY=/path
 # (offline/testing), ROAT_UPDATE_TAG (skip the API lookup;
 # testing/mirrors), ROAT_ALLOW_NONROOT=1 (dev runs).
+#
+# Needs curl and python3 for the release lookup (ROAT_UPDATE_TAG or
+# ROAT_LOCAL_BINARY skip it).
 set -euo pipefail
 
 BIN="${ROAT_BIN:-/usr/local/bin/roat}"
@@ -56,24 +59,25 @@ if [ -n "${ROAT_LOCAL_BINARY:-}" ]; then
   TAG="${TAG:-local}"
   cp "$ROAT_LOCAL_BINARY" "$TMP/roat"
 else
+  command -v python3 >/dev/null 2>&1 \
+    || die "python3 is required to parse the GitHub releases API; install it or pass ROAT_UPDATE_TAG=<tag>"
   API="https://api.github.com/repos/${REPO}/releases?per_page=30"
   JSON="$(curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' "$API")" \
     || die "GitHub API query failed for $REPO (network? repo gone private?)"
   if [ -z "$TAG" ]; then
     # Newest published release whose tag starts with $PREFIX and is neither a
-    # draft nor a prerelease. The list endpoint returns releases newest first
-    # and never returns drafts, so an unpublished draft is a no-op here.
-    TAG="$(printf %s "$JSON" | awk -v p="$PREFIX" '
-      { n = split($0, obj, /\{/)
-        for (i = 2; i <= n; i++) {
-          if (obj[i] !~ /"prerelease": *false/) continue
-          if (obj[i] !~ /"draft": *false/) continue
-          if (!match(obj[i], /"tag_name": *"[^"]*"/)) continue
-          t = substr(obj[i], RSTART, RLENGTH)
-          sub(/.*"tag_name": *"/, "", t)
-          sub(/"$/, "", t)
-          if (index(t, p) == 1) { print t; exit }
-        } }')"
+    # draft nor a prerelease. The list endpoint returns releases newest first,
+    # so the first match is the newest; drafts never appear in it at all.
+    TAG="$(printf %s "$JSON" | python3 -c '
+import json, sys
+prefix = sys.argv[1]
+for rel in json.load(sys.stdin):
+    if rel.get("draft") or rel.get("prerelease"):
+        continue
+    if rel["tag_name"].startswith(prefix):
+        print(rel["tag_name"])
+        break
+' "$PREFIX")"
   fi
   [ -n "$TAG" ] || die "no published ${PREFIX}* release found for $REPO"
   ASSET_URL="https://github.com/${REPO}/releases/download/${TAG}/${ASSET}"

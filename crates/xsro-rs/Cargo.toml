@@ -16,7 +16,7 @@ ml-kem = { version = "=0.3.4", features = ["getrandom"] }
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 sha3 = "0.10"
-x25519-dalek = { version = "2", features = ["static_secrets"] }
+x25519-dalek = { version = "3", features = ["static_secrets"] }
 zeroize = { version = "1", features = ["derive"] }
 
 [dev-dependencies]

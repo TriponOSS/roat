@@ -7,6 +7,13 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(deps)"
+    ignore:
+      # hkdf 0.13 pulls hmac 0.13 and digest 0.11, which are still pre-release,
+      # while this workspace is on sha2 0.10. The bump cannot compile
+      # (15 trait-bound errors in roat-core), so hold it until sha2 0.11 ships
+      # and remove this rule together with the upgrade.
+      - dependency-name: "hkdf"
+        versions: [">=0.13.0"]
 
   - package-ecosystem: npm
     directory: "/frontend"

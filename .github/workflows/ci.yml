@@ -1,12 +1,26 @@
 name: CI
 
 on:
+  # Pushes to main are verified individually; feature branches are covered by
+  # their pull request, so they do not also spend a run per push.
   push:
+    branches: [main]
   pull_request:
+
+# One run per branch, newest wins. Without this a merge train queues a run per
+# commit (six were stacked on 2026-12-17 while each took ~7 minutes). main is
+# exempt: every merge to it must be verified on its own.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   rust:
     runs-on: ubuntu-22.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -45,6 +59,7 @@ jobs:
 
   frontend:
     runs-on: ubuntu-22.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

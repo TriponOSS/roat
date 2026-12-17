@@ -46,7 +46,7 @@ cargo run -p roat-core --example multi_bot         # an example (needs ROAT_LIVE
 
 ## What CI runs
 
-`.github/workflows/ci.yml` runs, on every push and pull request:
+`.github/workflows/ci.yml` runs on every pull request, and on every push to `main`. Feature-branch pushes are covered by their pull request, and a new push cancels the previous run for the same branch (except on `main`, where every merge is verified on its own):
 
 - Rust job: `cargo fmt --check`, then `cargo clippy --workspace --all-targets --locked -- -D warnings`, then `cargo test --workspace --locked`. It also asserts the workspace version equals `backend/tauri.conf.json`'s version.
 - Frontend job: `npm --prefix frontend ci` then `npm --prefix frontend run build`.

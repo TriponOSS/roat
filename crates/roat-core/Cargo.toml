@@ -7,7 +7,7 @@ version.workspace = true
 
 [dependencies]
 argon2 = "0.6"
-bip39 = "2"
+bip39 = "3"
 chacha20poly1305 = { version = "0.11", features = ["alloc"] }
 ed25519-dalek = { version = "3", features = ["rand_core"] }
 getrandom = "0.4"

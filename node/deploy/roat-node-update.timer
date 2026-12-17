@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily roat relay node auto-update check
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=2h
+Persistent=true
+Unit=roat-node-update.service
+
+[Install]
+WantedBy=timers.target

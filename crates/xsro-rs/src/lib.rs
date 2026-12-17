@@ -17,7 +17,6 @@ use base64::Engine;
 // `VerifyingKey::verify` is inherent as of ed25519-dalek 3.0, so the
 // `Verifier` trait does not need importing here (the ml-dsa one below does).
 use ed25519_dalek::{Signature as EdSignature, SigningKey as EdSigningKey};
-use hmac::digest::KeyInit;
 use hmac::{Hmac, Mac};
 use ml_dsa::{MlDsa87, Signature as PqSignature, SigningKey as PqSigningKey};
 use serde::{Deserialize, Serialize};

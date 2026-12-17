@@ -48,24 +48,14 @@ jobs:
       - name: Format
         run: cargo fmt --check
 
-      # TEMPORARY, reverted before this branch merges: `--locked` removed so the
-      # bump of the crypto stack can resolve and write Cargo.lock, which the next
-      # step uploads. Reverts to `--locked` once that lock is committed.
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
       - name: Build relay node binary
-        run: cargo build --release -p roat-node
-
-      - name: Upload resolved Cargo.lock
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Cargo.lock
-          path: Cargo.lock
+        run: cargo build --release -p roat-node --locked
 
   frontend:
     runs-on: ubuntu-22.04

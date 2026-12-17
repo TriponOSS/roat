@@ -17,6 +17,7 @@ use base64::Engine;
 // `VerifyingKey::verify` is inherent as of ed25519-dalek 3.0, so the
 // `Verifier` trait does not need importing here (the ml-dsa one below does).
 use ed25519_dalek::{Signature as EdSignature, SigningKey as EdSigningKey};
+use hmac::digest::KeyInit;
 use hmac::{Hmac, Mac};
 use ml_dsa::{MlDsa87, Signature as PqSignature, SigningKey as PqSigningKey};
 use serde::{Deserialize, Serialize};
@@ -394,7 +395,9 @@ fn header_fields(
 type HmacSha384 = Hmac<Sha384>;
 
 fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> Vec<u8> {
-    let mut mac = <HmacSha384 as Mac>::new_from_slice(salt).expect("hmac key");
+    // `new_from_slice` lives on `KeyInit` since digest 0.11; `Mac` only carries
+    // update/finalize/verify now.
+    let mut mac = <HmacSha384 as KeyInit>::new_from_slice(salt).expect("hmac key");
     mac.update(ikm);
     mac.finalize().into_bytes().to_vec()
 }
@@ -404,7 +407,7 @@ fn hkdf_expand(prk: &[u8], info: &[u8], len: usize) -> Vec<u8> {
     let mut prev: Vec<u8> = Vec::new();
     let mut counter = 1u8;
     while out.len() < len {
-        let mut mac = <HmacSha384 as Mac>::new_from_slice(prk).expect("hmac key");
+        let mut mac = <HmacSha384 as KeyInit>::new_from_slice(prk).expect("hmac key");
         mac.update(&prev);
         mac.update(info);
         mac.update(&[counter]);

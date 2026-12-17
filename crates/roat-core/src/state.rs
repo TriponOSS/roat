@@ -447,17 +447,15 @@ fn default_seal_mode() -> String {
 }
 
 fn seal_key(password: &str, salt: &[u8]) -> Result<[u8; 32], String> {
-    use argon2::password_hash::PasswordHasher;
     use argon2::Argon2;
-    // argon2 0.6 dropped `SaltString`: the salt goes in as raw bytes, and the
-    // `hash` field is still the raw Argon2id output, so keys derived for an
-    // existing sealed file stay byte-for-byte the same (Argon2::default params).
-    let hash = Argon2::default()
-        .hash_password_with_salt(password.as_bytes(), salt)
-        .map_err(|e| e.to_string())?;
-    let output = hash.hash.expect("argon2 output");
+    // argon2 0.6 dropped `SaltString` and keeps a parsed `PasswordHash` opaque,
+    // so derive straight into the key buffer. Same Argon2id, same raw salt bytes
+    // and same `Argon2::default()` params as the old PHC path, which took the
+    // hash field verbatim: keys for existing sealed files do not change.
     let mut key = [0u8; 32];
-    key.copy_from_slice(&output.as_bytes()[..32]);
+    Argon2::default()
+        .hash_password_into(password.as_bytes(), salt, &mut key)
+        .map_err(|e| e.to_string())?;
     Ok(key)
 }
 

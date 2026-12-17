@@ -1,0 +1,10 @@
+[Unit]
+Description=roat relay node auto-update
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/roat-node-update.sh
+Nice=10
+IOSchedulingClass=idle

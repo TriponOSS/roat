@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/xsro-rs", "crates/roat-core", "backend"]
+members = ["crates/xsro-rs", "crates/roat-core", "backend", "node"]
 
 [workspace.package]
 edition = "2021"

@@ -57,6 +57,13 @@ fi
 # watchdog script (used on non-systemd hosts, harmless on systemd ones)
 install -m 0755 "$(dirname "$0")/run-node.sh" /usr/local/bin/roat-node-watchdog.sh
 
+# auto-updater (systemd timer installed below; also runnable manually as root)
+install -m 0755 "$(dirname "$0")/update-node.sh" /usr/local/bin/roat-node-update.sh
+mkdir -p /usr/local/lib/roat-node
+[ -f /usr/local/lib/roat-node/version ] || printf 'manual\n' > /usr/local/lib/roat-node/version
+command -v python3 >/dev/null 2>&1 \
+  || echo "warning: python3 not found - the auto-updater needs it to query releases (install python3 or set ROAT_UPDATE_TAG)" >&2
+
 if [ -d /run/systemd/system ] || command -v systemctl >/dev/null 2>&1 && systemctl is-system-running >/dev/null 2>&1; then
   # Generate the unit with printf from the already-validated values (no sed
   # substitution of untrusted text into the unit).
@@ -89,8 +96,11 @@ if [ -d /run/systemd/system ] || command -v systemctl >/dev/null 2>&1 && systemc
     printf '[Install]\n'
     printf 'WantedBy=multi-user.target\n'
   } > "$UNIT_FILE"
+  install -m 0644 "$(dirname "$0")/../deploy/roat-node-update.service" /etc/systemd/system/roat-node-update.service
+  install -m 0644 "$(dirname "$0")/../deploy/roat-node-update.timer" /etc/systemd/system/roat-node-update.timer
   systemctl daemon-reload
   systemctl enable --now roat-node
+  systemctl enable --now roat-node-update.timer
   systemctl --no-pager --lines=5 status roat-node || true
   echo
   echo "roat node installed (systemd). Logs: journalctl -u roat-node -f"

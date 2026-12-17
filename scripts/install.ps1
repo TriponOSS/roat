@@ -109,18 +109,18 @@ function Install-Server {
 
   $bin = $null
   foreach ($c in @(
-    (Join-Path $PSScriptRoot "..\dist\roat.exe"),
+    (Join-Path $PSScriptRoot "..\target\release\roat.exe"),
     (Join-Path $PSScriptRoot "..\target\release\roat-backend.exe"),
-    (Join-Path $PSScriptRoot "..\target\release\roat.exe")
+    (Join-Path $PSScriptRoot "..\dist\roat.exe")
   )) { if (Test-Path $c) { $bin = (Resolve-Path $c).Path; break } }
   if (-not $bin) {
     if ((Get-Command cargo -ErrorAction SilentlyContinue) -and (Test-Path (Join-Path $PSScriptRoot "..\Cargo.toml"))) {
-      Say "No roat binary found - building the relay from source..."
+      Say "No roat binary found - building the relay from source (cargo build --release -p roat-node)..."
       Push-Location (Join-Path $PSScriptRoot "..")
-      try { cargo build --release -p roat-backend } finally { Pop-Location }
-      $bin = (Resolve-Path (Join-Path $PSScriptRoot "..\target\release\roat-backend.exe")).Path
+      try { cargo build --release -p roat-node } finally { Pop-Location }
+      $bin = (Resolve-Path (Join-Path $PSScriptRoot "..\target\release\roat.exe")).Path
     } else {
-      Die "no roat binary found. Build one (cargo build --release -p roat-backend) or set up dist\roat.exe"
+      Die "no roat binary found. Build one (cargo build --release -p roat-node) or set up dist\roat.exe"
     }
   }
   Say "Using binary: $bin"

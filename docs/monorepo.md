@@ -63,29 +63,30 @@ Nothing was dropped from history — every path below is still readable at the p
 
 ## Retiring the old repository
 
-`TriponOSS/roat-node` stays reachable — archive it, do not delete it: its `v0.1.0` release assets, tag and issue links keep resolving only while the repository exists. Steps:
+`TriponOSS/roat-node` is **archived** (2026-12-17). Archiving, not deleting, is what keeps it useful: the repository, its `v0.1.0` release assets, its tags and any inbound issue links stay reachable, while its README points here and its description reads `Retired. Relay node and hub now live in TriponOSS/roat, under node/`.
 
-1. Land the monorepo merge in `TriponOSS/roat` (`main`).
-2. Replace the old repository's `README.md` with the pointer below and push.
-3. GitHub → **Settings → General → Danger Zone → Archive this repository**, and update the description to `Moved to TriponOSS/roat — see node/`.
-
-The pointer README:
+The notice lives at the top of that repository's README, above the original content (which was kept as a record of the pre-merge layout):
 
 ```markdown
-# roat-node — moved
-
-This repository was merged into the roat monorepo and is **archived**. The relay node and hub now live in [`TriponOSS/roat/node/`](https://github.com/TriponOSS/roat/tree/main/node):
-
-- relay code, `Cargo.toml` (package `roat-node`, binary `roat`) — `node/`
-- container image — `node/Dockerfile`, `node/docker-compose.yml`
-- systemd units — `node/deploy/`
-- install / update scripts — `node/scripts/`
-- guides — [`docs/self-hosting/`](https://github.com/TriponOSS/roat/tree/main/docs/self-hosting)
-
-The full history of this repository is preserved inside the monorepo under `node/`
-(imported with `git subtree add`), and the last release cut here (`v0.1.0`) is kept
-as the tag `node-v0.1.0` in the monorepo. Relay releases continue as `node-v*` tags
-from [`TriponOSS/roat`](https://github.com/TriponOSS/roat/releases).
-
-Issues and pull requests: please open them against [`TriponOSS/roat`](https://github.com/TriponOSS/roat/issues).
+> ## This repository is retired
+>
+> The relay node and hub now live in **TriponOSS/roat**, in `node/`. The full history
+> of this repository is preserved there (imported with `git subtree`), so every
+> commit, tag and issue reference still resolves.
+>
+> | Here | There |
+> |---|---|
+> | `src/` (`Cargo.toml`, binary `roat`) | `node/` |
+> | `Dockerfile`, `docker-compose.yml` | `node/Dockerfile`, `node/docker-compose.yml` (build context: repository root) |
+> | `deploy/` | `node/deploy/` |
+> | `scripts/` | `node/scripts/` |
+> | `HOSTING.md` | `node/HOSTING.md` and `docs/self-hosting/` |
+> | `crates/` | root `crates/` (one copy, shared with the desktop app) |
+>
+> Relay releases continue from the monorepo as `node-v*` tags. The last release cut
+> here (`v0.1.0`) is kept there as the tag `node-v0.1.0`.
+>
+> Please open issues and pull requests against TriponOSS/roat.
 ```
+
+To repeat this for another repository, keep the order: land the merge here first, then push the notice (archived repositories are read-only, so the notice has to be in before archiving), then archive and set the description.

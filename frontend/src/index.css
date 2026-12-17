@@ -361,3 +361,11 @@ body:has(.theme-amoled) { background: #000000; }
   .roat-settings-nav { width: 100% !important; max-height: 170px; flex-shrink: 0; }
   .roat-settings-content { min-width: 0; }
 }
+
+/* Tabular figures: clock and counter widths stay constant as values change. */
+.tnum { font-variant-numeric: tabular-nums; }
+
+/* Long lists and logs: reserve the scrollbar gutter so rows do not shift
+   sideways when a scrollbar appears, and stop wheel events chaining to the
+   window. Engines without support ignore both. */
+.scroll-pane { scrollbar-gutter: stable; overscroll-behavior: contain; }

@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@fontsource/funnel-display": "^5.3.1",
-    "@fontsource/manrope": "^5.3.0",
+    "@fontsource/manrope": "^5.3.2",
     "@hugeicons/core-free-icons": "^4.5.0",
     "@hugeicons/react": "^1.1.10",
     "@tauri-apps/api": "^2",

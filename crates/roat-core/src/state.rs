@@ -632,7 +632,10 @@ fn xenc(key: &[u8; 32], plain: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String> {
     getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
     let cipher = XChaCha20Poly1305::new_from_slice(key).expect("32-byte chacha key");
     let data = cipher
-        .encrypt(&chacha20poly1305::XNonce::try_from(&nonce[..]).expect("24-byte xchacha nonce"), plain)
+        .encrypt(
+            &chacha20poly1305::XNonce::try_from(&nonce[..]).expect("24-byte xchacha nonce"),
+            plain,
+        )
         .map_err(|e| e.to_string())?;
     Ok((nonce, data))
 }
@@ -650,7 +653,10 @@ fn xdec(key: &[u8; 32], nonce: &[u8], data: &[u8]) -> Result<Vec<u8>, String> {
     check_nonce(nonce)?;
     let cipher = XChaCha20Poly1305::new_from_slice(key).expect("32-byte chacha key");
     cipher
-        .decrypt(&chacha20poly1305::XNonce::try_from(nonce).expect("24-byte xchacha nonce"), data)
+        .decrypt(
+            &chacha20poly1305::XNonce::try_from(nonce).expect("24-byte xchacha nonce"),
+            data,
+        )
         .map_err(|_| "wrong recovery phrase".to_string())
 }
 

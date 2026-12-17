@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="assets/logo.svg" alt="roat logo" width="112" />
+<img src="../assets/logo.svg" alt="roat logo" width="112" />
 
-# roat-node
+# roat relay node & hub
 
 **Self-hostable relay nodes and hub directory for [roat](https://github.com/TriponOSS/roat).**
 
@@ -13,6 +13,8 @@ Nodes store sealed mailboxes. Hubs list live nodes. Neither can read your messag
 </div>
 
 ---
+
+This directory holds the relay side of the monorepo: the slim `roat` binary (`cargo build --release -p roat-node`), its Dockerfile and compose file, hardened systemd units, and the install/update scripts. It shares `crates/roat-core` and `crates/xsro-rs` with the desktop app, so the wire format cannot drift between clients and relays.
 
 ## Two modes, one binary
 
@@ -30,35 +32,39 @@ Nodes store sealed mailboxes. Hubs list live nodes. Neither can read your messag
    | mailbox  |<-- heartbeat ------ |directory|  hands descriptors
    +----------+                     +--------+
         ^                               ^
-        |  deposit (2 more replicas)    |  fetch verified list
+        |  recipients hashed to relays  |  fetch verified list
    +----------+                         |
    |  Node B  |-------------------------+
    +----------+
 ```
 
-Messages never flow through the Hub. Clients discover Nodes from Hubs, verify every descriptor signature themselves, pick mailbox replicas by hashing the recipient ID, and deposit directly. The Hub only ever learns node addresses and heartbeats.
+Messages never flow through the Hub. Clients discover Nodes from Hubs, verify every descriptor signature themselves, pick the relay that holds a recipient's mailbox by hashing the recipient ID, and deposit directly. The Hub only ever learns node addresses and heartbeats.
+
+The desktop app binary (`roat-backend`) supports the same two modes, so a client install can also serve as a relay.
 
 ## Quick start
 
 ### Docker Compose (fastest)
 
 ```sh
-git clone https://github.com/TriponOSS/roat-node.git
-cd roat-node
+git clone https://github.com/TriponOSS/roat.git
+cd roat/node
 docker compose up -d --build
-docker logs roat-hub    # note the hub_id fingerprint
+docker logs roat-hub    # note the hub_id fingerprint (hub mode)
 ```
+
+`node/docker-compose.yml` builds `node/Dockerfile` with the repository root as context (the Dockerfile needs the workspace to build `-p roat-node`), runs `--node` on port `4001`, keeps data in the `roat-node-data` volume, and drops all capabilities. See [docs/self-hosting/docker.md](../docs/self-hosting/docker.md).
 
 Then set `ROAT_HUBS` on the node service to `your-host:4002@<hub_id>` and recreate it. In the roat app: **Settings → Network → Hubs**, paste the same `addr@fingerprint`, save — discovered nodes merge into your relay list automatically.
 
 ### Systemd VPS
 
 ```sh
-cargo build --release -p roat-node
-sudo scripts/install-node.sh ./target/release/roat 0.0.0.0:4001
+cargo build --release -p roat-node          # from the repository root
+sudo node/scripts/install-node.sh ./target/release/roat 0.0.0.0:4001
 ```
 
-This installs `/usr/local/bin/roat`, a `roat` system user, data in `/var/lib/roat-node`, a hardened systemd unit, and a firewall rule if `ufw` is present. For a Hub instead, copy `deploy/roat-hub.service` the same way (port `4002`, data in `/var/lib/roat-hub`).
+This installs `/usr/local/bin/roat`, a `roat` system user, data in `/var/lib/roat-node`, a hardened systemd unit, and a firewall rule if `ufw` is present. For a Hub instead, use `node/scripts/install-hub.sh` (port `4002`, data in `/var/lib/roat-hub`). Full walkthrough: [docs/self-hosting/systemd.md](../docs/self-hosting/systemd.md).
 
 ### Manual run
 
@@ -70,20 +76,13 @@ ROAT_BIND=0.0.0.0:4001 ROAT_NODE_DIR=/var/lib/roat-node roat --node
 ROAT_BIND=0.0.0.0:4002 ROAT_HUB_DIR=/var/lib/roat-hub roat --hub
 ```
 
-Containers without systemd can use the watchdog: `scripts/run-node.sh` restarts the binary whenever it exits.
+Containers without systemd can use the watchdog: `node/scripts/run-node.sh` restarts the binary whenever it exits. Port-forwarding and supervision caveats: [docs/self-hosting/containers.md](../docs/self-hosting/containers.md).
 
 ### Auto-updates (systemd installs)
 
-`install-node.sh` also installs `roat-node-update.sh` and enables the
-`roat-node-update.timer` (daily, randomized). Each run pulls the latest
-**published** [TriponOSS/roat](https://github.com/TriponOSS/roat) release,
-extracts the bare binary from the Linux AppImage, smoke-tests it on a
-scratch port, swaps it in atomically (previous binary kept as
-`roat.bak.<version>`), restarts the node, and rolls back if the health
-check fails. Identical binaries are a no-op (SHA-256 compared).
+`node/scripts/install-node.sh` also installs `roat-node-update.sh` and enables the `roat-node-update.timer` (daily, randomized). Each run picks the newest published relay release (`node-v*` tag of this repository), downloads the `roat-linux-x64` bare binary, smoke-tests it on a scratch port, swaps it in atomically (previous binary kept as `roat.bak.<version>`), restarts the node, and rolls back if the health check fails. Identical binaries are a no-op (SHA-256 compared).
 
-Rollout gate: draft releases don't update anyone — publishing the draft
-in the GitHub UI is the approval step.
+Rollout gate: releases are published from a draft, and drafts are invisible to the API — publishing the draft in the GitHub UI is the approval step.
 
 ```sh
 sudo roat-node-update.sh --check   # latest vs installed, changes nothing
@@ -92,11 +91,9 @@ sudo systemctl disable --now roat-node-update.timer   # opt out
 journalctl -u roat-node-update -f  # update logs
 ```
 
-Docker Compose installs aren't covered by the timer (no systemd inside
-the container): update with `git pull && docker compose up -d --build`,
-or run `scripts/update-node.sh` on the host with
-`ROAT_LOCAL_APPIMAGE` pointing at a downloaded AppImage and
-`ROAT_SKIP_RESTART=1`, then recreate the container.
+Docker Compose installs aren't covered by the timer (no systemd inside the container): update with `git pull && docker compose up -d --build`, or run `node/scripts/update-node.sh` on the host with `ROAT_LOCAL_BINARY` pointing at a downloaded binary and `ROAT_SKIP_RESTART=1`, then recreate the container.
+
+Details and every env override: [docs/self-hosting/auto-update.md](../docs/self-hosting/auto-update.md).
 
 ## Configuration
 
@@ -125,9 +122,11 @@ Clients configure hubs the same way in the app (Settings → Network → Hubs). 
 1. A Node generates its identity key once (`node.key` in its data dir) and builds a signed descriptor: addresses, type, capacity, region, protocol version, expiry (24h).
 2. Every 30 seconds it re-registers with each configured Hub. The Hub stores the descriptor only if the signature verifies and the registration is fresh.
 3. Clients fetch the Hub list, verify the Hub's response signature against the pinned fingerprint, then verify every descriptor signature themselves. Expired or heartbeat-stale (>90s) entries are dropped.
-4. Clients merge discovered Nodes with their manual relays and place each recipient's mailbox on up to 3 Nodes chosen deterministically by hashing the recipient ID — no user registry anywhere.
+4. Clients merge discovered Nodes with their manual relays. A recipient's mailbox lives on exactly one of them, chosen deterministically by `sha256(recipient id) % relays`, so sender and recipient agree without any registry. Your *own* mailbox is registered on every relay you have configured and polled from all of them, which is why group traffic stays reachable while any relay answers.
 
 A Hub going down is not an outage: cached signed descriptors serve until expiry, and known Nodes keep working.
+
+Protocol details: [docs/protocol.md](../docs/protocol.md).
 
 ## Security notes
 
@@ -139,17 +138,17 @@ A Hub going down is not an outage: cached signed descriptors serve until expiry,
 
 Data lives in two small directories (`registry.json` + `mailboxes/*.jsonl` on nodes, `hub-registry.json` on hubs). Backup = copy the directory. Migration = copy it to the new host and serve the same address.
 
+Threat model: [docs/security-model.md](../docs/security-model.md).
+
 ## Build from source
 
 ```sh
-cargo build --release -p roat-node   # binary: target/release/roat
+cargo build --release -p roat-node   # from the repository root; binary: target/release/roat
 cargo test -p roat-core              # hub + relay + sealed-state tests
 ```
 
-This repo is the slim deployment tree of the main [roat app repo](https://github.com/TriponOSS/roat): same `roat-core` and `xsro-rs` crates, no GUI/Tauri dependencies, so builds stay small and fast on cheap VPSs. The desktop app (including `--node`/`--hub` modes) lives in the app repo.
-
-> **Core-copy contract:** `crates/roat-core/src` and `crates/xsro-rs/src` here are mirrors of the app repo's same files. The wire format (envelopes, descriptors, invite kinds) is a shared contract — clients and nodes must stay interoperable. Sync deliberately, file by file, and rebuild after syncing; run `scripts/check-node-core-sync.sh` in the app repo to detect drift. Known drift is tracked there, never silent.
+`node/` is part of the repository's single cargo workspace: the relay links `crates/roat-core` + `crates/xsro-rs` directly, with no GUI/Tauri dependencies, so builds stay small and fast on cheap VPSs. There is no core-copy step and nothing to keep in sync — one workspace, one wire contract.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](../LICENSE).

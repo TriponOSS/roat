@@ -151,11 +151,12 @@ install_client() {
 }
 
 # ---------------------------------------------------------------------------
-# node / hub - reuses the existing install-node.sh / install-hub.sh
+# node / hub - reuses node/scripts/install-node.sh and node/scripts/install-hub.sh
 # ---------------------------------------------------------------------------
 find_server_binary() {
   if [ -n "${ROAT_BINARY:-}" ] && [ -f "$ROAT_BINARY" ]; then printf '%s' "$ROAT_BINARY"; return; fi
-  for c in ./target/release/roat-backend ./dist/roat "$(dirname "$0")/../target/release/roat-backend" "$(dirname "$0")/../dist/roat"; do
+  for c in ./target/release/roat ./target/release/roat-backend ./dist/roat \
+           "$(dirname "$0")/../target/release/roat" "$(dirname "$0")/../target/release/roat-backend" "$(dirname "$0")/../dist/roat"; do
     if [ -x "$c" ]; then printf '%s' "$c"; return; fi
   done
   if have roat; then command -v roat; return; fi
@@ -169,24 +170,24 @@ install_server() {
   BIN="$(find_server_binary)"
   if [ -z "$BIN" ]; then
     if have cargo && [ -f "$(dirname "$0")/../Cargo.toml" ]; then
-      say "No roat binary found - building the relay from source (cargo build --release -p roat-backend)..."
-      ( cd "$(dirname "$0")/.." && cargo build --release -p roat-backend )
-      BIN="$(dirname "$0")/../target/release/roat-backend"
+      say "No roat binary found - building the relay from source (cargo build --release -p roat-node)..."
+      ( cd "$(dirname "$0")/.." && cargo build --release -p roat-node )
+      BIN="$(dirname "$0")/../target/release/roat"
     else
-      die "no roat binary found. Build one (cargo build --release -p roat-backend) or set ROAT_BINARY=/path/to/binary"
+      die "no roat binary found. Build one (cargo build --release -p roat-node) or set ROAT_BINARY=/path/to/binary"
     fi
   fi
   say "Using binary: $BIN"
   if [ "$MODE" = node ]; then
-    SCRIPT="$(dirname "$0")/install-node.sh"
+    SCRIPT="$(dirname "$0")/../node/scripts/install-node.sh"
     DEF_BIND=0.0.0.0:4001
     DEF_DIR=/var/lib/roat-node
   else
-    SCRIPT="$(dirname "$0")/install-hub.sh"
+    SCRIPT="$(dirname "$0")/../node/scripts/install-hub.sh"
     DEF_BIND=0.0.0.0:4002
     DEF_DIR=/var/lib/roat-hub
   fi
-  [ -f "$SCRIPT" ] || die "missing $SCRIPT (run from the roat repo's scripts/ directory)"
+  [ -f "$SCRIPT" ] || die "missing $SCRIPT (run scripts/install.sh from a checkout of the roat repo)"
   BIND="${BIND:-$DEF_BIND}"
   DATA_DIR="${DATA_DIR:-$DEF_DIR}"
 

@@ -1,24 +1,26 @@
 #!/usr/bin/env bash
-# roat-node auto-updater: pulls the latest published TriponOSS/roat
-# release, extracts the bare relay binary from the Linux AppImage,
-# smoke-tests it, swaps it in atomically, restarts the node, and rolls
-# back if the restarted node fails its health check.
+# roat-node auto-updater: installs the newest published relay release
+# (`node-v*` tags of TriponOSS/roat, asset `roat-linux-x64`), smoke-tests
+# it, swaps it in atomically, restarts the node, and rolls back if the
+# restarted node fails its health check.
 #
-# Installed by scripts/install-node.sh and driven by the
+# Installed by node/scripts/install-node.sh and driven by the
 # roat-node-update.timer systemd unit (daily). Run manually as root:
 #   sudo roat-node-update.sh            # update if a newer binary exists
 #   sudo roat-node-update.sh --check    # report latest vs installed, change nothing
 #
-# Rollout gate: GitHub "latest release" only sees PUBLISHED releases.
-# Draft releases (tauri-action default) do not roll out until someone
-# publishes them in the GitHub UI — that is the manual approval step.
+# Rollout gate: drafts are invisible to the API, so a node only updates
+# once someone publishes the node release draft that
+# .github/workflows/node-release.yml created — that is the approval step.
 #
-# Env overrides: ROAT_UPDATE_REPO (default TriponOSS/roat), ROAT_BIN
-# (/usr/local/bin/roat), ROAT_SERVICE (roat-node), ROAT_STATE_DIR
-# (/usr/local/lib/roat-node), ROAT_SMOKE_PORT, ROAT_HEALTH_PORT,
-# ROAT_SKIP_RESTART=1 (install only; containers/orchestrators restart
-# themselves), ROAT_LOCAL_APPIMAGE=/path (offline/testing),
-# ROAT_UPDATE_TAG (skip the API lookup; testing/mirrors).
+# Env overrides: ROAT_UPDATE_REPO (default TriponOSS/roat),
+# ROAT_UPDATE_TAG_PREFIX (default node-v), ROAT_UPDATE_ASSET (default
+# roat-linux-x64), ROAT_BIN (/usr/local/bin/roat), ROAT_SERVICE
+# (roat-node), ROAT_STATE_DIR (/usr/local/lib/roat-node), ROAT_SMOKE_PORT,
+# ROAT_HEALTH_PORT, ROAT_SKIP_RESTART=1 (install only;
+# containers/orchestrators restart themselves), ROAT_LOCAL_BINARY=/path
+# (offline/testing), ROAT_UPDATE_TAG (skip the API lookup;
+# testing/mirrors), ROAT_ALLOW_NONROOT=1 (dev runs).
 set -euo pipefail
 
 BIN="${ROAT_BIN:-/usr/local/bin/roat}"
@@ -46,33 +48,41 @@ TMP="$(mktemp -d)"
 cleanup() { rm -rf "$TMP"; }
 trap cleanup EXIT
 
-# --- resolve latest published release + AppImage asset -------------------
+# --- resolve the newest published node release ---------------------------
 TAG="${ROAT_UPDATE_TAG:-}"
-ASSET_URL=""
-if [ -n "${ROAT_LOCAL_APPIMAGE:-}" ]; then
+PREFIX="${ROAT_UPDATE_TAG_PREFIX:-node-v}"
+ASSET="${ROAT_UPDATE_ASSET:-roat-linux-x64}"
+if [ -n "${ROAT_LOCAL_BINARY:-}" ]; then
   TAG="${TAG:-local}"
-  cp "$ROAT_LOCAL_APPIMAGE" "$TMP/roat.AppImage"
+  cp "$ROAT_LOCAL_BINARY" "$TMP/roat"
 else
-  API="https://api.github.com/repos/${REPO}/releases/latest"
+  API="https://api.github.com/repos/${REPO}/releases?per_page=30"
   JSON="$(curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' "$API")" \
     || die "GitHub API query failed for $REPO (network? repo gone private?)"
   if [ -z "$TAG" ]; then
-    TAG="$(printf %s "$JSON" | grep -o '"tag_name": *"[^"]*"' | head -1 | sed 's/.*"tag_name": *"//; s/"$//' || true)"
+    # Newest published release whose tag starts with $PREFIX and is neither a
+    # draft nor a prerelease. The list endpoint returns releases newest first
+    # and never returns drafts, so an unpublished draft is a no-op here.
+    TAG="$(printf %s "$JSON" | awk -v p="$PREFIX" '
+      { n = split($0, obj, /\{/)
+        for (i = 2; i <= n; i++) {
+          if (obj[i] !~ /"prerelease": *false/) continue
+          if (obj[i] !~ /"draft": *false/) continue
+          if (!match(obj[i], /"tag_name": *"[^"]*"/)) continue
+          t = substr(obj[i], RSTART, RLENGTH)
+          sub(/.*"tag_name": *"/, "", t)
+          sub(/"$/, "", t)
+          if (index(t, p) == 1) { print t; exit }
+        } }')"
   fi
-  ASSET_URL="$(printf %s "$JSON" | grep -o '"browser_download_url": *"[^"]*amd64\.AppImage"' | head -1 | sed 's/.*: *"//; s/"$//' || true)"
-  [ -n "$TAG" ] || die "no published release found for $REPO"
-  [ -n "$ASSET_URL" ] || die "release $TAG has no amd64 AppImage asset; nodes only track x86_64 AppImage releases"
-  log "latest published release: $TAG"
-  curl -fsSL --retry 3 -o "$TMP/roat.AppImage" "$ASSET_URL" \
-    || die "download failed: $ASSET_URL"
+  [ -n "$TAG" ] || die "no published ${PREFIX}* release found for $REPO"
+  ASSET_URL="https://github.com/${REPO}/releases/download/${TAG}/${ASSET}"
+  log "release: $TAG (asset $ASSET)"
+  curl -fsSL --retry 3 -o "$TMP/roat" "$ASSET_URL" || die "download failed: $ASSET_URL"
 fi
 
-# --- extract bare binary from the AppImage -------------------------------
-# --appimage-extract needs no FUSE, so this works in bare containers too.
-( cd "$TMP" && ./roat.AppImage --appimage-extract >/dev/null 2>&1 ) \
-  || die "AppImage extraction failed"
-CANDIDATE="$TMP/squashfs-root/usr/bin/roat-backend"
-[ -x "$CANDIDATE" ] || die "no usr/bin/roat-backend inside the AppImage"
+CANDIDATE="$TMP/roat"
+[ -s "$CANDIDATE" ] || die "no binary at $CANDIDATE"
 chmod +x "$CANDIDATE"
 
 sha_of() { sha256sum "$1" | cut -d' ' -f1; }

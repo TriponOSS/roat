@@ -40,6 +40,9 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+      - name: Build relay node binary
+        run: cargo build --release -p roat-node --locked
+
   frontend:
     runs-on: ubuntu-22.04
     steps:

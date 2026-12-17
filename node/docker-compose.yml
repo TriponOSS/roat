@@ -1,6 +1,8 @@
 services:
   roat-node:
-    build: .
+    build:
+      context: ..
+      dockerfile: node/Dockerfile
     image: roat-node:latest
     container_name: roat-node
     restart: unless-stopped

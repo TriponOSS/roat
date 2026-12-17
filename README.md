@@ -4,7 +4,7 @@
 
 [![Release](https://img.shields.io/github/v/tag/TriponOSS/roat?label=release&color=3dd68c)](https://github.com/TriponOSS/roat/releases) ![Rust](https://img.shields.io/badge/rust-1.87%2B-orange) ![Tauri](https://img.shields.io/badge/tauri-v2-blue) ![License](https://img.shields.io/badge/license-MIT-green)
 
-**[Download](https://github.com/TriponOSS/roat/releases)** · [Why roat](#why-roat) · [Features](#features) · [Quick start](#quick-start) · [Security model](#security-model--read-this)
+**[Download](https://github.com/TriponOSS/roat/releases)** · [Why roat](#why-roat) · [Features](#features) · [Quick start](#quick-start) · [Security model](#security-model--read-this) · [Docs](docs/README.md)
 
 </div>
 
@@ -37,7 +37,7 @@ Messages travel through volunteer **relay nodes** that keep sealed mailboxes. A 
 - **Messenger basics, done sealed** — replies/quotes, reactions, edit, delete-for-everyone, forward, typing indicators, read receipts (Sent ✓ / Delivered ✓✓ / Read green ✓✓), file attachments up to 1 MiB, in-chat search.
 - **Offline delivery** — outbox retries with backoff; mailboxes on relay nodes hold sealed envelopes until recipients poll.
 - **Optional app lock** — PIN lock screen with inactivity auto-lock, set from Settings. Forget-account on lock screens deletes only the local copy.
-- **Self-hostable** — the same binary runs as the desktop app, a relay node, or a hub: `roat`, `roat --node`, `roat --hub`. Deployment-only source lives in [TriponOSS/roat-node](https://github.com/TriponOSS/roat-node).
+- **Self-hostable** — the app binary also runs as a relay node or a hub (`roat --node`, `roat --hub`), and the workspace builds a slim relay binary from the same core: `cargo build --release -p roat-node`. The deployment tree lives in [`node/`](node/README.md); see [docs/self-hosting](docs/self-hosting/README.md).
 
 ## Quick start
 
@@ -61,17 +61,25 @@ First run:
 
 ## Run a node or hub
 
-See [HOSTING.md](HOSTING.md) for systemd/Docker/container deployment, and the slim deployment repo: [TriponOSS/roat-node](https://github.com/TriponOSS/roat-node).
+Anyone can run a relay for the network. Build the slim relay binary, then pick a deployment path:
 
 ```sh
-# mailbox relay
+cargo build --release -p roat-node          # binary: target/release/roat
+sudo node/scripts/install-node.sh ./target/release/roat 0.0.0.0:4001   # systemd
+cd node && docker compose up -d --build                                # Docker
+```
+
+```sh
+# or run it in the foreground
 ROAT_BIND=0.0.0.0:4001 ROAT_NODE_DIR=/var/lib/roat-node roat --node
 
 # directory hub (no mailboxes)
 ROAT_BIND=0.0.0.0:4002 ROAT_HUB_DIR=/var/lib/roat-hub roat --hub
 ```
 
-## Security model — read this
+Guides: [self-hosting index](docs/self-hosting/README.md) · [systemd](docs/self-hosting/systemd.md) · [Docker](docs/self-hosting/docker.md) · [containers without systemd](docs/self-hosting/containers.md) · [auto-updates](docs/self-hosting/auto-update.md) · [relay README](node/README.md)
+
+## Security model
 
 roat protects content strongly and metadata weakly. Be clear-eyed about both:
 
@@ -82,17 +90,36 @@ roat protects content strongly and metadata weakly. Be clear-eyed about both:
 - **Phrase = identity:** anyone with your 24 words *is* you, anywhere, forever. There is no reset, escrow, or admin recovery — by design.
 - **Transport:** relay links are plaintext TCP by default and intended for trusted/LAN/VPN paths today. Public deployments should sit behind TLS/VPN until encrypted transport lands.
 
+Full threat model, including what relay operators and hubs learn: [docs/security-model.md](docs/security-model.md).
+
 ## Project layout
 
+One cargo workspace, one copy of every shared crate — the app, the relay and the hub cannot drift apart:
+
 ```
-frontend/          React + TypeScript + Tailwind UI (Telegram-style, Hugeicons)
-backend/           Tauri 2 app binary (also --node / --hub modes)
-crates/xsro-rs/    xsro v3 envelope crypto (Rust port, wire-compatible with the TS reference)
-crates/roat-core/  identity, sealed state, engine, relay server, hub server+client
-deploy/            systemd units for node and hub
-scripts/           install-node.sh, run-node.sh watchdog
-fixtures/          TS interop test vectors
+frontend/            React + TypeScript + Tailwind UI (Hugeicons)
+backend/             Tauri 2 app binary `roat-backend` (also --node / --hub modes)
+crates/xsro-rs/      xsro envelope crypto (Rust port, wire-compatible with the TS reference)
+crates/roat-core/    identity, sealed state, engine, relay server, hub server+client
+node/                slim relay binary `roat` + Dockerfile, compose, systemd units, install/update scripts
+scripts/             install.sh / install.ps1 (app), thin wrappers around node/scripts/*
+docs/                all guides: self-hosting, architecture, protocol, security, development
+fixtures/            TS interop test vectors
+.github/workflows/   ci.yml (workspace), release.yml (app, v*), node-release.yml (relay, node-v*)
 ```
+
+## Documentation
+
+| Guide | Contents |
+| --- | --- |
+| [docs/getting-started.md](docs/getting-started.md) | install the app, create an identity, add a contact, set a relay |
+| [docs/architecture.md](docs/architecture.md) | components, inbox/mailbox flow, discovery, what each party stores |
+| [docs/protocol.md](docs/protocol.md) | envelopes, relay + hub wire format, limits |
+| [docs/security-model.md](docs/security-model.md) | threat model, key handling, metadata exposure |
+| [docs/self-hosting/](docs/self-hosting/README.md) | run a relay node or hub (systemd, Docker, containers, auto-update) |
+| [docs/development/](docs/development/README.md) | workspace layout, frontend, testing |
+| [docs/releasing.md](docs/releasing.md) | app releases (`v*`) and relay releases (`node-v*`) |
+| [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | how to contribute, how to report a vulnerability |
 
 ## Testing
 
@@ -102,7 +129,7 @@ cargo test --workspace
 ROAT_LIVE_ADDR=127.0.0.1:4001 cargo run --release -p roat-core --example multi_bot
 ```
 
-The workspace tests cover xsro TS↔Rust interop, sealed-state modes (seed/device/lock persistence), hub register/heartbeat/list with tamper rejection, and full DM/group lifecycles over a real relay socket.
+The workspace tests cover xsro TS↔Rust interop, sealed-state modes (seed/device/lock persistence), hub register/heartbeat/list with tamper rejection, and full DM/group lifecycles over a real relay socket. Details and single-test recipes: [docs/development/testing.md](docs/development/testing.md).
 
 ## License
 

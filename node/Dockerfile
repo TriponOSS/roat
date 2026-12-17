@@ -1,29 +1,18 @@
-# roat relay node image. The same binary is the desktop app; in this
-# image it only ever runs with --node (headless mailbox relay).
-
-FROM node:22-alpine AS frontend
-WORKDIR /src/frontend
-COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci
-COPY frontend/ ./
-RUN npm run build
+# roat relay node / hub image: builds the slim relay binary (`-p roat-node`),
+# which links only roat-core + tokio — no webkit/GTK, no frontend build.
+#
+# Build from the repository root (the cargo workspace root):
+#   docker build -f node/Dockerfile -t roat-node:latest .
+# or `docker compose up -d --build` from node/.
 
 FROM rust:1.87-bookworm AS builder
-RUN apt-get update && apt-get install -y -qq \
-      libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
-      libjavascriptcoregtk-4.1-dev librsvg2-dev patchelf \
- && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
-COPY Cargo.toml Cargo.lock ./
-COPY backend/ backend/
-COPY crates/ crates/
-COPY --from=frontend /src/frontend/dist frontend/dist/
-RUN cargo build --release --locked -p roat-backend && cp target/release/roat-backend /usr/local/bin/roat
+COPY . .
+RUN cargo build --release --locked -p roat-node && cp target/release/roat /usr/local/bin/roat
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y -qq --no-install-recommends \
-      libwebkit2gtk-4.1-0 libgtk-3-0 libsoup-3.0-0 \
-      libjavascriptcoregtk-4.1-0 librsvg2-2 ca-certificates \
+      ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
  && useradd -m -d /var/lib/roat-node -u 10001 roat \
  && mkdir -p /var/lib/roat-node && chown roat:roat /var/lib/roat-node

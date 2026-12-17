@@ -1,12 +1,17 @@
-[workspace]
-resolver = "2"
-members = ["crates/xsro-rs", "crates/roat-core", "node"]
-
-[workspace.package]
-edition = "2021"
-license = "MIT"
-rust-version = "1.87"
+[package]
+name = "roat-node"
+description = "Self-hostable relay node and hub directory for the roat messenger"
+repository = "https://github.com/TriponOSS/roat"
+edition.workspace = true
+license.workspace = true
+# The relay ships on its own cadence (node-v* tags), so it is not tied to
+# the workspace version the desktop app releases.
 version = "0.2.0"
 
-[profile.release]
-lto = "thin"
+[dependencies]
+roat-core = { path = "../crates/roat-core" }
+tokio = { version = "1", features = ["full"] }
+
+[[bin]]
+name = "roat"
+path = "src/main.rs"

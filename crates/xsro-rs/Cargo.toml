@@ -8,7 +8,7 @@ version.workspace = true
 [dependencies]
 aes-gcm = "0.10"
 base64 = "0.22"
-ed25519-dalek = { version = "2", features = ["rand_core"] }
+ed25519-dalek = { version = "3", features = ["rand_core"] }
 getrandom = "0.4"
 hmac = "0.12"
 ml-dsa = "=0.1.3"

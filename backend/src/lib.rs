@@ -17,6 +17,8 @@ use roat_core::state::{
     save_sealed_v2, save_sealed_with_key,
 };
 
+mod web;
+
 struct Inner {
     core: Option<Core>,
     /// "seed+device" (v2) or legacy "seed" (v1, migrated on unlock)
@@ -40,6 +42,7 @@ struct Inner {
     gen: u64,
 }
 
+#[derive(Clone)]
 pub struct SharedState {
     inner: Arc<Mutex<Inner>>,
 }
@@ -855,7 +858,10 @@ async fn remove_lock_pin(
 }
 
 #[tauri::command]
-async fn set_lock_timeout(state: tauri::State<'_, SharedState>, sec: u64) -> Result<(), String> {
+async fn set_lock_timeout(
+    state: tauri::State<'_, SharedState>,
+    sec: u64,
+) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     ensure_ui_unlocked(&inner)?;
@@ -882,7 +888,10 @@ async fn lock_ui(state: tauri::State<'_, SharedState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn unlock_pin(state: tauri::State<'_, SharedState>, pin: String) -> Result<(), String> {
+async fn unlock_pin(
+    state: tauri::State<'_, SharedState>,
+    pin: String,
+) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     let now = roat_core::identity::now_ms();
     if now < inner.pin_locked_until_ms {
@@ -945,7 +954,9 @@ async fn delete_device_key(state: tauri::State<'_, SharedState>) -> Result<(), S
 }
 
 #[tauri::command]
-async fn export_state_backup(state: tauri::State<'_, SharedState>) -> Result<Value, String> {
+async fn export_state_backup(
+    state: tauri::State<'_, SharedState>,
+) -> Result<Value, String> {
     let inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     if inner.core.is_none() {
@@ -1034,7 +1045,10 @@ async fn import_state_backup(
 }
 
 #[tauri::command]
-async fn set_hubs(state: tauri::State<'_, SharedState>, csv: String) -> Result<Value, String> {
+async fn set_hubs(
+    state: tauri::State<'_, SharedState>,
+    csv: String,
+) -> Result<Value, String> {
     let hubs = parse_hubs_csv(&csv);
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
@@ -1054,7 +1068,9 @@ async fn set_hubs(state: tauri::State<'_, SharedState>, csv: String) -> Result<V
 }
 
 #[tauri::command]
-async fn refresh_directory(state: tauri::State<'_, SharedState>) -> Result<Value, String> {
+async fn refresh_directory(
+    state: tauri::State<'_, SharedState>,
+) -> Result<Value, String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let hubs = inner.hubs.clone();
@@ -1209,7 +1225,10 @@ async fn send_reaction(
 }
 
 #[tauri::command]
-async fn send_typing(state: tauri::State<'_, SharedState>, conv: String) -> Result<(), String> {
+async fn send_typing(
+    state: tauri::State<'_, SharedState>,
+    conv: String,
+) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     if inner.core.is_none() {
@@ -1570,7 +1589,10 @@ async fn rename_group(
 }
 
 #[tauri::command]
-async fn leave_group(state: tauri::State<'_, SharedState>, group_id: String) -> Result<(), String> {
+async fn leave_group(
+    state: tauri::State<'_, SharedState>,
+    group_id: String,
+) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     if inner.core.is_none() {
@@ -1718,7 +1740,10 @@ fn validate_external_url(url: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn open_external(state: tauri::State<'_, SharedState>, url: String) -> Result<(), String> {
+async fn open_external(
+    state: tauri::State<'_, SharedState>,
+    url: String,
+) -> Result<(), String> {
     {
         let inner = state.inner.lock().await;
         ensure_ui_unlocked(&inner)?;
@@ -1837,14 +1862,74 @@ fn pick_update_asset(
 
 fn replace_exe_with(src: &std::path::Path, target: &std::path::Path) -> Result<(), String> {
     let dir = target.parent().ok_or("cannot locate install directory")?;
+    // Same directory as the target: `rename` is atomic within a filesystem, so
+    // the target is either the old file or the complete new one, never a
+    // half-written copy. A failed copy or rename removes the staging file
+    // instead of leaving it behind next to the target.
     let tmp = dir.join(".roat-update-tmp");
-    std::fs::copy(src, &tmp).map_err(|e| format!("copy update failed: {e}"))?;
+    if let Err(e) = std::fs::copy(src, &tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("copy update failed: {e}"));
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
     }
-    std::fs::rename(&tmp, target).map_err(|e| format!("replace failed: {e}"))
+    if let Err(e) = std::fs::rename(&tmp, target) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("replace failed: {e}"));
+    }
+    Ok(())
+}
+
+/// A release asset downloaded and SHA-256 verified, ready to install.
+struct UpdateDownload {
+    /// Release tag, e.g. `v0.7.0`.
+    tag: String,
+    /// Sanitized asset file name; decides the install strategy on Windows.
+    asset_name: String,
+    /// The verified file, in the system temp directory.
+    dest: PathBuf,
+}
+
+/// Picks this platform's asset from `rel`, requires a sha256 digest (fail
+/// closed), downloads it and verifies the hash before returning.
+///
+/// Shared by the GUI updater and the headless `roat update` so the two cannot
+/// drift on what "verified download" means.
+async fn download_release_asset(rel: &roat_core::proto::LatestRelease) -> Result<UpdateDownload, String> {
+    let asset = pick_update_asset(&rel.assets)?;
+    // Fail closed: a sha256 digest is required and verified during download.
+    // (sha2 is already a roat-core dependency, used by download_to_file.)
+    let digest_hex = asset
+        .digest
+        .as_deref()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or("release asset has no sha256 digest; refusing to update")?;
+    // Sanitize: only the final path component of the asset name is used.
+    let safe_name = std::path::Path::new(&asset.name)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|n| !n.is_empty() && n != "." && n != "..")
+        .ok_or("invalid asset name")?;
+    let dest = std::env::temp_dir().join(format!(
+        "roat-update-{}-{}",
+        rel.tag.trim_start_matches('v'),
+        safe_name
+    ));
+    let downloaded =
+        roat_core::proto::download_to_file(&asset.url, &dest, asset.size, digest_hex).await?;
+    if asset.size > 0 && downloaded != asset.size {
+        let _ = std::fs::remove_file(&dest);
+        return Err("download size mismatch — try again".into());
+    }
+    Ok(UpdateDownload {
+        tag: rel.tag.clone(),
+        asset_name: safe_name,
+        dest,
+    })
 }
 
 #[allow(unreachable_code)]
@@ -1945,34 +2030,9 @@ async fn update_now(
     if cmp_version(&rel.tag, current) != std::cmp::Ordering::Greater {
         return Err("no newer version available".into());
     }
-    let asset = pick_update_asset(&rel.assets)?;
-    // Fail closed: a sha256 digest is required and verified during download.
-    // (sha2 is already a roat-core dependency, used by download_to_file.)
-    let digest_hex = asset
-        .digest
-        .as_deref()
-        .and_then(|d| d.strip_prefix("sha256:"))
-        .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or("release asset has no sha256 digest; refusing to update")?;
-    // Sanitize: only the final path component of the asset name is used.
-    let safe_name = std::path::Path::new(&asset.name)
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .filter(|n| !n.is_empty() && n != "." && n != "..")
-        .ok_or("invalid asset name")?;
-    let dest = std::env::temp_dir().join(format!(
-        "roat-update-{}-{}",
-        rel.tag.trim_start_matches('v'),
-        safe_name
-    ));
-    let downloaded =
-        roat_core::proto::download_to_file(&asset.url, &dest, asset.size, digest_hex).await?;
-    if asset.size > 0 && downloaded != asset.size {
-        let _ = std::fs::remove_file(&dest);
-        return Err("download size mismatch — try again".into());
-    }
-    install_update(&app, &dest, &safe_name)?;
-    Ok(format!("updated to {}", rel.tag))
+    let dl = download_release_asset(&rel).await?;
+    install_update(&app, &dl.dest, &dl.asset_name)?;
+    Ok(format!("updated to {}", dl.tag))
 }
 
 #[tauri::command]
@@ -2298,7 +2358,9 @@ fn gif_key_path(inner: &Inner) -> PathBuf {
 /// GIF API key is a plain UI credential (not sealed identity material):
 /// stored at config_dir/gif-api.key with 0600, no unlock requirement.
 #[tauri::command]
-async fn get_gif_api_key(state: tauri::State<'_, SharedState>) -> Result<String, String> {
+async fn get_gif_api_key(
+    state: tauri::State<'_, SharedState>,
+) -> Result<String, String> {
     let inner = state.inner.lock().await;
     let path = gif_key_path(&inner);
     match std::fs::read_to_string(&path) {
@@ -2309,7 +2371,10 @@ async fn get_gif_api_key(state: tauri::State<'_, SharedState>) -> Result<String,
 }
 
 #[tauri::command]
-async fn set_gif_api_key(state: tauri::State<'_, SharedState>, key: String) -> Result<(), String> {
+async fn set_gif_api_key(
+    state: tauri::State<'_, SharedState>,
+    key: String,
+) -> Result<(), String> {
     let inner = state.inner.lock().await;
     let path = gif_key_path(&inner);
     if key.trim().is_empty() {
@@ -2404,21 +2469,10 @@ async fn set_profile_pic(
     Ok(())
 }
 
-pub fn run() {
-    // WebKitGTK's DMA-BUF renderer paints a fully black window on some
-    // Linux GPU/driver combos (notably old Intel i965): the process runs
-    // and the frontend loads, but the webview surface never appears.
-    // Force the non-DMA-BUF path unless the user set it explicitly;
-    // correctness over a marginal GPU-blit win. Must be set before the
-    // builder creates any webview.
-    #[cfg(target_os = "linux")]
-    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
-        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-    }
-    let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--node") {
-        return; // handled in main.rs
-    }
+/// The one app definition shared by the desktop (`run`) and headless web
+/// (`run_web`) shells: same plugin, same state, same command list. Only the
+/// shell around it differs, so the two cannot drift.
+fn build_app(context: tauri::Context) -> tauri::Result<tauri::App> {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
@@ -2432,7 +2486,7 @@ pub fn run() {
                 .unwrap_or_else(|_| data_dir.clone());
             let _ = roat_core::proto::create_private_dir_all(&data_dir);
             let _ = roat_core::proto::create_private_dir_all(&config_dir);
-            app.manage(SharedState {
+            let shared = SharedState {
                 inner: Arc::new(Mutex::new(Inner {
                     core: None,
                     auth_mode: None,
@@ -2448,7 +2502,9 @@ pub fn run() {
                     config_dir,
                     gen: 0,
                 })),
-            });
+            };
+            app.manage(shared.clone());
+            spawn_poll(app.handle().clone(), shared);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -2541,8 +2597,200 @@ pub fn run() {
             get_drafts,
             set_drafts
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running roat");
+        .build(context)
+}
+
+pub fn run() {
+    // WebKitGTK's DMA-BUF renderer paints a fully black window on some
+    // Linux GPU/driver combos (notably old Intel i965): the process runs
+    // and the frontend loads, but the webview surface never appears.
+    // Force the non-DMA-BUF path unless the user set it explicitly;
+    // correctness over a marginal GPU-blit win. Must be set before the
+    // builder creates any webview.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--node") {
+        return; // handled in main.rs
+    }
+    build_app(tauri::generate_context!())
+        .expect("error while running roat")
+        .run(|_, _| {});
+}
+
+/// Options for [`run_web`].
+pub struct WebOptions {
+    /// Address to bind, e.g. "127.0.0.1:17777".
+    pub bind: String,
+    /// Token the browser must present. Generated when `bind` is not loopback
+    /// and this is `None`: the UI is never served to the network unguarded.
+    pub token: Option<String>,
+    /// Open the served URL in the default browser once it is up.
+    pub open_browser: bool,
+}
+
+/// Headless shell: same app, but the UI is reached over HTTP instead of a
+/// native window, and the browser's IPC is bridged to the same commands.
+pub fn run_web(o: WebOptions) {
+    let token = match o.token {
+        Some(token) => Some(token),
+        None if web::is_loopback(&o.bind) => None,
+        None => {
+            eprintln!(
+                "roat web: warning: {} is not loopback; requiring a token",
+                o.bind
+            );
+            Some(web::random_token())
+        }
+    };
+    let listener = match std::net::TcpListener::bind(&o.bind) {
+        Ok(listener) => listener,
+        Err(e) => {
+            eprintln!("roat web: cannot bind {}: {e}", o.bind);
+            std::process::exit(1);
+        }
+    };
+    let _ = listener.set_nonblocking(true);
+    let addr = match listener.local_addr() {
+        Ok(addr) => addr,
+        Err(e) => {
+            eprintln!("roat web: cannot resolve {}: {e}", o.bind);
+            std::process::exit(1);
+        }
+    };
+    // Headless: the UI is served over HTTP, so no native window is created.
+    let mut context = tauri::generate_context!();
+    context.config_mut().app.windows.clear();
+    let app = match build_app(context) {
+        Ok(app) => app,
+        Err(e) => {
+            eprintln!("roat web: app setup failed: {e}");
+            std::process::exit(1);
+        }
+    };
+    web::spawn_server(app.handle().clone(), listener, token.clone());
+    let url = web::url_for(&addr, token.as_deref());
+    println!("roat web: serving {url}");
+    if o.open_browser {
+        web::open_browser(&url);
+    }
+    app.run(|_, _| {});
+}
+
+/// Options for [`run_update`].
+pub struct UpdateOptions {
+    /// Report whether a newer release exists, but never download or install.
+    pub check: bool,
+    /// Install even when the release does not compare as newer.
+    pub force: bool,
+}
+
+/// The AppImage `roat update` should replace, or why none was found.
+///
+/// The target is chosen deliberately instead of falling back to
+/// `current_exe()`: running from a checkout (`target/debug/roat-backend`) or
+/// from a `.deb` install, that would overwrite a build artefact or a
+/// package-managed binary with the release AppImage. When nothing on the
+/// search path is an AppImage the update is refused and the user is pointed at
+/// the installer.
+fn update_target() -> Result<PathBuf, String> {
+    // Type-1/2 AppImage magic is an ELF whose byte 8 begins `AI`.
+    fn is_appimage(path: &std::path::Path) -> bool {
+        use std::io::Read;
+        let mut head = [0u8; 11];
+        let read = match std::fs::File::open(path) {
+            Ok(mut f) => f.read_exact(&mut head).is_ok(),
+            Err(_) => false,
+        };
+        read && &head[..4] == b"\x7fELF" && &head[8..10] == b"AI" && matches!(head[10], 1 | 2)
+    }
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for var in ["APPIMAGE", "ROAT_APPIMAGE"] {
+        if let Some(v) = std::env::var_os(var).filter(|v| !v.is_empty()) {
+            candidates.push(PathBuf::from(v));
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        candidates.push(home.join(".local/share/roat/roat.AppImage"));
+        candidates.push(home.join("Applications/roat.AppImage"));
+        candidates.push(home.join(".local/bin/roat.AppImage"));
+    }
+    candidates
+        .into_iter()
+        .find(|c| is_appimage(c))
+        .ok_or_else(|| {
+            "no installed roat AppImage found (looked at $APPIMAGE, $ROAT_APPIMAGE, \
+             ~/.local/share/roat, ~/Applications, ~/.local/bin); re-run scripts/install.sh \
+             to (re)install one"
+                .to_string()
+        })
+}
+
+/// Headless `roat update`: no window, no webview, no app state. Prints what it
+/// found and did, and returns the process exit code for the caller to
+/// propagate. `0` covers both "already up to date" and "updated"; every error
+/// returns a non-zero code with the reason on stderr.
+pub fn run_update(o: UpdateOptions) -> std::process::ExitCode {
+    let current = env!("CARGO_PKG_VERSION");
+    let rt = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("roat update: cannot start network runtime: {e}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    match rt.block_on(update_flow(current, &o)) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("roat update: {e}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+async fn update_flow(current: &str, o: &UpdateOptions) -> Result<(), String> {
+    println!("roat update: current version {current}");
+    let rel = roat_core::proto::fetch_latest_release().await?;
+    let newer = cmp_version(&rel.tag, current) == std::cmp::Ordering::Greater;
+    println!("roat update: latest release {}", rel.tag);
+
+    if o.check {
+        if newer {
+            println!("roat update: update available: {current} -> {}", rel.tag);
+        } else {
+            println!("roat update: already up to date ({current} is the latest)");
+        }
+        return Ok(());
+    }
+    if !newer && !o.force {
+        println!("roat update: already up to date ({current} is the latest)");
+        return Ok(());
+    }
+    if !newer {
+        println!(
+            "roat update: --force: installing {} over {current}",
+            rel.tag
+        );
+    }
+    // Resolve the target before the ~90 MB download: an unknown target is a
+    // usage error, not something to discover after the bytes have arrived.
+    let target = update_target()?;
+    let dl = download_release_asset(&rel).await?;
+    let replaced = replace_exe_with(&dl.dest, &target);
+    let _ = std::fs::remove_file(&dl.dest);
+    replaced?;
+    println!(
+        "roat update: updated {} to {}",
+        target.display(),
+        dl.tag
+    );
+    Ok(())
 }
 
 // Legacy *_rack command aliases: the *_server commands above are the
@@ -2629,7 +2877,10 @@ async fn remove_rack_member(
 }
 
 #[tauri::command]
-async fn leave_rack(state: tauri::State<'_, SharedState>, server_id: String) -> Result<(), String> {
+async fn leave_rack(
+    state: tauri::State<'_, SharedState>,
+    server_id: String,
+) -> Result<(), String> {
     leave_server(state, server_id).await
 }
 

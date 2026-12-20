@@ -37,5 +37,5 @@ export interface Entry {
 }
 
 export type Modal = "card" | "add" | "settings" | "forward" | "group" | "addnode" | "addhub" | "profile" | "server" | "invite" | null;
-export type SettingsTab = "general" | "appearance" | "chats" | "notifications" | "gifs" | "lock" | "network" | "security" | "advanced" | "updates" | "about";
+export type SettingsTab = "general" | "appearance" | "chats" | "notifications" | "gifs" | "lock" | "network" | "security" | "advanced" | "updates" | "about" | "experiments";
 export type CtxMenu = { x: number; y: number; kind: "msg" | "chat"; conv: string; msg?: Msg } | null;

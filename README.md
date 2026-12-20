@@ -37,7 +37,7 @@ Messages travel through volunteer **relay nodes** that keep sealed mailboxes. A 
 - **Messenger basics, done sealed** — replies/quotes, reactions, edit, delete-for-everyone, forward, typing indicators, read receipts (Sent ✓ / Delivered ✓✓ / Read green ✓✓), file attachments up to 1 MiB, in-chat search.
 - **Offline delivery** — outbox retries with backoff; mailboxes on relay nodes hold sealed envelopes until recipients poll.
 - **Optional app lock** — PIN lock screen with inactivity auto-lock, set from Settings. Forget-account on lock screens deletes only the local copy.
-- **Self-hostable** — the app binary also runs as a relay node or a hub (`roat --node`, `roat --hub`), and the workspace builds a slim relay binary from the same core: `cargo build --release -p roat-node`. The deployment tree lives in [`node/`](node/README.md); see [docs/self-hosting](docs/self-hosting/README.md).
+- **Self-hostable** — the desktop app is also a browser client (`roat web`), a relay node (`roat node`), or a hub (`roat hub`), and the workspace builds a slim relay binary from the same core: `cargo build --release -p roat-node`. The deployment tree lives in [`node/`](node/README.md); see [docs/self-hosting](docs/self-hosting/README.md).
 
 ## Quick start
 
@@ -59,7 +59,19 @@ First run:
 3. **Set a relay** — Settings → Network: add a relay node address (`host:port`), or add a Hub (`addr@fingerprint`) and let the app discover nodes.
 4. **Say hello** — messages queue in your outbox until a relay accepts them, then show Sent → Delivered → Read as your contact polls their mailbox.
 
-## Run a node or hub
+## Run roat
+
+One command runs every mode; `roat --help` lists every flag. The Linux AppImage installer puts `roat` on your PATH (and adds a menu entry); the `.deb`/`.rpm` and Windows installers launch the app from the desktop menu instead.
+
+| Command | Mode | Options |
+| --- | --- | --- |
+| `roat` / `roat app` | Desktop window | — |
+| `roat web` | The app in a browser | `--bind <addr>`, `--token <token>`, `--open` / `--no-open` |
+| `roat node` | Relay node | `--bind <addr>`, `--hubs <addr,...>`, `--node-addr <addr>`, `--capacity <n>`, `--region <name>`, `--data-dir <path>` |
+| `roat hub` | Hub directory | `--bind <addr>`, `--data-dir <path>` |
+| `roat update` | Update the installed AppImage to the latest release | `--check`, `--force` |
+
+`roat update` replaces the AppImage in place; Windows and `.deb`/`.rpm` users update through the installer instead. The network options read the matching `ROAT_*` environment variables (`ROAT_BIND`, `ROAT_HUBS`, `ROAT_NODE_DIR`, …) when a flag is absent, and a flag always wins. The older `roat --node` / `roat --hub` spellings still work.
 
 Anyone can run a relay for the network. Build the slim relay binary, then pick a deployment path:
 
@@ -71,10 +83,10 @@ cd node && docker compose up -d --build                                # Docker
 
 ```sh
 # or run it in the foreground
-ROAT_BIND=0.0.0.0:4001 ROAT_NODE_DIR=/var/lib/roat-node roat --node
+ROAT_BIND=0.0.0.0:4001 ROAT_NODE_DIR=/var/lib/roat-node roat node
 
 # directory hub (no mailboxes)
-ROAT_BIND=0.0.0.0:4002 ROAT_HUB_DIR=/var/lib/roat-hub roat --hub
+ROAT_BIND=0.0.0.0:4002 ROAT_HUB_DIR=/var/lib/roat-hub roat hub
 ```
 
 Guides: [self-hosting index](docs/self-hosting/README.md) · [systemd](docs/self-hosting/systemd.md) · [Docker](docs/self-hosting/docker.md) · [containers without systemd](docs/self-hosting/containers.md) · [auto-updates](docs/self-hosting/auto-update.md) · [relay README](node/README.md)
@@ -98,7 +110,7 @@ One cargo workspace, one copy of every shared crate — the app, the relay and t
 
 ```
 frontend/            React + TypeScript + Tailwind UI (Hugeicons)
-backend/             Tauri 2 app binary `roat-backend` (also --node / --hub modes)
+backend/             Tauri 2 app binary `roat-backend` (also `roat web` / `roat node` / `roat hub` modes)
 crates/xsro-rs/      xsro envelope crypto (Rust port, wire-compatible with the TS reference)
 crates/roat-core/    identity, sealed state, engine, relay server, hub server+client
 node/                slim relay binary `roat` + Dockerfile, compose, systemd units, install/update scripts

@@ -130,7 +130,7 @@ by hashing the recipient ID over the verified directory).
 Run one alongside a node (same binary, different port):
 
 ```sh
-ROAT_BIND=0.0.0.0:4002 ROAT_HUB_DIR=/var/lib/roat-hub roat --hub
+ROAT_BIND=0.0.0.0:4002 ROAT_HUB_DIR=/var/lib/roat-hub roat hub
 # prints: roat-hub listening on ... hub_id=<fingerprint>
 ```
 
@@ -144,7 +144,7 @@ Tell a Node to register with Hubs (registers once, then 30s heartbeat):
 ROAT_HUBS="hub.example:4002@<hub fingerprint>" \
 ROAT_NODE_ADDR="203.0.113.7:26171" \
 ROAT_NODE_DIR=/var/lib/roat-node \
-roat --node
+roat node
 ```
 
 The fingerprint is the Hub's Ed25519 pubkey (`hub_id` in its log). Nodes

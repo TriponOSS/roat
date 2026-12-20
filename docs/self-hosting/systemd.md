@@ -10,7 +10,7 @@ Build the binary on this machine or any same-arch box:
 cargo build --release -p roat-node     # binary: target/release/roat
 ```
 
-The desktop app package builds the same binary as `roat-backend`; either works with `--node` / `--hub`:
+The desktop app package builds the same binary as `roat-backend`; either works with `roat node` / `roat hub`:
 
 ```sh
 cargo build --release -p roat-backend  # binary: target/release/roat-backend (needs webkit2gtk-4.1 dev libs)

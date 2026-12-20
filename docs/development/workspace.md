@@ -8,7 +8,7 @@ The repository is a single cargo workspace. One `Cargo.lock` at the root pins ev
 | --- | --- | --- |
 | `crates/xsro-rs` | `xsro-rs` | The xsro v3 envelope: hybrid X25519 + ML-KEM-1024 HPKE for confidentiality, Ed25519 + ML-DSA-87 signatures for sender authenticity, canonical length-prefixed encoding. Wire-compatible with the TypeScript reference. |
 | `crates/roat-core` | `roat-core` | Everything between crypto and UI: `identity`, sealed `state`, the `engine` (`Core`), the relay server (`relay`), and the hub server + client (`hub`). |
-| `backend` | `roat-backend` | The Tauri 2 app: `main.rs` (and `--node`/`--hub` entry), the command surface and `run()` in `lib.rs`, bundling config in `tauri.conf.json`. |
+| `backend` | `roat-backend` | The Tauri 2 app: `main.rs` (the `roat web`/`roat node`/`roat hub` entry), the command surface and `run()` in `lib.rs`, bundling config in `tauri.conf.json`. |
 | `node` | `roat-node` | The slim deployment binary (`bin roat`, `node/src/main.rs`). Wraps `roat-core`'s relay and hub servers with no GUI. |
 
 `node/Cargo.toml` inherits `edition` and `license` from `[workspace.package]` but pins its own `version = "0.2.0"`: the relay ships on `node-v*` tags on its own cadence, independent of the app's workspace version.

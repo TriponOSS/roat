@@ -32,7 +32,7 @@ Report privately, never in a public issue.
 ## What to include
 
 - **Version** — the release tag you are running (app or node).
-- **Mode** — desktop app, `roat --node` (relay node), or `roat --hub` (hub).
+- **Mode** — desktop app, `roat node` (relay node), or `roat hub` (hub).
 - **Reproduction** — the smallest sequence that triggers the issue.
 - **Impact** — what an attacker gains (read mail, forge a sender, impersonate a
   node, corrupt state, and so on).

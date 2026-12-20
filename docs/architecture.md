@@ -2,7 +2,7 @@
 
 roat is an end-to-end-encrypted messenger built from three cooperating pieces: a desktop client, mailbox relay **nodes**, and directory **hubs**. Message contents are sealed with the [XSRO v3 envelope](protocol.md); nodes and hubs only ever handle opaque sealed bytes and signed metadata.
 
-The same `crates/roat-core` and `crates/xsro-rs` crates back every binary. The desktop app (`backend/`, crate `roat-backend`) exposes a Tauri backend plus the React UI (`frontend/`); the slim relay binary (`pkg roat-node`, binary `roat`) ships the node and hub modes without GUI dependencies. Both binaries honor `--node` and `--hub` (`backend/src/main.rs:5`, `backend/src/main.rs:17`).
+The same `crates/roat-core` and `crates/xsro-rs` crates back every binary. The desktop app (`backend/`, crate `roat-backend`) exposes a Tauri backend plus the React UI (`frontend/`); the slim relay binary (`pkg roat-node`, binary `roat`) ships the node and hub modes without GUI dependencies. Both binaries honor the same command line: `roat app`, `roat web`, `roat node`, and `roat hub`.
 
 ## Components
 

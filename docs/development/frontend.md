@@ -64,7 +64,7 @@ cd frontend && npm run dev
 
 ## How the two halves wire together
 
-The Rust command surface is the app-internal API. Commands are declared in `backend/src/lib.rs` and registered in one `tauri::generate_handler![…]` inside `run()` (`backend/src/lib.rs`); shared state (the `Core`, keys, lock flags, hubs, directory) lives in a managed `SharedState`. `backend/src/main.rs` routes `--node`/`--hub` to `roat-core` and otherwise calls `roat_backend::run()`.
+The Rust command surface is the app-internal API. Commands are declared in `backend/src/lib.rs` and registered in one `tauri::generate_handler![…]` inside `run()` (`backend/src/lib.rs`); shared state (the `Core`, keys, lock flags, hubs, directory) lives in a managed `SharedState`. `backend/src/main.rs` routes `roat web`/`roat node`/`roat hub` to `roat-core` and otherwise calls `roat_backend::run()`.
 
 The TypeScript side calls those commands through one wrapper, `call()` in `frontend/src/api.ts`, which invokes `@tauri-apps/api/core`'s `invoke` and retries `"core_busy"` failures (the backend poll loop briefly holds the core during network sync) before surfacing other errors. `App.tsx` reaches the backend only through `call(...)`.
 

@@ -20,8 +20,8 @@ This directory holds the relay side of the monorepo: the slim `roat` binary (`ca
 
 | Mode | Command | Job |
 |---|---|---|
-| **Node** | `roat --node` | Mailbox relay. Stores opaque xsro-sealed envelopes per user mailbox, serves them to owners on authenticated poll. |
-| **Hub** | `roat --hub` | Directory only. Nodes register signed descriptors and heartbeat; clients fetch the live list. No mailboxes, no user data. |
+| **Node** | `roat node` | Mailbox relay. Stores opaque xsro-sealed envelopes per user mailbox, serves them to owners on authenticated poll. |
+| **Hub** | `roat hub` | Directory only. Nodes register signed descriptors and heartbeat; clients fetch the live list. No mailboxes, no user data. |
 
 ```
    roat app (client)                roat app (client)
@@ -53,7 +53,7 @@ docker compose up -d --build
 docker logs roat-hub    # note the hub_id fingerprint (hub mode)
 ```
 
-`node/docker-compose.yml` builds `node/Dockerfile` with the repository root as context (the Dockerfile needs the workspace to build `-p roat-node`), runs `--node` on port `4001`, keeps data in the `roat-node-data` volume, and drops all capabilities. See [docs/self-hosting/docker.md](../docs/self-hosting/docker.md).
+`node/docker-compose.yml` builds `node/Dockerfile` with the repository root as context (the Dockerfile needs the workspace to build `-p roat-node`), runs `roat node` on port `4001`, keeps data in the `roat-node-data` volume, and drops all capabilities. See [docs/self-hosting/docker.md](../docs/self-hosting/docker.md).
 
 Then set `ROAT_HUBS` on the node service to `your-host:4002@<hub_id>` and recreate it. In the roat app: **Settings → Network → Hubs**, paste the same `addr@fingerprint`, save — discovered nodes merge into your relay list automatically.
 
@@ -70,10 +70,10 @@ This installs `/usr/local/bin/roat`, a `roat` system user, data in `/var/lib/roa
 
 ```sh
 # node (mailbox relay)
-ROAT_BIND=0.0.0.0:4001 ROAT_NODE_DIR=/var/lib/roat-node roat --node
+ROAT_BIND=0.0.0.0:4001 ROAT_NODE_DIR=/var/lib/roat-node roat node
 
 # hub (directory)
-ROAT_BIND=0.0.0.0:4002 ROAT_HUB_DIR=/var/lib/roat-hub roat --hub
+ROAT_BIND=0.0.0.0:4002 ROAT_HUB_DIR=/var/lib/roat-hub roat hub
 ```
 
 Containers without systemd can use the watchdog: `node/scripts/run-node.sh` restarts the binary whenever it exits. Port-forwarding and supervision caveats: [docs/self-hosting/containers.md](../docs/self-hosting/containers.md).

@@ -39,8 +39,8 @@ until they expire and known nodes keep working.
 
 | Service | Default port |
 |---|---|
-| Relay node (`roat --node`) | `4001` |
-| Hub (`roat --hub`) | `4002` |
+| Relay node (`roat node`) | `4001` |
+| Hub (`roat hub`) | `4002` |
 
 Both default to listening on `0.0.0.0`; override with `ROAT_BIND`. A hub needs
 its own reachable port, forwarded like the node port.
@@ -52,8 +52,8 @@ and manual paths, and [../node/README.md](../node/README.md) for the
 configuration reference. Both run from the same binary as the app:
 
 ```sh
-roat --node   # mailbox relay
-roat --hub    # directory, no mailboxes
+roat node   # mailbox relay
+roat hub    # directory, no mailboxes
 ```
 
 ## How are updates delivered?
@@ -63,7 +63,10 @@ download and install the latest build in place, then restart. It verifies the
 release asset's SHA-256 digest before installing and refuses to update if the
 digest is missing or wrong. On Linux this installs a `.deb`, `.rpm`, or
 AppImage build; on Windows it runs the `setup.exe`/`.msi`. You can always
-install a new release manually over the old one instead.
+install a new release manually over the old one instead. On a Linux AppImage
+install the same update is available from the command line: `roat update`
+replaces the AppImage in place, and `roat update --check` only reports whether
+one is available.
 
 **Relay node / hub.** Installs made by `node/scripts/install-node.sh` get the
 `roat-node-update.timer` systemd unit (daily, randomized). Each run resolves the
@@ -114,7 +117,7 @@ rather than installing something broken:
 - `scripts/install.ps1` exits with `no arm64 Windows build is published yet`
   for non-x64 Windows clients.
 - The relay node's systemd installer targets Linux; on macOS run
-  `roat --node` manually.
+  `roat node` manually.
 
 In every case, build from source: `cd frontend && npm install && npm run
 tauri:build` for the app, `cargo build --release -p roat-backend` (or

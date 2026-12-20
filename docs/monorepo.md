@@ -14,7 +14,7 @@ One repository, one cargo workspace, one copy of each crate removes that class o
 | --- | --- |
 | `crates/roat-core` | Relay/mailbox core, hub server + client, identity, sealed state, engine. Owns all core tests and `examples/`. |
 | `crates/xsro-rs` | xsro envelope crypto, validated against `fixtures/ts_vector.json`. |
-| `backend/` | Tauri v2 app binary `roat-backend` (also `--node` / `--hub`). |
+| `backend/` | Tauri v2 app binary `roat-backend` (also `roat web` / `roat node` / `roat hub`). |
 | `frontend/` | Vite + React UI. |
 | `node/` | Former roat-node repository: `src/main.rs` (binary `roat`), `Dockerfile`, `docker-compose.yml`, `deploy/` units, `scripts/`, `README.md`. |
 | `scripts/` | `install.sh` / `install.ps1` app installers; they delegate node/hub installs to `node/scripts/`. |

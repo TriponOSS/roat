@@ -61,7 +61,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "roat ${{ github.ref_name }}"
-          releaseBody: "roat desktop app for Windows and Linux. See README.md for setup; the same binary also runs relay node and hub modes (--node / --hub)."
+          releaseBody: "roat desktop app for Windows and Linux. See README.md for setup; the same binary also runs the `web`, `node`, and `hub` modes (`roat web` / `roat node` / `roat hub`)."
           releaseDraft: false
           prerelease: false
           args: --target ${{ matrix.target }}

@@ -45,8 +45,8 @@ body:
       description: Which part is affected?
       options:
         - Desktop app
-        - Relay node (roat --node)
-        - Hub (roat --hub)
+        - Relay node (roat node)
+        - Hub (roat hub)
         - Not sure
     validations:
       required: true

@@ -42,7 +42,7 @@ The workflow refuses to build when the tag does not match the version in `Cargo.
 
 Trigger: pushing a `node-vX.Y.Z` tag (the workflow filters `node-v*`) runs `.github/workflows/node-release.yml`.
 
-It builds `cargo build --release --locked -p roat-node` on `ubuntu-latest` and `windows-latest`, stages the binary as **`roat-linux-x64`** and **`roat-windows-x64.exe`**, and creates a **draft** release (`draft: true`) named `roat-node <tag>`. The binary is the slim relay/hub: `roat --node` and `roat --hub`.
+It builds `cargo build --release --locked -p roat-node` on `ubuntu-latest` and `windows-latest`, stages the binary as **`roat-linux-x64`** and **`roat-windows-x64.exe`**, and creates a **draft** release (`draft: true`) named `roat-node <tag>`. The binary is the slim relay/hub: `roat node` and `roat hub`.
 
 ### Steps to cut a node release
 

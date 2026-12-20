@@ -37,7 +37,7 @@ cd node && docker compose up -d --build
 docker logs -f roat-node
 ```
 
-Data persists in the `roat-node-data` volume. The image runs the same binary with `--node` as an unprivileged user. See [docker.md](docker.md).
+Data persists in the `roat-node-data` volume. The image runs the same binary with `roat node` as an unprivileged user. See [docker.md](docker.md).
 
 ## Quick path: container without systemd (e.g. Altare)
 
@@ -62,7 +62,7 @@ Clients register their mailbox with each configured relay on unlock and poll eve
 
 ## Environment variables
 
-Node (`--node`; `node/src/main.rs:19`):
+Node (`roat node`):
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -73,7 +73,7 @@ Node (`--node`; `node/src/main.rs:19`):
 | `ROAT_NODE_CAPACITY` | `1000` | Advertised mailbox slots |
 | `ROAT_REGION` | — | Free-form region label shown in directories |
 
-Hub (`--hub`; `node/src/main.rs:7`):
+Hub (`roat hub`):
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -105,7 +105,7 @@ Rebuild the binary, re-run `node/scripts/install-node.sh` (systemd) or rebuild t
 Run a hub alongside a node (same binary, different port):
 
 ```sh
-ROAT_BIND=0.0.0.0:4002 ROAT_HUB_DIR=/var/lib/roat-hub roat --hub
+ROAT_BIND=0.0.0.0:4002 ROAT_HUB_DIR=/var/lib/roat-hub roat hub
 # prints: roat-hub listening on ... hub_id=<fingerprint>
 ```
 
@@ -119,7 +119,7 @@ Tell a node to register with hubs (registers once, then 30s heartbeat):
 ROAT_HUBS="hub.example:4002@<hub fingerprint>" \
 ROAT_NODE_ADDR="203.0.113.7:26171" \
 ROAT_NODE_DIR=/var/lib/roat-node \
-roat --node
+roat node
 ```
 
 The fingerprint is the hub's Ed25519 pubkey (`hub_id` in its log). Nodes verify hub acks against it; descriptors themselves are signed by each node, so a rogue hub cannot forge node entries. Clients add a hub under **Settings → Network → Hubs** (same `addr@fingerprint` format) and the app merges discovered nodes with manually configured relays.

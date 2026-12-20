@@ -26,17 +26,17 @@ You can always run the binary directly, without the installer:
 
 ```sh
 # node (mailbox relay)
-ROAT_BIND=0.0.0.0:4001 ROAT_NODE_DIR=/var/lib/roat-node roat --node
+ROAT_BIND=0.0.0.0:4001 ROAT_NODE_DIR=/var/lib/roat-node roat node
 
 # hub (directory)
-ROAT_BIND=0.0.0.0:4002 ROAT_HUB_DIR=/var/lib/roat-hub roat --hub
+ROAT_BIND=0.0.0.0:4002 ROAT_HUB_DIR=/var/lib/roat-hub roat hub
 ```
 
 Add hub registration to a node run:
 
 ```sh
 ROAT_HUBS="hub.example:4002@<fingerprint>" ROAT_NODE_ADDR=203.0.113.7:4001 \
-  ROAT_NODE_DIR=/var/lib/roat-node roat --node
+  ROAT_NODE_DIR=/var/lib/roat-node roat node
 ```
 
 ## Test-node example (Altare)

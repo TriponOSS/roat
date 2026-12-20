@@ -139,13 +139,49 @@ install_client() {
   else
     FILE="roat_${VER_NUM}_amd64.AppImage"
     BIN_DIR="${HOME}/.local/bin"
+    LAUNCHER_SRC="$(dirname "$0")/roat-launcher.sh"
     mkdir -p "$BIN_DIR"
     download "$BASE/$FILE" "$BIN_DIR/roat.AppImage"
     chmod +x "$BIN_DIR/roat.AppImage"
-    say "Installed: $BIN_DIR/roat.AppImage"
+
+    # `roat` is the launcher, not the AppImage: it carries every mode
+    # (app|web|node|hub), keeps working when FUSE refuses to mount the AppImage,
+    # and translates the modes for a build older than the unified CLI.
+    if [ -f "$LAUNCHER_SRC" ]; then
+      install -m 755 "$LAUNCHER_SRC" "$BIN_DIR/roat"
+      say "Installed: $BIN_DIR/roat.appimage (squashfs) and $BIN_DIR/roat (launcher)"
+    else
+      say "Installed: $BIN_DIR/roat.AppImage"
+      say "warning: $LAUNCHER_SRC is missing, so no 'roat' launcher was installed" >&2
+    fi
+
+    # Desktop entry + icon, so the app is in the menu and the launcher command is
+    # what the menu runs.
+    APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
+    ICON_SRC="$(dirname "$0")/../frontend/public/logo.png"
+    [ -f "$ICON_SRC" ] || ICON_SRC="$(dirname "$0")/../backend/icons/icon.png"
+    if [ -f "$ICON_SRC" ]; then
+      mkdir -p "$APP_DIR/icons/hicolor/512x512/apps"
+      install -m 644 "$ICON_SRC" "$APP_DIR/icons/hicolor/512x512/apps/roat.png"
+    fi
+    mkdir -p "$APP_DIR/applications"
+    cat >"$APP_DIR/applications/roat.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Roat
+Comment=Decentralized messenger
+Exec=${BIN_DIR}/roat app
+TryExec=${BIN_DIR}/roat
+Icon=roat
+Categories=Network;Chat;InstantMessaging;
+Terminal=false
+StartupWMClass=roat-backend
+DESKTOP
+    have update-desktop-database && update-desktop-database "$APP_DIR/applications" >/dev/null 2>&1 || true
+    say "Installed: $APP_DIR/applications/roat.desktop"
     case ":${PATH}:" in
-      *":$BIN_DIR:"*) say "Run it with: roat.AppImage" ;;
-      *) say "Add $BIN_DIR to your PATH, then run: roat.AppImage" ;;
+      *":$BIN_DIR:"*) say "Run it with: roat" ;;
+      *) say "Add $BIN_DIR to your PATH, then run: roat" ;;
     esac
   fi
 }
@@ -165,7 +201,7 @@ find_server_binary() {
 
 install_server() {
   if [ "$PLATFORM" = macos ]; then
-    die "the node installer targets Linux (systemd). On macOS run the relay manually: roat --node"
+    die "the node installer targets Linux (systemd). On macOS run the relay manually: roat node"
   fi
   BIN="$(find_server_binary)"
   if [ -z "$BIN" ]; then

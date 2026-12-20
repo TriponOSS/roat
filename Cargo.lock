@@ -3135,7 +3135,7 @@ dependencies = [
 
 [[package]]
 name = "roat-backend"
-version = "0.6.10"
+version = "0.6.11"
 dependencies = [
  "argon2",
  "getrandom 0.4.4",
@@ -3151,7 +3151,7 @@ dependencies = [
 
 [[package]]
 name = "roat-core"
-version = "0.6.10"
+version = "0.6.11"
 dependencies = [
  "argon2",
  "bip39",
@@ -5164,7 +5164,7 @@ dependencies = [
 
 [[package]]
 name = "xsro-rs"
-version = "0.6.10"
+version = "0.6.11"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",

@@ -18,6 +18,10 @@ Entries quote the tagged commit's subject; dates are tag dates. Later releases s
 
 ## App
 
+### 0.6.11 — 2026-12-20
+
+- feat: v0.6.11 — one roat command for app, web, node, hub and update, with roat web, a resilient Linux launcher and an opt-in New UI
+
 ### 0.6.10 — 2026-12-12
 
 - feat: v0.6.10 — fix spurious locked errors, inline video, rename racks to servers in code (wire unchanged)

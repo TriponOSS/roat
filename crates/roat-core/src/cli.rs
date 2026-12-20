@@ -17,19 +17,14 @@ const HUB_DIR: &str = "roat-hub-data";
 const NODE_CAPACITY: u64 = 1000;
 
 /// What the process should do; `App` is the default with no command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Mode {
+    #[default]
     App,
     Web,
     Node,
     Hub,
     Update,
-}
-
-impl Default for Mode {
-    fn default() -> Self {
-        Mode::App
-    }
 }
 
 impl Mode {

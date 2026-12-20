@@ -858,10 +858,7 @@ async fn remove_lock_pin(
 }
 
 #[tauri::command]
-async fn set_lock_timeout(
-    state: tauri::State<'_, SharedState>,
-    sec: u64,
-) -> Result<(), String> {
+async fn set_lock_timeout(state: tauri::State<'_, SharedState>, sec: u64) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     ensure_ui_unlocked(&inner)?;
@@ -888,10 +885,7 @@ async fn lock_ui(state: tauri::State<'_, SharedState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn unlock_pin(
-    state: tauri::State<'_, SharedState>,
-    pin: String,
-) -> Result<(), String> {
+async fn unlock_pin(state: tauri::State<'_, SharedState>, pin: String) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     let now = roat_core::identity::now_ms();
     if now < inner.pin_locked_until_ms {
@@ -954,9 +948,7 @@ async fn delete_device_key(state: tauri::State<'_, SharedState>) -> Result<(), S
 }
 
 #[tauri::command]
-async fn export_state_backup(
-    state: tauri::State<'_, SharedState>,
-) -> Result<Value, String> {
+async fn export_state_backup(state: tauri::State<'_, SharedState>) -> Result<Value, String> {
     let inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     if inner.core.is_none() {
@@ -1045,10 +1037,7 @@ async fn import_state_backup(
 }
 
 #[tauri::command]
-async fn set_hubs(
-    state: tauri::State<'_, SharedState>,
-    csv: String,
-) -> Result<Value, String> {
+async fn set_hubs(state: tauri::State<'_, SharedState>, csv: String) -> Result<Value, String> {
     let hubs = parse_hubs_csv(&csv);
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
@@ -1068,9 +1057,7 @@ async fn set_hubs(
 }
 
 #[tauri::command]
-async fn refresh_directory(
-    state: tauri::State<'_, SharedState>,
-) -> Result<Value, String> {
+async fn refresh_directory(state: tauri::State<'_, SharedState>) -> Result<Value, String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     let hubs = inner.hubs.clone();
@@ -1225,10 +1212,7 @@ async fn send_reaction(
 }
 
 #[tauri::command]
-async fn send_typing(
-    state: tauri::State<'_, SharedState>,
-    conv: String,
-) -> Result<(), String> {
+async fn send_typing(state: tauri::State<'_, SharedState>, conv: String) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     if inner.core.is_none() {
@@ -1589,10 +1573,7 @@ async fn rename_group(
 }
 
 #[tauri::command]
-async fn leave_group(
-    state: tauri::State<'_, SharedState>,
-    group_id: String,
-) -> Result<(), String> {
+async fn leave_group(state: tauri::State<'_, SharedState>, group_id: String) -> Result<(), String> {
     let mut inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     if inner.core.is_none() {
@@ -1740,10 +1721,7 @@ fn validate_external_url(url: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn open_external(
-    state: tauri::State<'_, SharedState>,
-    url: String,
-) -> Result<(), String> {
+async fn open_external(state: tauri::State<'_, SharedState>, url: String) -> Result<(), String> {
     {
         let inner = state.inner.lock().await;
         ensure_ui_unlocked(&inner)?;
@@ -1898,7 +1876,9 @@ struct UpdateDownload {
 ///
 /// Shared by the GUI updater and the headless `roat update` so the two cannot
 /// drift on what "verified download" means.
-async fn download_release_asset(rel: &roat_core::proto::LatestRelease) -> Result<UpdateDownload, String> {
+async fn download_release_asset(
+    rel: &roat_core::proto::LatestRelease,
+) -> Result<UpdateDownload, String> {
     let asset = pick_update_asset(&rel.assets)?;
     // Fail closed: a sha256 digest is required and verified during download.
     // (sha2 is already a roat-core dependency, used by download_to_file.)
@@ -2358,9 +2338,7 @@ fn gif_key_path(inner: &Inner) -> PathBuf {
 /// GIF API key is a plain UI credential (not sealed identity material):
 /// stored at config_dir/gif-api.key with 0600, no unlock requirement.
 #[tauri::command]
-async fn get_gif_api_key(
-    state: tauri::State<'_, SharedState>,
-) -> Result<String, String> {
+async fn get_gif_api_key(state: tauri::State<'_, SharedState>) -> Result<String, String> {
     let inner = state.inner.lock().await;
     let path = gif_key_path(&inner);
     match std::fs::read_to_string(&path) {
@@ -2371,10 +2349,7 @@ async fn get_gif_api_key(
 }
 
 #[tauri::command]
-async fn set_gif_api_key(
-    state: tauri::State<'_, SharedState>,
-    key: String,
-) -> Result<(), String> {
+async fn set_gif_api_key(state: tauri::State<'_, SharedState>, key: String) -> Result<(), String> {
     let inner = state.inner.lock().await;
     let path = gif_key_path(&inner);
     if key.trim().is_empty() {
@@ -2785,11 +2760,7 @@ async fn update_flow(current: &str, o: &UpdateOptions) -> Result<(), String> {
     let replaced = replace_exe_with(&dl.dest, &target);
     let _ = std::fs::remove_file(&dl.dest);
     replaced?;
-    println!(
-        "roat update: updated {} to {}",
-        target.display(),
-        dl.tag
-    );
+    println!("roat update: updated {} to {}", target.display(), dl.tag);
     Ok(())
 }
 
@@ -2877,10 +2848,7 @@ async fn remove_rack_member(
 }
 
 #[tauri::command]
-async fn leave_rack(
-    state: tauri::State<'_, SharedState>,
-    server_id: String,
-) -> Result<(), String> {
+async fn leave_rack(state: tauri::State<'_, SharedState>, server_id: String) -> Result<(), String> {
     leave_server(state, server_id).await
 }
 

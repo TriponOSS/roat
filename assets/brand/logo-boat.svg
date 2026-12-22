@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="roat">
+  <title>roat</title>
+  <!--
+    roat brand mark — a paper boat riding two water lines. Master vector source,
+    hand-authored, self-contained (presentation attributes only, no CSS block, no
+    external reference, no embedded raster).
+
+    Canvas        : 512 x 512 square, viewBox "0 0 512 512" (1 unit = 1/512 of the box).
+    Mark bbox     : x 30 -> 481, y 26 -> 490  (451 x 464 units).
+    Frame fill    : 88.1% of the canvas width, 90.8% of the height.
+    Optical pad   : 30 left, 31 right, 26 top, 22 bottom in canvas units.
+    Palette (3 exact hexes, all in the roat red family):
+      #E03131  red    — sail front (left) facet, hull right facet
+      #FF6B6B  coral  — sail back (right) facet, upper water line
+      #C92A2A  deep   — hull left facet, lower water line
+    Shading logic : the two-tone fold is a single vertical axis at x = 256 running from
+                    the sail apex straight through the deck to the keel, so the split
+                    always lands on the silhouette. Duller reds read as shade (left),
+                    lighter as highlight (right).
+
+    Construction
+      Sail   : one isosceles triangle, shared apex (256,26), base 128..384 on the deck
+               line y=214. Both facets meet at the apex, so the tip is a solid
+               63-degree wedge (no hairline sliver). 188 tall / 256 base.
+      Hull   : deck 41..470 at y=214, 45-degree shoulders to (121,291)/(390,291),
+               shallow V keel at (256,324). 430 wide / 110 tall.
+      Water  : two identical smooth-quadratic ripples, 34-unit stroke (2.1 px at 32 px),
+               12-unit amplitude, round caps. Path 47..464 in x so the round caps land
+               on 30..481 — 11 units proud of the hull on each side, which sets the
+               mark's full width. Centrelines y=379 and y=461: 26 units of clear space
+               under the keel and 48 between the lines, so the rhythm is constant.
+      Detail : nothing thinner than 34 units (the water stroke) anywhere except the
+               sail's own taper, i.e. >=2.1 px at 32 px — no element closes up at icon
+               sizes. No strokes, gaps or opacity tricks elsewhere.
+
+    Sizes  : this master is the source for >=96 px rasters and for the SVG/HTML uses.
+             Below that the two ripples stop resolving, so 16-64 px rasters come from
+             logo-small.svg instead (single water line); see its header.
+  -->
+  <!-- sail, front (left) facet -->
+  <polygon points="256,26 256,214 128,214" fill="#E03131"/>
+  <!-- sail, back (right) facet -->
+  <polygon points="256,26 384,214 256,214" fill="#FF6B6B"/>
+  <!-- hull, left facet -->
+  <polygon points="41,214 256,214 256,324 121,291" fill="#C92A2A"/>
+  <!-- hull, right facet -->
+  <polygon points="470,214 256,214 256,324 390,291" fill="#E03131"/>
+  <!-- upper water line -->
+  <path d="M47 379 q52.125 -24 104.25 0 t104.25 0 t104.25 0 t104.25 0" fill="none" stroke="#FF6B6B" stroke-width="34" stroke-linecap="round"/>
+  <!-- lower water line -->
+  <path d="M47 461 q52.125 -24 104.25 0 t104.25 0 t104.25 0 t104.25 0" fill="none" stroke="#C92A2A" stroke-width="34" stroke-linecap="round"/>
+</svg>

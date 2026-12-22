@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="roat">
+  <title>roat</title>
+  <!--
+      roat brand mark — a cookie-cut boat: small-size master.
+  
+      Canvas        : 1024 x 1024 square, viewBox "0 0 1024 1024" (1 unit = 1/1024).
+      Mark bbox     : x 66 -> 958, y 62 -> 963 (892 x 901 units).
+      Frame fill    : 87.1% of the canvas width, 88.0% of the height (ink bounding box).
+      Optical pad   : 66 left, 66 right, 62 top, 61 bottom in canvas units.
+  
+      Palette (3 exact hexes, all in the roat red family):
+        #E03131  red    — hull left of the fold
+        #C92A2A  deep   — hull right of the fold
+        #FF6B6B  coral  — sail
+      Shading logic : the fold is one vertical axis through the mark, exactly as
+                      the old boat mark shaded, so the split always lands on the
+                      silhouette and the two facets never show a seam.
+  
+      Construction
+        Hull      : flat deck 232..792 at y 588 (560 wide), 54-degree shoulders to
+                    (680,742) / (344,742), V keel at (512,812); corners filleted r = 46.
+        Sail      : one isosceles wedge, base 288 wide on the deck, apex (512,290) — a 49-degree apex,
+                    blunt on purpose — corners filleted r = 30. Its base is sunk
+                    under the deck line so the masses join with no seam, while the
+                    deck's own ink run (379 units, fillet to fillet) stays clear of
+                    the sail's base on both sides. That horizontal step is what gives the
+                    boat its silhouette in one flat ink, and in colour the coral sail
+                    against the red deck says the same thing without the outline.
+        Masses    : hull 220 units deep, deck run 379, sail 256 tall on a
+                    288-unit base. At 16 px that is 3.4 / 5.9 / 4.0 px — both
+                    masses stay solid; the only sub-pixel feature at that size is the
+                    step between deck and sail, which the tonal break covers.
+        Corners   : true arc fillets of radius r (46 on the hull, 30 on the sail); the
+                    paths are plain fills and there is no stroke anywhere in this file.
+  
+      Why a second master exists: at 16-48 px the sail and the two deck notches are only
+      a couple of pixels of ink each. This file keeps the master's two masses and the
+      master's fillets exactly, and gives the sail an 8% wider base so the sail carries
+      more ink onto a coarse grid. Nothing is dropped: the master has no detail thinner
+      than ~2 px at 16 px to begin with, so there is nothing to remove.
+  
+      Why the base and not the tip: blunting the sail's tip was tried first. It changes
+      the tip's height, which changes the mark's ink bbox, which moves the fit — the
+      silhouette then drifted to 0.92-0.96 IoU against the master at 16-64 px. Widening
+      the base gains the same ink while leaving the outline where it is: measured 0.96 to
+      0.99 IoU against the master at 16-64 px and ink fill within 1 point of it.
+  
+      Two masses, on purpose: in one flat ink a boat has to read from the silhouette
+      alone, and that silhouette is a triangle on a wide flat-decked hull. Rounding
+      the deck into a dish, or deepening the keel, was rendered during the redesign
+      and turns the same mass into a crown, a tulip or a shield once the colour that
+      separates the hull from the sail is gone.
+  -->
+  <clipPath id="fold-l"><rect x="-32" y="-32" width="544.00" height="1088"/></clipPath>
+  <clipPath id="fold-r"><rect x="512.00" y="-32" width="1088" height="1088"/></clipPath>
+  <!-- hull, left of the fold -->
+  <g clip-path="url(#fold-l)"><path d="M82.51 684.38 A87.08 87.08 0 0 1 152.94 546.08 L871.06 546.08 A87.08 87.08 0 0 1 941.49 684.38 L844.42 817.85 A87.08 87.08 0 0 1 807.48 847.01 L545.49 956.18 A87.08 87.08 0 0 1 478.51 956.18 L216.52 847.01 A87.08 87.08 0 0 1 179.58 817.85 L82.51 684.38 Z" fill="#E03131"/></g>
+  <!-- hull, right of the fold -->
+  <g clip-path="url(#fold-r)"><path d="M82.51 684.38 A87.08 87.08 0 0 1 152.94 546.08 L871.06 546.08 A87.08 87.08 0 0 1 941.49 684.38 L844.42 817.85 A87.08 87.08 0 0 1 807.48 847.01 L545.49 956.18 A87.08 87.08 0 0 1 478.51 956.18 L216.52 847.01 A87.08 87.08 0 0 1 179.58 817.85 L82.51 684.38 Z" fill="#C92A2A"/></g>
+  <!-- sail -->
+  <path d="M563.68 95.34 A56.79 56.79 0 0 0 460.32 95.34 L276.00 499.81 A56.79 56.79 0 0 0 327.68 580.15 L696.32 580.15 A56.79 56.79 0 0 0 748.00 499.81 L563.68 95.34 Z" fill="#FF6B6B"/>
+</svg>

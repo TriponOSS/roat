@@ -2,7 +2,7 @@
 
 <img src="assets/readme/hero.png" alt="roat — a decentralized messenger with no accounts and no central server. Seed-phrase identity, messages sealed end-to-end, relays that can't read your mail." width="100%" />
 
-[![Release](https://img.shields.io/github/v/tag/TriponOSS/roat?label=release&color=3dd68c)](https://github.com/TriponOSS/roat/releases) ![Rust](https://img.shields.io/badge/rust-1.87%2B-orange) ![Tauri](https://img.shields.io/badge/tauri-v2-blue) ![License](https://img.shields.io/badge/license-MIT-green)
+[![Release](https://img.shields.io/github/v/tag/TriponOSS/roat?label=release&color=3dd68c)](https://github.com/TriponOSS/roat/releases) ![Rust](https://img.shields.io/badge/rust-1.87%2B-orange) ![Tauri](https://img.shields.io/badge/tauri-v2-blue) ![License](https://img.shields.io/badge/license-MIT-green) [![Discord](https://img.shields.io/badge/discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/vVSGCTsCG9)
 
 **[Download](https://github.com/TriponOSS/roat/releases)** · [Why roat](#why-roat) · [Features](#features) · [Quick start](#quick-start) · [Security model](#security-model--read-this) · [Docs](docs/README.md)
 

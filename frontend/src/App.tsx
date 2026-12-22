@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense, type PointerEvent as ReactPointerEvent } from "react";
 import { listen } from "@tauri-apps/api/event";
 const QRCodeLazy = lazy(() => import("react-qr-code"));
-import { FiArchive, FiBell, FiMic, FiCopy, FiCornerUpLeft, FiDownload, FiEdit2, FiEye, FiFileText, FiGlobe, FiInfo, FiLock, FiPaperclip, FiPin, FiPlus, FiRefreshCw, FiSearch, FiSend, FiSettings, FiShare2, FiShield, FiSliders, FiSmile, FiTrash2, FiUpload, FiUser, FiUserPlus, FiUsers, FiX, FiMessage, FiMoreHorizontal } from "./icons";
+import { FiArchive, FiBell, FiMic, FiCheck, FiCopy, FiCornerUpLeft, FiDownload, FiEdit2, FiEye, FiFileText, FiGlobe, FiInfo, FiLock, FiPaperclip, FiPin, FiPlus, FiRefreshCw, FiSearch, FiSend, FiSettings, FiShare2, FiShield, FiSliders, FiSmile, FiTrash2, FiUpload, FiUser, FiUserPlus, FiUsers, FiX, FiMessage, FiMoreHorizontal } from "./icons";
 import { Toggle, Avatar, MatrixRain, IdentityCard, WindowChrome, LazyImage, InlineVideo, Rings, dataUrl, ReactionChips, CtxMenuOverlay, LightboxOverlay } from "./components";
 import { renderMarkdown } from "./markdown";
 import { call, isServerInviteKind, normalizeSnapshot } from "./api";
@@ -10,7 +10,8 @@ import { shortId, fmtTime, fmtListTime, fmtBytes, dayLabel, isNewerVersion, medi
 import { scanQrImage } from "./qrScan";
 import { REACTIONS, REACTION_NAMES, EMOJI_CATS, EMOJI_CAT_ICONS, SKIN_TONES, withTone } from "./emoji";
 import { FONT_OPTIONS, ACCENT_PRESETS } from "./appearance";
-import { EXPERIMENTS, expEnabled, setExp } from "./experiments";
+import { EXPERIMENTS, expEnabled, setExp, expValue, setExpValue } from "./experiments";
+import { LAYOUTS, LAYOUT_KEY } from "./newui/layouts";
 import NewUiRoot from "./newui/NewUiRoot";
 
 
@@ -91,6 +92,12 @@ export default function App() {
     return m;
   });
   const [expReloadNeeded, setExpReloadNeeded] = useState(false);
+  // Layout for the New UI experiment. Anything unknown falls back to the
+  // first entry so the picker can never show a state the shell won't use.
+  const [newUiLayout, setNewUiLayout] = useState(() => {
+    const saved = expValue(LAYOUT_KEY, "bar");
+    return LAYOUTS.some((l) => l.id === saved) ? saved : "bar";
+  });
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
@@ -3840,10 +3847,17 @@ export default function App() {
                 {EXPERIMENTS.map((x) => (
                   <div key={x.id} className="flex items-center justify-between gap-4 py-1">
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold m-0 flex items-center gap-2">{x.name}<span className="text-[10px] font-semibold uppercase tracking-wide rounded px-1.5 py-0.5 bg-white/10 text-[#a3a3a3]">{x.status}</span></p>
+                      <p className="text-sm font-semibold m-0 flex items-center gap-2">{x.name}<span className="text-[11px] font-semibold rounded px-1.5 py-0.5 bg-white/10 text-[#8a8a8a]">{x.status}</span></p>
                       <p className="text-[#a3a3a3] text-xs m-0 mt-0.5">{x.blurb}{x.reloadRequired ? " Needs a reload to take effect." : ""}</p>
                     </div>
-                    <Toggle on={expOn[x.id] ?? false} onChange={(v) => { setExp(x.id, v); setExpOn((prev) => ({ ...prev, [x.id]: v })); if (x.reloadRequired) setExpReloadNeeded(true); }} label={x.name} />
+                    <Toggle on={expOn[x.id] ?? false} onChange={(v) => {
+                      setExp(x.id, v);
+                      setExpOn((prev) => ({ ...prev, [x.id]: v }));
+                      // Seed the layout the first time the New UI is enabled, so the
+                      // picker and the shell agree if the key was never written.
+                      if (x.id === "newui" && v && !expValue(LAYOUT_KEY, "")) setExpValue(LAYOUT_KEY, LAYOUTS[0].id);
+                      if (x.reloadRequired) setExpReloadNeeded(true);
+                    }} label={x.name} />
                   </div>
                 ))}
                 {expReloadNeeded && (
@@ -3852,6 +3866,27 @@ export default function App() {
                     <button className="btn-primary" onClick={() => location.reload()}>Reload now</button>
                   </div>
                 )}
+                {expOn.newui && (<>
+                <div className="h-px bg-white/[0.06]" />
+                <div className="py-1">
+                  <p className="text-sm font-semibold m-0">New UI layout</p>
+                  <p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Applies while the New UI experiment is on. Picking a layout here or inside the New UI takes effect without a reload.</p>
+                </div>
+                <div role="group" aria-label="New UI layout" className="flex flex-col gap-1.5">
+                  {LAYOUTS.map((l) => {
+                    const selected = newUiLayout === l.id;
+                    return (
+                      <button key={l.id} type="button" aria-pressed={selected} onClick={() => { setExpValue(LAYOUT_KEY, l.id); setNewUiLayout(l.id); }} className={`flex items-start gap-3 w-full text-left rounded-md px-3 py-2.5 ring-1 transition-colors ${selected ? "bg-white/[0.09] ring-white/[0.18]" : "ring-white/[0.06] hover:bg-white/[0.04]"}`}>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm font-semibold">{l.name}</span>
+                          <span className="block text-[#a3a3a3] text-xs mt-0.5 leading-relaxed">{l.blurb}</span>
+                        </span>
+                        <span aria-hidden="true" className={`shrink-0 mt-0.5 ${selected ? "" : "opacity-0"}`} style={selected ? { color: "var(--accent)" } : undefined}><FiCheck size={15} /></span>
+                      </button>
+                    );
+                  })}
+                </div>
+                </>)}
                 </>)}
                 {settingsTab === "security" && (<>
                 <div className="bg-[#111111] rounded-md p-4 mt-2 flex flex-col gap-2">

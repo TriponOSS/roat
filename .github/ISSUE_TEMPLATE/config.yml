@@ -3,6 +3,9 @@ contact_links:
   - name: FAQ
     url: https://github.com/TriponOSS/roat/blob/main/docs/faq.md
     about: Identity, relays, hubs, ports, updates, and backups — answered.
+  - name: Discord
+    url: https://discord.gg/vVSGCTsCG9
+    about: Chat with the maintainers and other users.
   - name: Security policy
     url: https://github.com/TriponOSS/roat/blob/main/SECURITY.md
     about: Report a vulnerability privately. Do not open a public issue.

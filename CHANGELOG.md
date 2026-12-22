@@ -7,20 +7,18 @@ Two tag streams ship from this repository:
 
 Entries quote the tagged commit's subject; dates are tag dates. Later releases summarise earlier work, so a version can appear twice only when the tag landed on a commit whose subject was not a release note.
 
-## Unreleased
-
-- feat: scan contact/invite QR codes from an image, cross-platform installer (`57856b0`)
-- merge of `fix/tauri-startup`: `tauri:dev` / `tauri:build` now run the CLI from the repository root, the only place `backend/tauri.conf.json` resolves (`8644adf`)
-- monorepo: relay node/hub sources imported under `node/` with history, one cargo workspace, one `Cargo.lock`, single copy of each crate — see [docs/monorepo.md](docs/monorepo.md)
-- feat: one `roat` command for every mode — `roat` / `roat app` (desktop), `roat web` (browser), `roat node` (relay), `roat hub` (directory); bare `--node` / `--hub` still accepted
-- feat(install): Linux installer adds a `roat` launcher, a desktop entry, and an icon
-- feat: `roat update` — update the installed AppImage in place; `--check` reports availability only, `--force` installs even when the release is not newer
-
 ## App
+
+### 0.6.12 — 2026-12-22
+
+- feat: v0.6.12 — a minimal rounded roat mark, and the opt-in New UI with three selectable layouts (Bar, Slam, Agentic)
 
 ### 0.6.11 — 2026-12-20
 
 - feat: v0.6.11 — one roat command for app, web, node, hub and update, with roat web, a resilient Linux launcher and an opt-in New UI
+- feat: scan contact/invite QR codes from an image, cross-platform installer (`57856b0`)
+- merge of `fix/tauri-startup`: `tauri:dev` / `tauri:build` now run the CLI from the repository root, the only place `backend/tauri.conf.json` resolves (`8644adf`)
+- monorepo: relay node/hub sources imported under `node/` with history, one cargo workspace, one `Cargo.lock`, single copy of each crate — see [docs/monorepo.md](docs/monorepo.md)
 
 ### 0.6.10 — 2026-12-12
 

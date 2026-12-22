@@ -153,22 +153,31 @@ button:not(:disabled) { cursor: pointer; }
 /* Compact density (Settings > Appearance) */
 .compact-ui .chat-list-item { padding-top: 6px !important; padding-bottom: 6px !important; }
 .compact-ui .bubble-pad { padding: 6px 10px !important; }
+/* New UI experiment rows; .nui-row is the hook on every rail/list row. Density
+   here is spacing and motion only: the global text-size scale (roat_fontsize)
+   still does not reach the New UI experiment, because every New UI text size is
+   a hardcoded px arbitrary value that a rule here cannot override. Known and
+   unfinished, not a finished feature. */
+/* 2px is the tightest vertical padding already in use on these rows (py-0.5),
+   so the override can only reduce, never inflate, a row. Rows sized by a fixed
+   height (the 48px rail tiles) are not affected by padding. */
+.compact-ui .nui-row { padding-top: 2px !important; padding-bottom: 2px !important; gap: 8px !important; min-height: 0 !important; }
 
 /* Light theme overrides (Settings > Appearance > Theme: Light) */
 .theme-light { background: #f5f5f5; color: #111111; }
-.theme-light.bg-[#111111] { background-color: #ffffff !important; }
-.theme-light .bg-[#111111] { background-color: #ffffff !important; }
-.theme-light.bg-[#1a1a1a] { background-color: #f4f4f5 !important; }
-.theme-light .bg-[#1a1a1a] { background-color: #f4f4f5 !important; }
-.theme-light .bg-[#262626] { background-color: #e7e7ea !important; }
-.theme-light .bg-[#3d3d3d] { background-color: #d4d4d8 !important; }
+.theme-light.bg-\[\#111111\] { background-color: #ffffff !important; }
+.theme-light .bg-\[\#111111\] { background-color: #ffffff !important; }
+.theme-light.bg-\[\#1a1a1a\] { background-color: #f4f4f5 !important; }
+.theme-light .bg-\[\#1a1a1a\] { background-color: #f4f4f5 !important; }
+.theme-light .bg-\[\#262626\] { background-color: #e7e7ea !important; }
+.theme-light .bg-\[\#3d3d3d\] { background-color: #d4d4d8 !important; }
 .theme-light .text-white { color: #111111 !important; }
 .theme-light .text-white\/60 { color: rgba(0, 0, 0, 0.55) !important; }
-.theme-light .text-[#e8e5e0] { color: #27272a !important; }
-.theme-light .text-[#d4d4d4] { color: #27272a !important; }
-.theme-light .text-[#8a8a8a],
-.theme-light .text-[#737373],
-.theme-light .text-[#a3a3a3] { color: #525252 !important; }
+.theme-light .text-\[\#e8e5e0\] { color: #27272a !important; }
+.theme-light .text-\[\#d4d4d4\] { color: #27272a !important; }
+.theme-light .text-\[\#8a8a8a\],
+.theme-light .text-\[\#737373\],
+.theme-light .text-\[\#a3a3a3\] { color: #525252 !important; }
 .theme-light .field { background: #e7e7ea; color: #111111; }
 .theme-light .btn { background: #e7e7ea; color: #111111; }
 .theme-light .btn:hover { background: #d4d4d8; }
@@ -180,7 +189,7 @@ button:not(:disabled) { cursor: pointer; }
 .theme-light .ring-white\/\[0\.06\] { --tw-ring-color: rgba(0, 0, 0, 0.08) !important; }
 .theme-light .divide-white\/\[0\.05\] > :not([hidden]) ~ :not([hidden]) { border-color: rgba(0, 0, 0, 0.07) !important; }
 .theme-light *::-webkit-scrollbar-thumb { background: #c4c4cc; }
-.theme-light .bg-[#242424] { background-color: #e7e7ea !important; }
+.theme-light .bg-\[\#242424\] { background-color: #e7e7ea !important; }
 .theme-light .hover\:bg-\[\#222222\]:hover { background-color: #e4e4e7 !important; }
 .theme-light .hover\:bg-white\/\[0\.04\]:hover { background-color: rgba(0, 0, 0, 0.05) !important; }
 .theme-light .hover\:bg-white\/10:hover { background-color: rgba(0, 0, 0, 0.07) !important; }
@@ -196,6 +205,9 @@ body:has(.theme-light) { background: #f5f5f5; }
 .theme-light .text-\[\#3dd68c\] { color: #1f9d63 !important; }
 .theme-light .text-\[\#ff8a7a\] { color: #d92d20 !important; }
 .theme-light .text-\[\#fb923c\] { color: #c2410c !important; } /* draft preview on light rows */
+.theme-light .bg-\[\#3dd68c\] { background-color: #1a9057 !important; } /* status dots: 3.69:1 on #f4f4f5, 3.08:1 on the darkest light row */
+.theme-light .bg-\[\#e5b567\] { background-color: #9a6b12 !important; } /* status dots: 4.26:1 on #f4f4f5 */
+.theme-light .bg-\[\#ff8a7a\] { background-color: #c0392b !important; } /* status dots: 4.95:1 on #f4f4f5 */
 .theme-light .\!bg-\[\#5c2323\] { background-color: #ffd9d4 !important; }
 .theme-light .hover\:bg-\[\#2f3f52\]:hover { background-color: #dcdce0 !important; }
 .theme-light .bg-\[\#402020\] { background-color: #ffe3de !important; }
@@ -203,9 +215,9 @@ body:has(.theme-light) { background: #f5f5f5; }
 .theme-light .text-\[\#47586b\] { color: #737373 !important; }
 .theme-light .avatar-fg { color: #ffffff !important; }
 /* Coverage gaps found by auditing every color util used in App.tsx */
-.theme-light .bg-[#222222] { background-color: #e7e7ea !important; }
-.theme-light .text-[#666666],
-.theme-light .text-[#6b6b6b] { color: #525252 !important; }
+.theme-light .bg-\[\#222222\] { background-color: #e7e7ea !important; }
+.theme-light .text-\[\#666666\],
+.theme-light .text-\[\#6b6b6b\] { color: #525252 !important; }
 .theme-light .bg-white\/\[0\.06\] { background-color: rgba(0, 0, 0, 0.05) !important; }
 .theme-light .bg-white\/15 { background-color: rgba(0, 0, 0, 0.12) !important; }
 .theme-light .bg-white\/20 { background-color: rgba(0, 0, 0, 0.14) !important; }
@@ -233,14 +245,14 @@ body:has(.theme-light) { background: #f5f5f5; }
 
 /* AMOLED theme: true black surfaces (Settings > Appearance > Theme) */
 .theme-amoled { background: #000000; color: #e5e5e5; color-scheme: dark; }
-.theme-amoled.bg-[#111111] { background-color: #000000 !important; }
-.theme-amoled .bg-[#111111] { background-color: #000000 !important; }
-.theme-amoled.bg-[#1a1a1a] { background-color: #0a0a0a !important; }
-.theme-amoled .bg-[#1a1a1a] { background-color: #0a0a0a !important; }
-.theme-amoled .bg-[#262626] { background-color: #141414 !important; }
-.theme-amoled .bg-[#242424] { background-color: #101010 !important; }
-.theme-amoled .bg-[#222222] { background-color: #0f0f0f !important; }
-.theme-amoled .bg-[#3d3d3d] { background-color: #1c1c1c !important; }
+.theme-amoled.bg-\[\#111111\] { background-color: #000000 !important; }
+.theme-amoled .bg-\[\#111111\] { background-color: #000000 !important; }
+.theme-amoled.bg-\[\#1a1a1a\] { background-color: #0a0a0a !important; }
+.theme-amoled .bg-\[\#1a1a1a\] { background-color: #0a0a0a !important; }
+.theme-amoled .bg-\[\#262626\] { background-color: #141414 !important; }
+.theme-amoled .bg-\[\#242424\] { background-color: #101010 !important; }
+.theme-amoled .bg-\[\#222222\] { background-color: #0f0f0f !important; }
+.theme-amoled .bg-\[\#3d3d3d\] { background-color: #1c1c1c !important; }
 .theme-amoled .\!bg-\[\#1a1a1a\] { background-color: #0a0a0a !important; }
 .theme-amoled .\!bg-\[\#262626\] { background-color: #141414 !important; }
 .theme-amoled .field { background: #0d0d0d; }
@@ -324,6 +336,7 @@ body:has(.theme-amoled) { background: #000000; }
 @keyframes msg-flash { 0% { background: color-mix(in srgb, var(--accent) 32%, transparent); } 100% { background: transparent; } }
 .low-end *, .low-end *::before, .low-end *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 .low-end .msg-item { content-visibility: auto; contain-intrinsic-size: auto 64px; }
+.low-end .nui-row { transition: none !important; box-shadow: none !important; }
 
 /* Motion polish (subtle, compositor-friendly) */
 @keyframes badge-pop {

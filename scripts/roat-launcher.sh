@@ -66,10 +66,30 @@ probe_mount() {
 # and exits before touching any toolkit; an older GUI build has no such flag, so it
 # is asked with the toolkit backends blanked out and dies instead of flashing a
 # window.
+#
+# The probe must start the AppImage the same way the run will. Where the mount is
+# unavailable the answer therefore comes from the extraction path too; asking the
+# runtime without it can never succeed there, and every build - unified included -
+# would be misread as legacy.
+#
+# The first extraction of a full-size AppImage costs tens of seconds, so the leash
+# is long. A run that still does not answer is reported as "unknown" and is not
+# cached, so the next run asks again rather than freezing a wrong answer.
 probe_cli() {
-  local out
-  out="$(timeout 15 env -u DISPLAY -u WAYLAND_DISPLAY GDK_BACKEND=invalid "$APP" --version 2>/dev/null || true)"
-  case "$out" in "roat "[0-9]*.[0-9]*) echo unified ;; *) echo legacy ;; esac
+  local out rc
+  if [ "$START" = "extract" ]; then
+    # `env` stops reading its own options at the first assignment, so every -u
+    # comes first and only then the assignments; otherwise env tries to run "-u".
+    out="$(timeout "${ROAT_PROBE_TIMEOUT:-90}" env -u DISPLAY -u WAYLAND_DISPLAY \
+      GDK_BACKEND=invalid APPIMAGE_EXTRACT_AND_RUN=1 "$APP" --version 2>/dev/null)"; rc=$?
+  else
+    out="$(timeout "${ROAT_PROBE_TIMEOUT:-90}" env -u DISPLAY -u WAYLAND_DISPLAY \
+      GDK_BACKEND=invalid "$APP" --version 2>/dev/null)"; rc=$?
+  fi
+  case "$out" in
+    "roat "[0-9]*.[0-9]*) echo unified ;;
+    *) if [ "$rc" = "124" ]; then echo unknown; else echo legacy; fi ;;
+  esac
 }
 
 legacy_help() {
@@ -103,7 +123,15 @@ fi
 if [ -z "$START" ] || [ -z "$CLI" ]; then
   START="${START:-$(probe_mount)}"
   CLI="$(probe_cli)"
-  printf '%s %s %s\n' "$stamp" "$START" "$CLI" >"$state" 2>/dev/null || true
+  if [ "$CLI" = "unknown" ]; then
+    # The probe could not answer. Keep the mount answer, leave the CLI field empty
+    # so the next run asks again, and dispatch as unified - what every build that
+    # has a subcommand parser is. A build without one ignores the word anyway.
+    printf '%s %s\n' "$stamp" "$START" >"$state" 2>/dev/null || true
+    CLI="unified"
+  else
+    printf '%s %s %s\n' "$stamp" "$START" "$CLI" >"$state" 2>/dev/null || true
+  fi
 fi
 
 # Only an explicit mode word is pulled out of argv here. The unified build then

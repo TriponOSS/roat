@@ -9,6 +9,9 @@ Entries quote the tagged commit's subject; dates are tag dates. Later releases s
 
 ## App
 
+### 0.6.13 — 2026-12-23
+
+- feat: v0.6.13 — one Chats layout for the New UI (icon rail, DM/group list, server channel strip, bubbles, details drawer), a two-pane settings sheet at parity with the classic one, and a boot snapshot that ships attachments on demand
 ### 0.6.12 — 2026-12-22
 
 - feat: v0.6.12 — a minimal rounded roat mark, and the opt-in New UI with three selectable layouts (Bar, Slam, Agentic)

@@ -31,14 +31,3 @@ export function setExp(id: string, on: boolean): void {
     else localStorage.removeItem(`roat_exp_${id}`);
   } catch { /* storage unavailable */ }
 }
-
-// Values that belong to an experiment but are not a flag (the New UI layout
-// choice). Same raw-localStorage shape as the flags above; callers validate
-// what they read, so an unknown or hand-edited value can never break boot.
-export function expValue(key: string, fallback: string): string {
-  try { return localStorage.getItem(`roat_exp_${key}`) ?? fallback; } catch { return fallback; }
-}
-
-export function setExpValue(key: string, value: string): void {
-  try { localStorage.setItem(`roat_exp_${key}`, value); } catch { /* storage unavailable */ }
-}

@@ -5,8 +5,9 @@
 // minimal `window.__TAURI_INTERNALS__` so `invoke`/`getCurrentWindow` resolve,
 // and answers the boot commands from a fixture snapshot.
 //
-// Purpose: work on layout and styling (`npm run dev` + `http://localhost:1420/?preview`)
-// without a Rust/Tauri build. Mutating commands are accepted and ignored; the
+// Purpose: work on layout and styling (`npm run dev` + `http://localhost:1420/?preview`,
+// adding `&newui` to open the New UI experiment directly) without a Rust/Tauri build.
+// main.tsx owns the `newui` flag, so it also works with a real bridge (`&bridge`). Mutating commands are accepted and ignored; the
 // fixture never reflects them, so this must not be used to check behaviour.
 import type { Msg, Snapshot } from "./types";
 
@@ -155,6 +156,8 @@ const REPLIES: Record<string, unknown> = {
   unlock_auto: null,
   read_conversation: null,
   poll_now: null,
+  // Fixture attachments carry their bytes inline; nothing to fetch here.
+  get_attachment: "",
 };
 
 export function installPreview() {

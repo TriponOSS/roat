@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense, type PointerEvent as ReactPointerEvent } from "react";
 import { listen } from "@tauri-apps/api/event";
 const QRCodeLazy = lazy(() => import("react-qr-code"));
-import { FiArchive, FiBell, FiMic, FiCheck, FiCopy, FiCornerUpLeft, FiDownload, FiEdit2, FiEye, FiFileText, FiGlobe, FiInfo, FiLock, FiPaperclip, FiPin, FiPlus, FiRefreshCw, FiSearch, FiSend, FiSettings, FiShare2, FiShield, FiSliders, FiSmile, FiTrash2, FiUpload, FiUser, FiUserPlus, FiUsers, FiX, FiMessage, FiMoreHorizontal } from "./icons";
-import { Toggle, Avatar, MatrixRain, IdentityCard, WindowChrome, LazyImage, InlineVideo, Rings, dataUrl, ReactionChips, CtxMenuOverlay, LightboxOverlay } from "./components";
+import { FiArchive, FiBell, FiMic, FiCopy, FiCornerUpLeft, FiEdit2, FiEye, FiFileText, FiGlobe, FiInfo, FiLock, FiPaperclip, FiPin, FiPlus, FiRefreshCw, FiSearch, FiSend, FiSettings, FiShare2, FiShield, FiSliders, FiSmile, FiTrash2, FiUpload, FiUser, FiUserPlus, FiUsers, FiX, FiMessage, FiMoreHorizontal } from "./icons";
+import { Toggle, Avatar, MatrixRain, IdentityCard, WindowChrome, AttachmentView, Rings, dataUrl, ReactionChips, CtxMenuOverlay, LightboxOverlay } from "./components";
 import { renderMarkdown } from "./markdown";
 import { call, isServerInviteKind, normalizeSnapshot } from "./api";
 import type { InvitePreview, GifItem, Msg, Snapshot, PendingFile, Entry, Modal, SettingsTab, CtxMenu } from "./types";
@@ -10,8 +10,7 @@ import { shortId, fmtTime, fmtListTime, fmtBytes, dayLabel, isNewerVersion, medi
 import { scanQrImage } from "./qrScan";
 import { REACTIONS, REACTION_NAMES, EMOJI_CATS, EMOJI_CAT_ICONS, SKIN_TONES, withTone } from "./emoji";
 import { FONT_OPTIONS, ACCENT_PRESETS } from "./appearance";
-import { EXPERIMENTS, expEnabled, setExp, expValue, setExpValue } from "./experiments";
-import { LAYOUTS, LAYOUT_KEY } from "./newui/layouts";
+import { EXPERIMENTS, expEnabled, setExp } from "./experiments";
 import NewUiRoot from "./newui/NewUiRoot";
 
 
@@ -92,12 +91,6 @@ export default function App() {
     return m;
   });
   const [expReloadNeeded, setExpReloadNeeded] = useState(false);
-  // Layout for the New UI experiment. Anything unknown falls back to the
-  // first entry so the picker can never show a state the shell won't use.
-  const [newUiLayout, setNewUiLayout] = useState(() => {
-    const saved = expValue(LAYOUT_KEY, "bar");
-    return LAYOUTS.some((l) => l.id === saved) ? saved : "bar";
-  });
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
@@ -2088,22 +2081,11 @@ export default function App() {
     ) : null;
     const fileBlock = m.file ? (
       <div className="mb-1.5">
-        {m.file.mime.startsWith("image/") ? (
-          <LazyImage src={dataUrl(m.file.mime, m.file.data_b64)} alt={m.file.name} onClick={() => setLightbox({ src: dataUrl(m.file!.mime, m.file!.data_b64), name: m.file!.name, size: m.file!.size, conv, msgId: m.id })} />
-        ) : m.file.mime.startsWith("video/") ? (
-          <InlineVideo mime={m.file.mime} b64={m.file.data_b64} />
-        ) : m.file.mime.startsWith("audio/") ? (
-          <audio controls preload="metadata" src={dataUrl(m.file.mime, m.file.data_b64)} className="w-full max-w-[280px]" />
-        ) : (
-          <button className="flex items-center gap-3 w-full text-left bg-white/[0.07] hover:bg-white/[0.12] rounded-md px-3 py-2.5 transition-colors" onClick={() => void act(async () => { await call("download_attachment", { conv, msgId: m.id }); }, "Saved to Downloads")}>
-            <span className="w-10 h-10 rounded-md bg-[#e5e5e5] flex items-center justify-center shrink-0"><FiFileText size={18} /></span>
-            <span className="flex flex-col min-w-0 flex-1">
-              <strong className="text-sm truncate">{m.file.name}</strong>
-              <span className="text-xs text-[#a3a3a3]">{fmtBytes(m.file.size)}</span>
-            </span>
-            <FiDownload size={17} className="text-[#d4d4d4] shrink-0" />
-          </button>
-        )}
+        <AttachmentView
+          file={m.file}
+          onImageOpen={(b64) => setLightbox({ src: dataUrl(m.file!.mime, b64), name: m.file!.name, size: m.file!.size, conv, msgId: m.id })}
+          onDownload={() => void act(async () => { await call("download_attachment", { conv, msgId: m.id }); }, "Saved to Downloads")}
+        />
       </div>
     ) : null;
     const bodyP = m.body ? <div className="text-[15px] leading-relaxed break-words">{renderMarkdown(m, nameOf, copyText)}</div> : null;
@@ -3853,9 +3835,6 @@ export default function App() {
                     <Toggle on={expOn[x.id] ?? false} onChange={(v) => {
                       setExp(x.id, v);
                       setExpOn((prev) => ({ ...prev, [x.id]: v }));
-                      // Seed the layout the first time the New UI is enabled, so the
-                      // picker and the shell agree if the key was never written.
-                      if (x.id === "newui" && v && !expValue(LAYOUT_KEY, "")) setExpValue(LAYOUT_KEY, LAYOUTS[0].id);
                       if (x.reloadRequired) setExpReloadNeeded(true);
                     }} label={x.name} />
                   </div>
@@ -3866,27 +3845,6 @@ export default function App() {
                     <button className="btn-primary" onClick={() => location.reload()}>Reload now</button>
                   </div>
                 )}
-                {expOn.newui && (<>
-                <div className="h-px bg-white/[0.06]" />
-                <div className="py-1">
-                  <p className="text-sm font-semibold m-0">New UI layout</p>
-                  <p className="text-[#a3a3a3] text-xs m-0 mt-0.5">Applies while the New UI experiment is on. Picking a layout here or inside the New UI takes effect without a reload.</p>
-                </div>
-                <div role="group" aria-label="New UI layout" className="flex flex-col gap-1.5">
-                  {LAYOUTS.map((l) => {
-                    const selected = newUiLayout === l.id;
-                    return (
-                      <button key={l.id} type="button" aria-pressed={selected} onClick={() => { setExpValue(LAYOUT_KEY, l.id); setNewUiLayout(l.id); }} className={`flex items-start gap-3 w-full text-left rounded-md px-3 py-2.5 ring-1 transition-colors ${selected ? "bg-white/[0.09] ring-white/[0.18]" : "ring-white/[0.06] hover:bg-white/[0.04]"}`}>
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-sm font-semibold">{l.name}</span>
-                          <span className="block text-[#a3a3a3] text-xs mt-0.5 leading-relaxed">{l.blurb}</span>
-                        </span>
-                        <span aria-hidden="true" className={`shrink-0 mt-0.5 ${selected ? "" : "opacity-0"}`} style={selected ? { color: "var(--accent)" } : undefined}><FiCheck size={15} /></span>
-                      </button>
-                    );
-                  })}
-                </div>
-                </>)}
                 </>)}
                 {settingsTab === "security" && (<>
                 <div className="bg-[#111111] rounded-md p-4 mt-2 flex flex-col gap-2">

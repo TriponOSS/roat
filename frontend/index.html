@@ -7,6 +7,12 @@
     <meta name="description" content="roat — decentralized messenger. Sealed end-to-end, no accounts, no central server." />
     <link rel="icon" type="image/png" sizes="512x512" href="/logo.png" />
     <title>roat</title>
+    <script>
+      // Dev hook: `?bridge` on the Vite dev server makes the browser transport
+      // talk to `roat web` through the dev proxy. A production `roat web`
+      // injects this marker itself, so the query is inert there.
+      if (new URLSearchParams(location.search).has("bridge")) window.__ROAT_WEB__ = 1;
+    </script>
     <style>html,body{height:100%;margin:0;background:#111111;color-scheme:dark}#root{height:100%}</style>
   </head>
   <body>

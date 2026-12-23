@@ -6,7 +6,11 @@ export interface Server { server_id: string; channels: { group_id: string; name:
 export interface InvitePreview { kind: string; id: string; name: string; owner_userid: string; owner_name: string; nodes: string[]; member_count: number; revision: number; already_known: boolean; accepted: boolean }
 export interface FriendRequest { userid: string; name: string; ts: number; pic_b64?: string; recipient_key_id?: string; sender_key_id?: string }
 export interface GifItem { preview: string; full: string; title: string }
-export interface FileData { name: string; mime: string; size: number; data_b64: string }
+// `data_b64` is empty in the snapshot (bytes are pulled with `get_attachment`);
+// `conv`/`msgId`/`index` are the UI-only address that fetches them, stamped by
+// normalizeSnapshot. A message the composer has not sent yet carries its own
+// bytes and needs no address.
+export interface FileData { name: string; mime: string; size: number; data_b64: string; conv?: string; msgId?: string; index?: number }
 export interface Msg {
   id: string; dir: string; from_userid?: string; ts: number; body: string;
   delivered: boolean; sent?: boolean; read: boolean;

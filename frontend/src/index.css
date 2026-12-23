@@ -192,6 +192,7 @@ button:not(:disabled) { cursor: pointer; }
 .theme-light .bg-\[\#242424\] { background-color: #e7e7ea !important; }
 .theme-light .hover\:bg-\[\#222222\]:hover { background-color: #e4e4e7 !important; }
 .theme-light .hover\:bg-white\/\[0\.04\]:hover { background-color: rgba(0, 0, 0, 0.05) !important; }
+.theme-light .bg-white\/\[0\.04\] { background-color: rgba(0, 0, 0, 0.04) !important; }
 .theme-light .hover\:bg-white\/10:hover { background-color: rgba(0, 0, 0, 0.07) !important; }
 .theme-light .bg-white\/10 { background-color: rgba(0, 0, 0, 0.08) !important; }
 .theme-light .bg-white\/\[0\.07\] { background-color: rgba(0, 0, 0, 0.05) !important; }
@@ -241,6 +242,7 @@ body:has(.theme-light) { background: #f5f5f5; }
 .theme-light .hover\:\!text-red-300:hover { color: #d92d20 !important; }
 .theme-light .border-white\/15 { border-color: rgba(0, 0, 0, 0.12) !important; }
 .theme-light .placeholder-\[\#737373\]::placeholder { color: #8a8a8a !important; }
+.theme-light .placeholder-\[\#8a8a8a\]::placeholder { color: #8a8a8a !important; }
 .theme-light .hover\:bg-white\/\[0\.03\]:hover { background-color: rgba(0, 0, 0, 0.04) !important; }
 
 /* AMOLED theme: true black surfaces (Settings > Appearance > Theme) */
@@ -382,3 +384,49 @@ body:has(.theme-amoled) { background: #000000; }
    sideways when a scrollbar appears, and stop wheel events chaining to the
    window. Engines without support ignore both. */
 .scroll-pane { scrollbar-gutter: stable; overscroll-behavior: contain; }
+
+/* New UI surfaces. Each of these resolves per theme: a single hex that reads
+   on a #111 shell does not read on the light theme's #f5f5f5, and an inline
+   utility with !important would win over any theme rule. */
+.nui-shell { background-color: #111111; }
+.theme-light .nui-shell { background-color: #f5f5f5; }
+.theme-amoled .nui-shell { background-color: #000000; }
+.nui-list-pane { background-color: #111111; }
+.theme-light .nui-list-pane { background-color: #ffffff; }
+.theme-amoled .nui-list-pane { background-color: #000000; }
+.nui-bubble-in { background-color: #1a1a1a; }
+.theme-light .nui-bubble-in { background-color: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.07); }
+.theme-amoled .nui-bubble-in { background-color: #101010; }
+.nui-bubble-own { background-color: #262626; }
+.theme-light .nui-bubble-own { background-color: #e7e7ea; }
+.theme-amoled .nui-bubble-own { background-color: #191919; }
+.nui-composer { background-color: #1a1a1a; }
+.theme-light .nui-composer { background-color: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05); }
+.theme-amoled .nui-composer { background-color: #101010; }
+.nui-segment, .nui-field { background-color: rgba(255, 255, 255, 0.04); }
+.theme-light .nui-segment, .theme-light .nui-field { background-color: #f0f0f2; }
+.theme-amoled .nui-segment, .theme-amoled .nui-field { background-color: #121212; }
+.theme-light .nui-pill-on { background-color: #111111 !important; color: #ffffff !important; }
+.theme-light .nui-primary { background-color: #111111 !important; color: #ffffff !important; }
+.theme-light .nui-send { background-color: #111111 !important; color: #ffffff !important; }
+.nui-account {
+  background-color: #1a1a1a;
+  background-image: radial-gradient(150% 150% at 0% 0%, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0) 58%);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+}
+.theme-light .nui-account {
+  background-color: #ffffff;
+  background-image: radial-gradient(150% 150% at 0% 0%, rgba(0, 0, 0, 0.04), rgba(0, 0, 0, 0) 58%);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+.theme-amoled .nui-account { background-color: #0e0e0e; }
+.nui-account-dot { box-shadow: 0 0 0 2px #1a1a1a; }
+.theme-light .nui-account-dot { box-shadow: 0 0 0 2px #ffffff; }
+.theme-amoled .nui-account-dot { box-shadow: 0 0 0 2px #0e0e0e; }
+/* Channel rows in a server: the two row actions appear on hover or when the
+   row already holds focus, so the list stays as dense as the channel name. */
+.chan-actions { display: none; }
+.chan-row:hover .chan-actions, .chan-row:focus-within .chan-actions { display: flex; }
+/* A dialog or sheet takes focus on open so the surface, not its first button,
+   is what a screen reader lands on; the ring belongs to controls inside it. */
+[role="dialog"]:focus, [role="dialog"]:focus-visible { outline: none; }

@@ -4,34 +4,46 @@
 // data. No window or titlebar APIs: this also renders under `roat web`.
 import { useEffect, useState } from "react";
 import type { JSX } from "react";
-import AgenticLayout from "./AgenticLayout";
-import BarLayout from "./BarLayout";
-import SlamLayout from "./SlamLayout";
+import { ACCENT_PRESETS, FONT_OPTIONS } from "../appearance";
+import { hexMix, inkFor } from "../utils";
+import ChatsLayout from "./ChatsLayout";
 import { exitNewUi, useNewUi } from "./state";
 
-// Theme, density and low-end are the same device settings the classic shell
-// reads, so the New UI has to wear the same root classes or Settings >
-// Appearance and density do nothing here. Read once per mount, like the
-// experiment flags themselves: changing them means the classic shell, which
-// reloads into the New UI anyway.
+interface ShellPrefs {
+  theme: "dark" | "light" | "amoled" | "system";
+  compact: boolean;
+  lowEnd: boolean;
+  accentPreset: string;
+  accentCustom: string;
+  fontId: string;
+  fontSize: string;
+}
+
+/** The same device preferences the classic shell reads. Settings writes them
+ *  and fires `roat-appearance`; the shell re-reads, so theme, accent, font,
+ *  text size, density and low-end apply without a reload. */
+function readShellPrefs(): ShellPrefs {
+  let base: ShellPrefs = { theme: "dark", compact: false, lowEnd: false, accentPreset: "mono", accentCustom: "", fontId: "manrope", fontSize: "16px" };
+  try {
+    const theme = localStorage.getItem("roat_theme");
+    const low = localStorage.getItem("roat_low_end");
+    const cores = navigator.hardwareConcurrency || 4;
+    const mem = "deviceMemory" in navigator ? navigator.deviceMemory : undefined;
+    base = {
+      theme: theme === "light" || theme === "amoled" || theme === "system" ? theme : "dark",
+      compact: localStorage.getItem("roat_density") === "compact",
+      lowEnd: low !== null ? low === "1" : cores <= 2 || (typeof mem === "number" && mem <= 2),
+      accentPreset: localStorage.getItem("roat_accent_preset") || "mono",
+      accentCustom: localStorage.getItem("roat_accent_custom") || "",
+      fontId: localStorage.getItem("roat_font") || "manrope",
+      fontSize: localStorage.getItem("roat_fontsize") || "16px",
+    };
+  } catch { /* storage unavailable: defaults are the classic ones */ }
+  return base;
+}
+
 function useShellClass(): string {
-  const [theme] = useState(() => {
-    try {
-      const v = localStorage.getItem("roat_theme");
-      return v === "light" || v === "amoled" || v === "system" ? v : "dark";
-    } catch { return "dark"; }
-  });
-  const [compact] = useState(() => { try { return localStorage.getItem("roat_density") === "compact"; } catch { return false; } });
-  const [lowEnd] = useState(() => {
-    try {
-      const v = localStorage.getItem("roat_low_end");
-      if (v !== null) return v === "1";
-      const cores = navigator.hardwareConcurrency || 4;
-      // deviceMemory is not in lib.dom; read it only if the engine has it.
-      const mem = "deviceMemory" in navigator ? navigator.deviceMemory : undefined;
-      return cores <= 2 || (typeof mem === "number" && mem <= 2);
-    } catch { return false; }
-  });
+  const [prefs, setPrefs] = useState<ShellPrefs>(readShellPrefs);
   const [systemDark, setSystemDark] = useState(() => { try { return window.matchMedia("(prefers-color-scheme: dark)").matches; } catch { return true; } });
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -39,8 +51,25 @@ function useShellClass(): string {
     mq.addEventListener("change", fn);
     return () => mq.removeEventListener("change", fn);
   }, []);
-  const resolved = theme === "system" ? (systemDark ? "dark" : "light") : theme;
-  return `${compact ? "compact-ui " : ""}${resolved === "light" ? "theme-light" : resolved === "amoled" ? "theme-amoled" : ""} theme-trans${lowEnd ? " low-end" : ""}`;
+  useEffect(() => {
+    const fn = () => setPrefs(readShellPrefs());
+    window.addEventListener("roat-appearance", fn);
+    return () => window.removeEventListener("roat-appearance", fn);
+  }, []);
+  useEffect(() => {
+    const preset = ACCENT_PRESETS.find((p) => p.id === prefs.accentPreset) ?? ACCENT_PRESETS[0];
+    const custom = prefs.accentCustom;
+    const root = document.documentElement;
+    root.style.setProperty("--accent", custom || preset.accent);
+    root.style.setProperty("--accent-ink", custom ? inkFor(custom) : preset.ink);
+    root.style.setProperty("--own-bubble", custom ? hexMix(custom, "#000000", 0.4) : preset.own);
+    root.style.setProperty("--own-bubble-light", custom ? hexMix(custom, "#ffffff", 0.84) : preset.ownLight);
+    root.style.fontSize = prefs.fontSize;
+    const font = FONT_OPTIONS.find((f) => f.id === prefs.fontId) ?? FONT_OPTIONS[0];
+    root.style.setProperty("--font-sans", font.stack);
+  }, [prefs]);
+  const resolved = prefs.theme === "system" ? (systemDark ? "dark" : "light") : prefs.theme;
+  return `${prefs.compact ? "compact-ui " : ""}${resolved === "light" ? "theme-light" : resolved === "amoled" ? "theme-amoled" : ""} theme-trans${prefs.lowEnd ? " low-end" : ""}`;
 }
 
 export default function NewUiRoot(): JSX.Element {
@@ -71,18 +100,7 @@ export default function NewUiRoot(): JSX.Element {
     );
   }
 
-  // A boxless wrapper carries the shell classes, so a layout keeps its own
+  // A boxless wrapper carries the shell classes, so the layout keeps its own
   // h-screen root and still inherits theme, density and low-end overrides.
-  switch (state.layout) {
-    case "bar":
-      return <div className={`contents ${shell}`}><BarLayout {...state} /></div>;
-    case "slam":
-      return <div className={`contents ${shell}`}><SlamLayout {...state} /></div>;
-    case "agentic":
-      return <div className={`contents ${shell}`}><AgenticLayout {...state} /></div>;
-    default:
-      // A LayoutId added to the union without a view still renders something
-      // rather than an empty window: the first registered layout.
-      return <div className={`contents ${shell}`}><BarLayout {...state} /></div>;
-  }
+  return <div className={`contents ${shell}`}><ChatsLayout {...state} /></div>;
 }

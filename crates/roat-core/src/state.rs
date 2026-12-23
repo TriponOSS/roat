@@ -567,11 +567,102 @@ pub fn load_sealed_with_key(
     Ok((state, file.mode, salt))
 }
 
+/// Bytes read from the start of a sealed file when peeking at its header.
+/// `v`, `mode` and `salt_b64` are its leading keys and the payload
+/// (`data_b64`) follows them, so this holds a real state file's whole header
+/// while staying far short of the multi-megabyte document.
+const SEAL_HEADER_PREFIX: usize = 1024;
+
+/// One field of a sealed file's JSON header.
+enum SealField {
+    Found(serde_json::Value),
+    /// The document parsed and has no such field.
+    Absent,
+    /// No readable file, or not a JSON document.
+    Unreadable,
+}
+
+/// Reads at most `SEAL_HEADER_PREFIX` bytes of `path`; the rest of the
+/// document is never touched. `None` when the file cannot be read at all.
+fn read_seal_prefix(path: &str) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut buf = Vec::with_capacity(SEAL_HEADER_PREFIX);
+    std::fs::File::open(path)
+        .ok()?
+        .take(SEAL_HEADER_PREFIX as u64)
+        .read_to_end(&mut buf)
+        .ok()?;
+    Some(buf)
+}
+
+/// The whole-document lookup these peeks have always done: parse `raw` and
+/// take `key` off the resulting value.
+fn seal_field_of(raw: &[u8], key: &str) -> SealField {
+    match serde_json::from_slice::<serde_json::Value>(raw) {
+        Ok(v) => match v.get(key) {
+            Some(val) => SealField::Found(val.clone()),
+            None => SealField::Absent,
+        },
+        Err(_) => SealField::Unreadable,
+    }
+}
+
+/// `buf`'s top-level `key` value, parsed and returned as soon as it has been
+/// read: everything after it (in practice the payload `data_b64`) is left
+/// unread, which is what keeps peeking a header cheap. `None` when `buf`
+/// holds no complete such field — e.g. a truncated prefix.
+fn parse_seal_field(buf: &[u8], key: &str) -> Option<serde_json::Value> {
+    struct FieldLookup<'k>(&'k str);
+    impl<'de, 'k> serde::de::Visitor<'de> for FieldLookup<'k> {
+        type Value = Option<serde_json::Value>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "a sealed state object with a {} field", self.0)
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            while let Some(name) = map.next_key::<String>()? {
+                if name == self.0 {
+                    return map.next_value::<serde_json::Value>().map(Some);
+                }
+                map.next_value::<serde::de::IgnoredAny>()?;
+            }
+            Ok(None)
+        }
+    }
+    use serde::Deserializer;
+    let mut de = serde_json::Deserializer::from_slice(buf);
+    de.deserialize_map(FieldLookup(key)).ok().flatten()
+}
+
+/// Reads one header field of a sealed file. A real state file is several MB,
+/// so the header prefix is tried first: one ~1 KiB read that stops at the
+/// field and never parses the payload. Anything else — a file shorter than
+/// the prefix, a field written after the payload, an absent field, a damaged
+/// file — falls back to the whole-document read, whose result is unchanged.
+fn seal_field(path: &str, key: &str) -> SealField {
+    if let Some(prefix) = read_seal_prefix(path) {
+        if prefix.len() < SEAL_HEADER_PREFIX {
+            // Whole file in hand already.
+            return seal_field_of(&prefix, key);
+        }
+        if let Some(v) = parse_seal_field(&prefix, key) {
+            return SealField::Found(v);
+        }
+    }
+    match std::fs::read(path) {
+        Ok(raw) => seal_field_of(&raw, key),
+        Err(_) => SealField::Unreadable,
+    }
+}
+
+/// Peek at the salt of a sealed file without decrypting it.
 pub fn peek_seal_salt(path: &str) -> Option<Vec<u8>> {
-    let raw = std::fs::read(path).ok()?;
-    let v: serde_json::Value = serde_json::from_slice(&raw).ok()?;
-    let s = v.get("salt_b64")?.as_str()?;
-    xsro_rs::b64u_decode_strict(s).ok()
+    let SealField::Found(v) = seal_field(path, "salt_b64") else {
+        return None;
+    };
+    xsro_rs::b64u_decode_strict(v.as_str()?).ok()
 }
 
 pub fn load_sealed_with_mode(path: &str, password: &str) -> Result<(AppState, String), String> {
@@ -755,14 +846,14 @@ pub fn create_random_state_key() -> [u8; 32] {
     k
 }
 
+/// Peek at the version of a sealed file without decrypting it. 0 when there
+/// is no readable JSON file; 1 for a document that omits `v` (v1 files).
 pub fn peek_seal_version(path: &str) -> u32 {
-    let Ok(raw) = std::fs::read(path) else {
-        return 0;
-    };
-    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&raw) else {
-        return 0;
-    };
-    v.get("v").and_then(|x| x.as_u64()).unwrap_or(1) as u32
+    match seal_field(path, "v") {
+        SealField::Found(v) => v.as_u64().unwrap_or(1) as u32,
+        SealField::Absent => 1,
+        SealField::Unreadable => 0,
+    }
 }
 
 /// Structural validation of sealed-state JSON before it replaces the live
@@ -812,14 +903,8 @@ pub fn validate_sealed_json(content: &str) -> Result<(), String> {
 
 /// Peek at the auth mode of a sealed file without decrypting it.
 pub fn peek_seal_mode(path: &str) -> String {
-    let Ok(raw) = std::fs::read(path) else {
-        return "passphrase".into();
-    };
-    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&raw) else {
-        return "passphrase".into();
-    };
-    v.get("mode")
-        .and_then(|m| m.as_str())
-        .unwrap_or("passphrase")
-        .to_string()
+    match seal_field(path, "mode") {
+        SealField::Found(v) => v.as_str().unwrap_or("passphrase").to_string(),
+        SealField::Absent | SealField::Unreadable => "passphrase".to_string(),
+    }
 }

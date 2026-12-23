@@ -68,13 +68,15 @@ class AppBoundary extends React.Component<
   }
 }
 
-// Dev-only browser preview: `npm run dev`, then http://localhost:1420/?preview
-// renders the real UI against a fixture snapshot (src/devPreview.ts) so layout
-// work needs no Rust build. Outside the dev server this branch is dead code.
-const previewWanted =
-  import.meta.env.DEV &&
-  !("__TAURI_INTERNALS__" in window) &&
-  new URLSearchParams(window.location.search).has("preview");
+// Dev-only harness. `?preview` renders against the fixture snapshot
+// (src/devPreview.ts); `?newui` opens the experiment; `?bridge&token=…` talks
+// to a real `roat web` through the dev proxy. All paths are gated on DEV, so
+// they are dead code in a production build.
+const devParams = new URLSearchParams(window.location.search);
+if (import.meta.env.DEV && devParams.has("newui")) {
+  try { localStorage.setItem("roat_exp_newui", "1"); } catch { /* storage unavailable */ }
+}
+const previewWanted = import.meta.env.DEV && !("__TAURI_INTERNALS__" in window) && devParams.has("preview");
 
 void (async () => {
   if (previewWanted) {

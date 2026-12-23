@@ -45,8 +45,17 @@ struct Inner {
 #[derive(Clone)]
 pub struct SharedState {
     inner: Arc<Mutex<Inner>>,
+    /// Fires when get_snapshot has served a snapshot. spawn_poll waits on it
+    /// (bounded) before its first tick, so the boot tick's network round-trips
+    /// cannot straddle the UI's first paint.
+    first_snapshot: Arc<tokio::sync::Notify>,
 }
 impl SharedState {
+    /// A handle for the poll loop: same state, same first-snapshot signal.
+    fn handle(&self) -> Self {
+        self.clone()
+    }
+
     fn state_path(&self, inner: &Inner) -> String {
         inner
             .data_dir
@@ -217,6 +226,33 @@ fn friend_requests_value(core: &Core) -> Vec<Value> {
         .collect()
 }
 
+/// History for the snapshot payload with every attachment's bytes dropped:
+/// `FileData` keeps name/mime/size but ships `data_b64` empty, the same way an
+/// absent contact picture ships as an empty `pic_b64`. The UI pulls the real
+/// bytes with `get_attachment` only for the attachments it actually shows, so
+/// boot never carries them. Serialization-only: stored state and the wire
+/// format are untouched.
+fn history_value(core: &Core) -> Value {
+    let mut history = serde_json::to_value(&core.state.history).unwrap_or(Value::Null);
+    if let Some(convs) = history.as_object_mut() {
+        for msgs in convs.values_mut() {
+            let Some(msgs) = msgs.as_array_mut() else {
+                continue;
+            };
+            for msg in msgs {
+                if let Some(data) = msg
+                    .get_mut("file")
+                    .and_then(Value::as_object_mut)
+                    .and_then(|f| f.get_mut("data_b64"))
+                {
+                    *data = Value::String(String::new());
+                }
+            }
+        }
+    }
+    history
+}
+
 fn snapshot(
     core: &Core,
     hubs: &[HubConfig],
@@ -236,7 +272,7 @@ fn snapshot(
         "contacts": contacts,
         "groups": groups,
         "servers": servers,
-        "history": core.state.history,
+        "history": history_value(core),
         "outbox_len": core.state.outbox.len(),
         "nodes": core.nodes.iter().map(|n| n.addr.clone()).collect::<Vec<_>>(),
         "node_status": core.node_statuses(),
@@ -494,16 +530,56 @@ async fn refresh_directory_inner(
     all_records
 }
 
+/// Longest the boot tick may keep the core out of `Inner`. Every batch in a
+/// tick (directory refresh, register, outbox retry, poll) waits on the HTTP
+/// client's 30 s timeout when a relay is dead, and they run in sequence, so
+/// an unbound first tick can hold the core for minutes right after launch. A
+/// live relay completes the whole tick in ~1-3 s (measured), so 5 s leaves the
+/// normal case alone while capping the dead one; whatever the cap cuts is
+/// retried by the next tick.
+const BOOT_TICK_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Longest the boot tick waits for the UI's first snapshot before starting
+/// anyway, so a session nothing is reading still gets polled.
+const FIRST_SNAPSHOT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// One tick's network work: the periodic directory refresh plus the poll.
+async fn poll_tick(
+    core: &mut Core,
+    needs_refresh: bool,
+    hubs: &[HubConfig],
+    config_dir: &str,
+) -> (Option<Vec<DescriptorRecord>>, usize) {
+    let records = if needs_refresh {
+        Some(refresh_directory_inner(core, hubs, config_dir).await)
+    } else {
+        None
+    };
+    (records, core.poll_all().await.unwrap_or(0))
+}
+
 fn spawn_poll(app: AppHandle, shared: SharedState) {
     let inner_arc = shared.inner.clone();
+    let first_snapshot = shared.first_snapshot.clone();
     tauri::async_runtime::spawn(async move {
-        let gen = inner_arc.lock().await.gen;
+        // The loop the app itself starts with has no core yet and exits on its
+        // first pass; only a just-installed session has a tick to defer.
+        let (gen, has_core) = {
+            let inner = inner_arc.lock().await;
+            (inner.gen, inner.core.is_some())
+        };
+        if has_core {
+            // Hold the first tick until the UI has read its first snapshot: a
+            // tick takes the core out of Inner, and while it is out
+            // get_snapshot answers "core_busy" and the UI reloads with
+            // skeletons. Bounded, so a UI that never asks still gets polled.
+            let _ = tokio::time::timeout(FIRST_SNAPSHOT_WAIT, first_snapshot.notified()).await;
+        }
         let mut tick: u32 = 0;
-        // First tick runs immediately: unlock installs the core and
-        // returns without waiting on the network, and this loop's first
-        // pass does the initial directory refresh + poll in the
-        // background, then emits state-changed so the UI picks up any
-        // new mail/discovered nodes.
+        // Unlock installs the core and returns without waiting on the network;
+        // this loop's first pass does the initial directory refresh + poll in
+        // the background, then emits state-changed so the UI picks up any new
+        // mail/discovered nodes.
         let mut first = true;
         loop {
             if !first {
@@ -537,13 +613,35 @@ fn spawn_poll(app: AppHandle, shared: SharedState) {
                     cfg_str,
                 )
             };
+            let boot = first;
             first = false;
-            let mut directory_records = None;
-            if needs_refresh {
-                directory_records =
-                    Some(refresh_directory_inner(&mut core, &hubs_snap, &cfg_str).await);
-            }
-            let processed = core.poll_all().await.unwrap_or(0);
+            let mut aborted = false;
+            let (directory_records, processed) = if boot {
+                // Bounded first tick: on a dead or slow relay this work would
+                // otherwise keep the core out of Inner for minutes, with the
+                // UI painted but every command answering "core_busy".
+                match tokio::time::timeout(
+                    BOOT_TICK_BUDGET,
+                    poll_tick(&mut core, needs_refresh, &hubs_snap, &cfg_str),
+                )
+                .await
+                {
+                    Ok(done) => done,
+                    Err(_) => {
+                        eprintln!(
+                            "[poll] boot tick exceeded {} s (relay slow or unreachable); the next tick retries",
+                            BOOT_TICK_BUDGET.as_secs()
+                        );
+                        // The cut leaves unknown work behind; persist the
+                        // partial state below rather than risk a relay having
+                        // deleted mail this process still owes to disk.
+                        aborted = true;
+                        (None, 0)
+                    }
+                }
+            } else {
+                poll_tick(&mut core, needs_refresh, &hubs_snap, &cfg_str).await
+            };
             let processed = {
                 let mut inner = inner_arc.lock().await;
                 if inner.gen != gen {
@@ -555,9 +653,12 @@ fn spawn_poll(app: AppHandle, shared: SharedState) {
                 }
                 // Persist only when something changed: sealing runs Argon2
                 // derivation unless cached, and poll ticks every few seconds.
-                if processed > 0 {
+                // An aborted boot tick persists too: it may have gotten as far
+                // as acknowledging mail the relay then drops.
+                if processed > 0 || aborted {
                     let shared2 = SharedState {
                         inner: inner_arc.clone(),
+                        first_snapshot: first_snapshot.clone(),
                     };
                     if let Err(e) = shared2.persist(&mut inner).await {
                         eprintln!("[poll] persist failed: {e}");
@@ -582,15 +683,18 @@ async fn get_snapshot(state: tauri::State<'_, SharedState>) -> Result<Value, Str
     let inner = state.inner.lock().await;
     ensure_ui_unlocked(&inner)?;
     match &inner.core {
-        Some(core) => Ok(snapshot(
-            core,
-            &inner.hubs,
-            &inner.directory,
-            inner.ui_locked,
-        )),
+        Some(core) => {
+            let snap = snapshot(core, &inner.hubs, &inner.directory, inner.ui_locked);
+            // The UI has its state: the poll loop may take the core now (see
+            // spawn_poll). Only a served snapshot releases it, so a UI that is
+            // PIN-locked or absent leaves the boot tick on its own deadline.
+            state.first_snapshot.notify_one();
+            Ok(snap)
+        }
         // Core is briefly out of Inner while the poll loop syncs in the
-        // background (boot first tick included). That is not a lock: the
-        // session exists (state_key set), the frontend just retries.
+        // background (a later poll tick or a boot tick past its first-snapshot
+        // wait). That is not a lock: the session exists (state_key set), the
+        // frontend just retries.
         None if inner.state_key.is_some() => Err("core_busy".into()),
         None => Err("locked".into()),
     }
@@ -637,12 +741,7 @@ async fn init_identity(
         inner.gen += 1;
         state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     }
-    spawn_poll(
-        app,
-        SharedState {
-            inner: state.inner.clone(),
-        },
-    );
+    spawn_poll(app, state.handle());
     Ok(json!({"userid": userid}))
 }
 
@@ -724,12 +823,7 @@ async fn unlock(
         inner.gen += 1;
         state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     }
-    spawn_poll(
-        app,
-        SharedState {
-            inner: state.inner.clone(),
-        },
-    );
+    spawn_poll(app, state.handle());
     Ok(status_value(&state).await)
 }
 
@@ -772,12 +866,7 @@ async fn unlock_auto(
         inner.gen += 1;
         state.persist(&mut inner).await.map_err(|e| e.to_string())?;
     }
-    spawn_poll(
-        app,
-        SharedState {
-            inner: state.inner.clone(),
-        },
-    );
+    spawn_poll(app, state.handle());
     Ok(status_value(&state).await)
 }
 
@@ -1330,6 +1419,42 @@ async fn download_attachment(
     let raw = roat_core::proto::b64_decode_any(&file.data_b64)?;
     std::fs::write(&path, &raw).map_err(|e| e.to_string())?;
     Ok(json!({"path": path.to_string_lossy(), "size": raw.len()}))
+}
+
+/// One attachment's bytes, on demand. The snapshot ships `FileData` with an
+/// empty `data_b64`; this returns the exact base64 string it used to carry,
+/// addressed by conversation + message id + the attachment's index within the
+/// message (0 for the single-file shape a message carries today, and the same
+/// addressing a multi-file message would use). Unknown conversation, message
+/// or index is a plain error, never empty data.
+#[tauri::command]
+async fn get_attachment(
+    state: tauri::State<'_, SharedState>,
+    conv: String,
+    msg_id: String,
+    index: usize,
+) -> Result<String, String> {
+    let inner = state.inner.lock().await;
+    ensure_ui_unlocked(&inner)?;
+    if inner.core.is_none() {
+        return Err(busy_or_locked(&inner));
+    }
+    let core = inner.core.as_ref().expect("checked above");
+    let msgs = core
+        .state
+        .history
+        .get(&conv)
+        .ok_or_else(|| "conversation not found".to_string())?;
+    let msg = msgs
+        .iter()
+        .find(|m| m.id == msg_id)
+        .ok_or_else(|| "message not found".to_string())?;
+    let file = msg
+        .file
+        .iter()
+        .nth(index)
+        .ok_or_else(|| format!("message has no attachment at index {index}"))?;
+    Ok(file.data_b64.clone())
 }
 
 #[tauri::command]
@@ -2462,6 +2587,7 @@ fn build_app(context: tauri::Context) -> tauri::Result<tauri::App> {
             let _ = roat_core::proto::create_private_dir_all(&data_dir);
             let _ = roat_core::proto::create_private_dir_all(&config_dir);
             let shared = SharedState {
+                first_snapshot: Arc::new(tokio::sync::Notify::new()),
                 inner: Arc::new(Mutex::new(Inner {
                     core: None,
                     auth_mode: None,
@@ -2515,6 +2641,7 @@ fn build_app(context: tauri::Context) -> tauri::Result<tauri::App> {
             set_pinned,
             set_archived,
             download_attachment,
+            get_attachment,
             poll_now,
             read_conversation,
             create_group,

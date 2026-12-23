@@ -544,6 +544,15 @@ async fn dispatch(app: &AppHandle, cmd: &str, a: &Value) -> Result<Value, String
             )
             .await,
         )?,
+        "get_attachment" => to_json(
+            get_attachment(
+                app.state::<SharedState>(),
+                arg_str(a, "conv")?,
+                arg_str(a, "msg_id")?,
+                arg_u64(a, "index")? as usize,
+            )
+            .await,
+        )?,
         "poll_now" => to_json(poll_now(app.state::<SharedState>()).await)?,
         "read_conversation" => {
             to_json(read_conversation(app.state::<SharedState>(), arg_str(a, "conv")?).await)?

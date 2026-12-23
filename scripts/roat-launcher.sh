@@ -148,6 +148,18 @@ if [ "$START" = "extract" ]; then
   export APPIMAGE_EXTRACT_AND_RUN=1
 fi
 
+# The window is the only place a WebKitGTK renderer runs. Its DMA-BUF path is
+# broken on some drivers - on a 2nd-generation Intel i915 the window paints once
+# and then stays black while the web process dumps core - so windowed runs take
+# the shared-memory path by default. It is slower to composite, never seen, and
+# `ROAT_WEBKIT_DMABUF=1 roat` asks for the DMA-BUF path back. Servers
+# (web/node/hub) render nothing, so they are left alone.
+if [ -z "${WEBKIT_DISABLE_DMABUF_RENDERER:-}" ] && [ "${ROAT_WEBKIT_DMABUF:-0}" != "1" ]; then
+  case "${mode:-app}" in
+    app) export WEBKIT_DISABLE_DMABUF_RENDERER=1 ;;
+  esac
+fi
+
 if [ "$CLI" = "unified" ]; then
   if [ -n "$mode" ]; then exec "$APP" "$mode" "$@"; fi
   exec "$APP" "$@"

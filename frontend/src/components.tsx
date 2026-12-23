@@ -1,10 +1,11 @@
 // Presentational primitives lifted out of App.tsx (avatar, toggle, window chrome, ...).
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { FiArchive, FiBell, FiCheck, FiCopy, FiCornerUpLeft, FiDownload, FiEdit2, FiMessage, FiPin, FiShare2, FiTrash2, FiUser, FiX } from "./icons";
+import { FiArchive, FiBell, FiCheck, FiCopy, FiCornerUpLeft, FiDownload, FiEdit2, FiFileText, FiMessage, FiPin, FiShare2, FiTrash2, FiUser, FiX } from "./icons";
 import { REACTIONS, REACTION_NAMES } from "./emoji";
 import { fmtBytes } from "./utils";
-import type { Msg } from "./types";
+import { call } from "./api";
+import type { FileData, Msg } from "./types";
 
 export function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label?: string }) {
   return (
@@ -264,6 +265,126 @@ export function InlineVideo({ mime, b64 }: { mime: string; b64: string }) {
       className="block w-full max-w-[420px] max-h-72 rounded-md my-1 bg-black"
     />
   );
+}
+
+// ---------------------------------------------------------------------------
+// Lazy attachments. The snapshot ships each `FileData` with an empty
+// `data_b64` and the address of the message it came from (stamped by
+// `normalizeSnapshot`), so one attachment's bytes are fetched on demand, once
+// per attachment for the session. `AttachmentView` is the single renderer both
+// shells use; a message the composer already holds bytes for (a just-picked
+// file or its echo) renders from them with no round-trip.
+
+type AttachmentState =
+  | { status: "ready"; b64: string }
+  | { status: "loading" }
+  | { status: "error"; error: string };
+
+// Address -> in-flight fetch. A rejection is evicted so a retry (or a remount)
+// refetches instead of replaying one failure for the rest of the session.
+const attachmentFetches = new Map<string, Promise<string>>();
+
+function attachmentKey(conv?: string, msgId?: string, index = 0): string {
+  return `${conv ?? ""}\u0000${msgId ?? ""}\u0000${index}`;
+}
+
+function fetchAttachment(key: string, conv: string, msgId: string, index: number): Promise<string> {
+  let pending = attachmentFetches.get(key);
+  if (!pending) {
+    pending = call<string>("get_attachment", { conv, msgId, index }).catch((e) => {
+      attachmentFetches.delete(key);
+      throw e;
+    });
+    attachmentFetches.set(key, pending);
+  }
+  return pending;
+}
+
+/** One attachment's bytes: the inline copy when the message already carries
+ *  them, otherwise a cached on-demand fetch addressed by (conv, msgId, index). */
+export function useAttachment(file: FileData): { state: AttachmentState; reload: () => void } {
+  const conv = file.conv;
+  const msgId = file.msgId;
+  const index = file.index ?? 0;
+  const key = attachmentKey(conv, msgId, index);
+  const [nonce, setNonce] = useState(0);
+  const [state, setState] = useState<AttachmentState>(() =>
+    file.data_b64 ? { status: "ready", b64: file.data_b64 } : { status: "loading" },
+  );
+  useEffect(() => {
+    if (file.data_b64) {
+      setState({ status: "ready", b64: file.data_b64 });
+      return;
+    }
+    if (conv === undefined || msgId === undefined) {
+      setState({ status: "error", error: "attachment has no source to load from" });
+      return;
+    }
+    let live = true;
+    setState({ status: "loading" });
+    fetchAttachment(key, conv, msgId, index).then(
+      (b64) => {
+        if (live) setState(typeof b64 === "string" ? { status: "ready", b64 } : { status: "error", error: "attachment unavailable" });
+      },
+      (e) => {
+        if (live) setState({ status: "error", error: String(e) });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [key, conv, msgId, index, file.data_b64, nonce]);
+  return { state, reload: () => { attachmentFetches.delete(key); setNonce((n) => n + 1); } };
+}
+
+/** The one attachment renderer: a real name/size row while the bytes load, an
+ *  in-place error with retry if they fail, and the image / video / audio / file
+ *  row once they arrive. `onImageOpen` receives the resolved bytes, so a
+ *  shell's own viewer never fetches a second time. */
+export function AttachmentView({ file, onDownload, onImageOpen }: {
+  file: FileData;
+  onDownload?: () => void;
+  onImageOpen?: (b64: string) => void;
+}) {
+  const { state, reload } = useAttachment(file);
+  if (state.status !== "ready") {
+    const failed = state.status === "error";
+    return (
+      <div className={`flex w-full items-center gap-3 rounded-md px-3 py-2.5 ${failed ? "bg-red-500/10" : "bg-white/[0.07]"}`} title={failed ? state.error : undefined}>
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[#e5e5e5]"><FiFileText size={18} /></span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <strong className="truncate text-sm">{file.name}</strong>
+          <span className="text-xs text-[#a3a3a3]">{fmtBytes(file.size)}</span>
+        </span>
+        {failed
+          ? <button type="button" className="shrink-0 text-xs text-red-300 underline" onClick={reload}>Retry</button>
+          : <span className="shrink-0 text-xs text-[#a3a3a3]">Loading…</span>}
+      </div>
+    );
+  }
+  const { b64 } = state;
+  if (file.mime.startsWith("image/")) {
+    return <LazyImage src={dataUrl(file.mime, b64)} alt={file.name} onClick={onImageOpen ? () => onImageOpen(b64) : undefined} />;
+  }
+  if (file.mime.startsWith("video/")) {
+    return <InlineVideo mime={file.mime} b64={b64} />;
+  }
+  if (file.mime.startsWith("audio/")) {
+    return <audio controls preload="metadata" src={dataUrl(file.mime, b64)} className="w-full max-w-[280px]" />;
+  }
+  const row = (
+    <>
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[#e5e5e5]"><FiFileText size={18} /></span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <strong className="truncate text-sm">{file.name}</strong>
+        <span className="text-xs text-[#a3a3a3]">{fmtBytes(file.size)}</span>
+      </span>
+      {onDownload && <FiDownload size={17} className="shrink-0 text-[#d4d4d4]" />}
+    </>
+  );
+  return onDownload
+    ? <button type="button" onClick={onDownload} title={`Download ${file.name}`} className="flex w-full items-center gap-3 rounded-md bg-white/[0.07] px-3 py-2.5 text-left transition-colors hover:bg-white/[0.12]">{row}</button>
+    : <div className="flex w-full items-center gap-3 rounded-md bg-white/[0.06] px-3 py-2.5">{row}</div>;
 }
 
 // Inline spoiler: blurred until clicked (Discord-style ||text||).
